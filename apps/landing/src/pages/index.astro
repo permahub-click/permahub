@@ -1,0 +1,205 @@
+---
+import '../styles/global.css';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#070908" />
+    <meta name="description" content="Permanent Git and static hosting with instant custom TLDs. Keep your code, ship a site, and give it an address that lasts." />
+    <link rel="canonical" href="https://permahub.click/" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='13' fill='%23B8FF3B'/%3E%3Cpath d='M13 11h8v5c2-4 5-6 10-6 8 0 13 6 13 15S39 40 31 40c-4 0-7-2-9-5v12h-9V11Zm16 22c4 0 6-3 6-8s-2-8-6-8-7 3-7 8 3 8 7 8Z' fill='%23070908'/%3E%3C/svg%3E" />
+    <title>Permahub — Permanent by design</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="wordmark" href="#top" aria-label="Permahub home">
+        <span class="wordmark-mark" aria-hidden="true">p/</span>
+        <span>permahub</span>
+        <span class="wordmark-period" aria-hidden="true">.</span>
+      </a>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open navigation">
+        <span></span><span></span>
+      </button>
+      <nav class="site-nav" id="site-nav" aria-label="Main navigation">
+        <a href="#architecture">Architecture</a>
+        <a href="#flashns">FlashNS</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="https://github.com/permahub-click/permahub" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <a class="button button-nav" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a>
+    </header>
+
+    <main id="main">
+      <section class="hero section-shell" id="top" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> THE PERMANENT WEB, IN YOUR HANDS</p>
+          <h1 id="hero-title">Permanent Git &amp; static hosting <span>with instant custom TLDs.</span></h1>
+          <p class="hero-lede">Push code. Ship a site. Give it a name that feels like yours. Permahub brings sovereign Git, permanent storage, and zero-install HTTPS together in one quiet little workflow.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a>
+            <a class="button button-ghost" href="https://github.com/permahub-click/permahub" target="_blank" rel="noreferrer">Explore the code <span aria-hidden="true">↗</span></a>
+          </div>
+          <div class="hero-proof" aria-label="Permahub capabilities">
+            <span><i aria-hidden="true">01</i> your key, your identity</span>
+            <span><i aria-hidden="true">02</i> permanent by default</span>
+          </div>
+        </div>
+
+        <div class="terminal-card" aria-label="Interactive Permahub command preview">
+          <div class="terminal-topline">
+            <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="terminal-caption">A SMALL TOUR OF THE CLI</span>
+            <span class="terminal-live"><i aria-hidden="true"></i> READY</span>
+          </div>
+          <div class="terminal-tabs" role="tablist" aria-label="Choose a Permahub command">
+            <button class="terminal-tab is-active" id="tab-git" type="button" role="tab" aria-selected="true" aria-controls="panel-git" data-terminal-tab="git">git push</button>
+            <button class="terminal-tab" id="tab-deploy" type="button" role="tab" aria-selected="false" aria-controls="panel-deploy" tabindex="-1" data-terminal-tab="deploy">permahub deploy</button>
+            <button class="terminal-tab" id="tab-flashns" type="button" role="tab" aria-selected="false" aria-controls="panel-flashns" tabindex="-1" data-terminal-tab="flashns">flashns link</button>
+          </div>
+          <div class="terminal-screen">
+            <div class="terminal-context"><span>~/your-project</span><span>COMMAND PREVIEW</span></div>
+            <section class="terminal-panel" id="panel-git" role="tabpanel" aria-labelledby="tab-git" data-terminal-panel="git">
+              <p class="terminal-comment"># make your repository permanent</p>
+              <div class="command-line"><span class="prompt" aria-hidden="true">$</span><code id="command-git">git push permahub main</code><button class="copy-button" type="button" data-copy-target="command-git" aria-label="Copy git push command">Copy</button></div>
+              <div class="terminal-result"><span class="result-mark" aria-hidden="true">✓</span><span>Objects signed. History preserved.</span><span class="result-time">permanent</span></div>
+            </section>
+            <section class="terminal-panel" id="panel-deploy" role="tabpanel" aria-labelledby="tab-deploy" data-terminal-panel="deploy" hidden>
+              <p class="terminal-comment"># ship a static site from your build folder</p>
+              <div class="command-line"><span class="prompt" aria-hidden="true">$</span><code id="command-deploy">permahub deploy ./dist --project my-site</code><button class="copy-button" type="button" data-copy-target="command-deploy" aria-label="Copy deploy command">Copy</button></div>
+              <div class="terminal-result"><span class="result-mark" aria-hidden="true">✓</span><span>Manifest pinned. HTTPS route ready.</span><span class="result-time">edge</span></div>
+            </section>
+            <section class="terminal-panel" id="panel-flashns" role="tabpanel" aria-labelledby="tab-flashns" data-terminal-panel="flashns" hidden>
+              <p class="terminal-comment"># give a manifest your own readable name</p>
+              <div class="command-line"><span class="prompt" aria-hidden="true">$</span><code id="command-flashns">permahub flashns link myapp.bernie --manifest &lt;manifest-id&gt; --mode permanent</code><button class="copy-button" type="button" data-copy-target="command-flashns" aria-label="Copy FlashNS command">Copy</button></div>
+              <div class="terminal-result"><span class="result-mark" aria-hidden="true">✓</span><span>Custom name linked. No DNS install.</span><span class="result-time">flashns</span></div>
+            </section>
+            <div class="terminal-foot"><span><i aria-hidden="true"></i> preview only — run commands locally</span><span>ED25519 / ARWEAVE / CLOUDFLARE</span></div>
+          </div>
+        </div>
+        <div class="hero-index" aria-hidden="true"><span>01</span><span class="index-rule"></span><span>03</span></div>
+      </section>
+
+      <section class="signal-strip" aria-label="Permahub platform features">
+        <div class="signal-inner"><span>BUILT TO STAY</span><span>ED25519 SIGNED</span><span>ARDRIVE TURBO</span><span>CLOUDFLARE EDGE</span><span>INSTANT HTTPS</span></div>
+      </section>
+
+      <section class="section-shell playground-section" id="flashns" aria-labelledby="flashns-title">
+        <div class="section-intro">
+          <p class="eyebrow"><span class="section-number">01 /</span> NAME IT YOUR WAY</p>
+          <h2 id="flashns-title">Your idea deserves <em>a better address.</em></h2>
+          <p>FlashNS turns a custom TLD into a live HTTPS route—no registrar maze, DNS setup, or local proxy to install.</p>
+        </div>
+        <div class="playground-card">
+          <div class="playground-input-side">
+            <div class="playground-kicker"><span class="tiny-square" aria-hidden="true"></span> FLASHNS / CLOUD ALIAS PLAYGROUND</div>
+            <label for="domain-input">Try a name</label>
+            <form class="domain-form" id="domain-form" novalidate>
+              <div class="domain-entry"><input id="domain-input" name="domain" type="text" value="weare.permahub" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="domain-hint" /><button class="button button-primary resolve-button" id="resolve-button" type="submit">Test live route <span aria-hidden="true">↗</span></button></div>
+            </form>
+            <p class="field-hint" id="domain-hint">Try <code>weare.permahub</code> or <code>myapp.bernie</code>.</p>
+            <p class="resolve-status" id="resolve-status" role="status" aria-live="polite">Preview ready. Register a FlashNS record to activate this route.</p>
+          </div>
+          <div class="playground-preview" aria-live="polite">
+            <div class="preview-top"><span>YOUR ROUTE, IN ONE STEP</span><span class="preview-orbit" aria-hidden="true">↗</span></div>
+            <div class="route-row"><span class="route-label">CUSTOM NAME</span><code id="normalized-domain">weare.permahub.click</code></div>
+            <div class="route-connector" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="route-result"><span class="route-label">CLOUD HTTPS URL</span><a id="cloud-url" href="https://weare.permahub.click" target="_blank" rel="noreferrer">https://weare.permahub.click <span aria-hidden="true">↗</span></a></div>
+            <div class="preview-note"><span class="preview-check" aria-hidden="true">✓</span><span>Zero install. Your visitor opens a link.</span></div>
+          </div>
+        </div>
+        <p class="playground-footnote"><span aria-hidden="true">↳</span> The live check asks <code>api.permahub.click</code> whether a FlashNS record is active. The preview is generated locally.</p>
+      </section>
+
+      <section class="architecture-section" id="architecture" aria-labelledby="architecture-title">
+        <div class="section-shell">
+          <div class="architecture-heading">
+            <div class="section-intro">
+              <p class="eyebrow"><span class="section-number">02 /</span> THREE PARTS, ONE PERMANENT HOME</p>
+              <h2 id="architecture-title">Small pieces.<br /><em>Long-lived things.</em></h2>
+            </div>
+            <p class="architecture-aside">A familiar git workflow, with ownership and permanence built into the plumbing instead of bolted on later.</p>
+          </div>
+          <div class="pillar-grid">
+            <article class="pillar-card pillar-identity">
+              <div class="pillar-head"><span class="pillar-index">01</span><span class="pillar-icon identity-icon" aria-hidden="true"><i></i><i></i><i></i></span></div>
+              <div class="identity-visual"><div class="key-orbit orbit-one"></div><div class="key-orbit orbit-two"></div><div class="key-core">e<span>2</span></div><span class="key-label label-left">LOCAL KEY</span><span class="key-label label-right">SIGNED WRITE</span></div>
+              <h3>Ed25519<br />sovereign identity</h3>
+              <p>Your key signs every write. Repositories and domain records belong to an identity you control—not an account that can be switched off.</p>
+              <span class="pillar-meta">01 / OWNERSHIP</span>
+            </article>
+            <article class="pillar-card pillar-storage">
+              <div class="pillar-head"><span class="pillar-index">02</span><span class="pillar-icon storage-icon" aria-hidden="true"><i></i><i></i><i></i></span></div>
+              <div class="storage-visual"><div class="storage-stack"><span></span><span></span><span></span><span></span></div><div class="storage-readout"><strong>95<span>KB</span></strong><small>PER ASSET CEILING</small></div><div class="storage-label">ARDRIVE TURBO <span>↗</span></div></div>
+              <h3>Zero-fee,<br />permanent storage.</h3>
+              <p>Site assets are signed and stored through ArDrive Turbo. Keep each file under 100 KB; Permahub enforces a precise 95,000-byte limit per asset.</p>
+              <span class="pillar-meta">02 / DURABILITY</span>
+            </article>
+            <article class="pillar-card pillar-routing">
+              <div class="pillar-head"><span class="pillar-index">03</span><span class="pillar-icon routing-icon" aria-hidden="true"><i></i><i></i><i></i></span></div>
+              <div class="routing-visual"><div class="route-node node-origin"><span>myapp.bernie</span><i></i></div><div class="route-path"><i></i><i></i><i></i></div><div class="route-node node-edge"><span>HTTPS / EDGE</span><i></i></div><div class="ttl-chip"><span>TTL</span> auto-cutoff</div></div>
+              <h3>FlashNS at the edge.</h3>
+              <p>Cloudflare routes readable custom names to permanent manifests. Ephemeral links expire on schedule; the edge stops serving them when their TTL ends.</p>
+              <span class="pillar-meta">03 / ROUTING</span>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-shell comparison-section" aria-labelledby="comparison-title">
+        <div class="comparison-intro">
+          <p class="eyebrow"><span class="section-number">03 /</span> THE DIFFERENCE IS IN THE DEFAULTS</p>
+          <h2 id="comparison-title">A home for the long run.</h2>
+          <p>Not another control panel to learn. A different foundation underneath the workflow you already know.</p>
+        </div>
+        <div class="comparison-table-wrap">
+          <table class="comparison-table">
+            <thead><tr><th scope="col">The detail</th><th scope="col" class="permahub-col"><span class="table-brand"><span class="table-mark" aria-hidden="true">p/</span> Permahub</span></th><th scope="col">Typical hosting</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Identity</th><td><span class="table-check" aria-hidden="true">✓</span> Your Ed25519 key</td><td>Provider account</td></tr>
+              <tr><th scope="row">Git history</th><td><span class="table-check" aria-hidden="true">✓</span> Signed, permanent objects</td><td>While your plan is active</td></tr>
+              <tr><th scope="row">Static assets</th><td><span class="table-check" aria-hidden="true">✓</span> Permanent storage, no monthly meter</td><td>Hosted on an active plan</td></tr>
+              <tr><th scope="row">Custom names</th><td><span class="table-check" aria-hidden="true">✓</span> Instant FlashNS + HTTPS</td><td>DNS records and propagation</td></tr>
+              <tr><th scope="row">Preview expiry</th><td><span class="table-check" aria-hidden="true">✓</span> TTL cutoff at the edge</td><td>Manual cleanup</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="quickstart-section" id="quickstart" aria-labelledby="quickstart-title">
+        <div class="section-shell quickstart-inner">
+          <div class="quickstart-heading">
+            <p class="eyebrow"><span class="section-number">04 /</span> YOUR FIRST FIVE MINUTES</p>
+            <h2 id="quickstart-title">From zero to <em>still here.</em></h2>
+            <p>Install the tools once. Keep the keys yours. Ship when you’re ready.</p>
+          </div>
+          <div class="quickstart-steps">
+            <article class="quickstart-step">
+              <span class="step-number">01</span>
+              <div><h3>Install the local tools</h3><p>Build the Git transport and CLI, then put them on your path.</p><div class="quick-command"><code id="quick-command-1">bun install &amp;&amp; ./scripts/install-local.sh</code><button class="copy-button" type="button" data-copy-target="quick-command-1" aria-label="Copy install command">Copy</button></div></div>
+            </article>
+            <article class="quickstart-step">
+              <span class="step-number">02</span>
+              <div><h3>Create your identity</h3><p>Permahub creates your Ed25519 key pair locally. The private key stays with you.</p><div class="quick-command"><code id="quick-command-2">permahub init</code><button class="copy-button" type="button" data-copy-target="quick-command-2" aria-label="Copy identity command">Copy</button></div></div>
+            </article>
+            <article class="quickstart-step">
+              <span class="step-number">03</span>
+              <div><h3>Deploy, then name it</h3><p>Publish your build and link a readable name to its manifest.</p><div class="quick-command quick-command-multi"><code id="quick-command-3">permahub deploy ./dist --project my-site<br />permahub flashns link myapp.bernie --manifest &lt;manifest-id&gt;</code><button class="copy-button" type="button" data-copy-target="quick-command-3" aria-label="Copy deploy and FlashNS commands">Copy</button></div></div>
+            </article>
+          </div>
+          <div class="quickstart-cta"><span>Built for the internet you want to leave behind.</span><a class="button button-primary" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <a class="wordmark footer-wordmark" href="#top" aria-label="Permahub home"><span class="wordmark-mark" aria-hidden="true">p/</span><span>permahub</span><span class="wordmark-period" aria-hidden="true">.</span></a>
+      <p>Keep the code.<br />Lose the expiration date.</p>
+      <div class="footer-links"><a href="https://dashboard.permahub.click">Dashboard <span aria-hidden="true">↗</span></a><a href="https://github.com/permahub-click">GitHub <span aria-hidden="true">↗</span></a></div>
+      <span class="footer-note">BUILT TO STAY · PERMAHUB.CLICK</span>
+    </footer>
+    <script>import '../scripts/app';</script>
+  </body>
+</html>

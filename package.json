@@ -1,11 +1,13 @@
 {
-  "name": "permahub", "private": true, "license": "MIT", "type": "module",
-  "workspaces": ["packages/shared", "packages/cli", "packages/worker", "apps/web"],
+  "name": "permahub", "private": true, "license": "AGPL-3.0-only", "type": "module",
+  "workspaces": ["packages/shared", "packages/cli", "packages/worker", "apps/web", "apps/landing"],
   "scripts": {
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun test packages/shared packages/cli && bun run --cwd packages/worker test",
     "build": "bun run --cwd apps/web build",
-    "dev": "bun run --cwd apps/web dev"
+    "build:landing": "bun run --cwd apps/landing build && bun scripts/check-assets.ts",
+    "dev": "bun run --cwd apps/web dev",
+    "dev:landing": "bun run --cwd apps/landing dev"
   },
   "devDependencies": {"typescript": "^5.9.3", "@types/bun": "latest"}
 }

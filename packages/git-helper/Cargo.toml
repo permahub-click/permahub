@@ -2,7 +2,7 @@
 name = "git-remote-permahub"
 version = "1.0.0"
 edition = "2021"
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [dependencies]
 anyhow = "1"

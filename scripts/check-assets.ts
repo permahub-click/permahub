@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-const root = new URL('../apps/web/dist/', import.meta.url).pathname;
+const apps = new URL('../apps/', import.meta.url).pathname;
 async function check(dir: string): Promise<number> {
   let count = 0;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -10,4 +10,12 @@ async function check(dir: string): Promise<number> {
   }
   return count;
 }
-console.log(`Verified ${await check(root)} generated assets: each is <= 95,000 bytes.`);
+let count = 0, checked = 0;
+for (const app of await readdir(apps, { withFileTypes: true })) {
+  if (!app.isDirectory()) continue;
+  const appDir = join(apps, app.name), contents = await readdir(appDir, { withFileTypes: true });
+  if (!contents.some(entry => entry.isDirectory() && entry.name === 'dist')) continue;
+  count += await check(join(appDir, 'dist')); checked++;
+}
+if (!checked) throw new Error('No generated app assets found under apps/*/dist');
+console.log(`Verified ${count} generated assets across ${checked} apps: each is <= 95,000 bytes.`);

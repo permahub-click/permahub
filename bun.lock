@@ -9,6 +9,19 @@
         "typescript": "^5.9.3",
       },
     },
+    "apps/landing": {
+      "name": "@permahub/landing",
+      "version": "1.0.0",
+      "dependencies": {
+        "@tailwindcss/vite": "^4.1.17",
+        "astro": "^5.16.0",
+        "tailwindcss": "^4.1.17",
+      },
+      "devDependencies": {
+        "@astrojs/check": "^0.9.5",
+        "typescript": "^5.9.3",
+      },
+    },
     "apps/web": {
       "name": "@permahub/web",
       "version": "1.0.0",
@@ -247,6 +260,8 @@
     "@oslojs/encoding": ["@oslojs/encoding@1.1.0", "", {}, "sha512-70wQhgYmndg4GCPxPPxPGevRKqTIJ2Nh4OkiMWmDAVYsTQ+Ta7Sq+rPevXyXGdzr30/qZBnyOalCszoMxlyldQ=="],
 
     "@permahub/cli": ["@permahub/cli@workspace:packages/cli"],
+
+    "@permahub/landing": ["@permahub/landing@workspace:apps/landing"],
 
     "@permahub/shared": ["@permahub/shared@workspace:packages/shared"],
 
