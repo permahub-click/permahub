@@ -1,0 +1,16 @@
+node_modules/
+target/
+dist/
+.astro/
+.wrangler/
+.env*
+*.pem
+key.json
+upload-key.json
+.dev.vars*
+*.log
+*.tmp
+*.temp
+.claude/
+.playwright-mcp/
+permahub-*.png

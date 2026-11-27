@@ -1,0 +1,11 @@
+{
+  "name": "permahub", "private": true, "license": "MIT", "type": "module",
+  "workspaces": ["packages/shared", "packages/cli", "packages/worker", "apps/web"],
+  "scripts": {
+    "typecheck": "bun run --filter '*' typecheck",
+    "test": "bun test packages/shared packages/cli && bun run --cwd packages/worker test",
+    "build": "bun run --cwd apps/web build",
+    "dev": "bun run --cwd apps/web dev"
+  },
+  "devDependencies": {"typescript": "^5.9.3", "@types/bun": "latest"}
+}

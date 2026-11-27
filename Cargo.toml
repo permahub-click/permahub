@@ -1,0 +1,3 @@
+[workspace]
+members = ["packages/git-helper"]
+resolver = "2"
