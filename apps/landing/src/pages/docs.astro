@@ -1,0 +1,137 @@
+---
+import '../styles/global.css';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#070908" />
+    <meta name="description" content="Learn how to install Permahub, publish public Git repositories and static sites, and create FlashNS links." />
+    <link rel="canonical" href="https://permahub.click/docs/" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='13' fill='%23B8FF3B'/%3E%3Cpath d='M13 11h8v5c2-4 5-6 10-6 8 0 13 6 13 15S39 40 31 40c-4 0-7-2-9-5v12h-9V11Zm16 22c4 0 6-3 6-8s-2-8-6-8-7 3-7 8 3 8 7 8Z' fill='%23070908'/%3E%3C/svg%3E" />
+    <title>Permahub Docs — Get started</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to documentation</a>
+    <header class="site-header">
+      <a class="wordmark" href="/" aria-label="Permahub home"><span class="wordmark-mark" aria-hidden="true">p/</span><span>permahub</span><span class="wordmark-period" aria-hidden="true">.</span></a>
+      <nav class="site-nav docs-nav" aria-label="Documentation navigation">
+        <a href="#quickstart">Quickstart</a>
+        <a href="#git">Git</a>
+        <a href="#deploy">Deploy</a>
+        <a href="#flashns">FlashNS</a>
+        <a href="https://github.com/permahub-click/documentation/blob/main/quickstart.vi.md">Tiếng Việt</a>
+      </nav>
+      <a class="button button-nav" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a>
+    </header>
+    <main id="main" class="docs-main">
+      <div class="docs-layout">
+        <aside class="docs-sidebar" aria-label="On this page">
+          <p class="eyebrow">PERMAHUB / DOCS</p>
+          <a href="#quickstart">Quickstart</a>
+          <a href="#identity">Identity &amp; safety</a>
+          <a href="#git">Git repositories</a>
+          <a href="#deploy">Static deployments</a>
+          <a href="#flashns">FlashNS names</a>
+          <a href="#dashboard">Dashboard</a>
+          <a href="#limits">Limits &amp; troubleshooting</a>
+          <a href="https://github.com/permahub-click/documentation">More documentation ↗</a>
+        </aside>
+        <article class="docs-content">
+          <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> THE USER GUIDE</p>
+          <h1>Make something <em>that stays.</em></h1>
+          <p class="docs-lede">A practical guide to your Permahub identity, permanent public Git, static-site releases, and FlashNS links. Start with the quickstart, then jump to the workflow you need.</p>
+          <div class="docs-warning"><strong>Before you publish</strong><p>Treat everything you upload as public and permanent. Never upload secrets, private repositories, personal data, or files you would not want to share. Expiring a name or rolling back a release does not erase uploaded content.</p></div>
+
+          <section id="quickstart" class="docs-section">
+            <p class="docs-kicker">01 / FIRST STEPS</p>
+            <h2>Quickstart</h2>
+            <p>Install the local tools, create your identity, then deploy a built static site. You need Git, Bun, Rust/Cargo, and the build tools required by your operating system.</p>
+            <pre><code>git clone https://github.com/permahub-click/permahub.git
+cd permahub
+bash scripts/install-local.sh
+export PATH="$HOME/.local/bin:$PATH"
+permahub init</code></pre>
+            <p>The installer builds <code>permahub</code> and <code>git-remote-permahub</code> into <code>~/.local/bin</code>. The initialization command creates local identity and upload keys and prints your public <code>ed25519:</code> identity. Back up both private key files securely; see <a href="#identity">Identity &amp; safety</a>.</p>
+            <p>Build your site with its normal framework command, then deploy the output directory containing <code>index.html</code>:</p>
+            <pre><code>permahub deploy ./dist --project my-site</code></pre>
+            <p>Choose an available lowercase DNS-safe name in place of <code>my-site</code>. The CLI prints the HTTPS URL and manifest ID.</p>
+          </section>
+
+          <section id="identity" class="docs-section">
+            <p class="docs-kicker">02 / OWNERSHIP</p>
+            <h2>Your identity, your keys</h2>
+            <p><code>~/.permahub/key.json</code> signs Git, deployment, and FlashNS changes. <code>~/.permahub/upload-key.json</code> signs uploaded content. Keep both private and backed up. The printed <code>ed25519:…</code> public identity is safe to share and is used to explore your records.</p>
+            <ul>
+              <li>Never commit, upload, or send either key file.</li>
+              <li>On the dashboard, load only <code>key.json</code> when you need to sign. Never choose <code>upload-key.json</code>.</li>
+              <li>Only load a key on the trusted HTTPS dashboard. The key stays in page memory until you forget it or close the page.</li>
+              <li>There is no account password, key recovery, or implemented ownership transfer. A new key is a new identity.</li>
+            </ul>
+          </section>
+
+          <section id="git" class="docs-section">
+            <p class="docs-kicker">03 / PUBLIC REPOSITORIES</p>
+            <h2>Use Git like you already do</h2>
+            <p>From an existing Git repository, add a Permahub remote using the public key printed by <code>permahub init</code>:</p>
+            <pre><code>git remote add permahub permahub://ed25519:YOUR_PUBLIC_KEY/my-repo
+git push permahub main</code></pre>
+            <p>Replace <code>YOUR_PUBLIC_KEY</code> with the 64-character lowercase hex key, and <code>my-repo</code> with a lowercase DNS-safe repository name. Your signing key must match the owner in the URL. The first successful push registers the repository.</p>
+            <p>Clone a public repository with its owner's public identity:</p>
+            <pre><code>git clone permahub://ed25519:OWNER_PUBLIC_KEY/my-repo</code></pre>
+            <p>The Permahub Git transport helper must be installed on the machine using this URL. Repositories are public; Permahub does not currently provide private-repository access control. A Git push stores source objects but does not run a framework build.</p>
+          </section>
+
+          <section id="deploy" class="docs-section">
+            <p class="docs-kicker">04 / STATIC HOSTING</p>
+            <h2>Ship a static site</h2>
+            <p>Run your framework's build locally first. Deploy the generated folder, not the app source, and make sure it contains a root <code>index.html</code>.</p>
+            <pre><code>permahub deploy ./dist --project my-site
+permahub deploy ./dist --project my-site --branch feature-demo</code></pre>
+            <p>The <code>main</code> branch serves at <code>https://my-site.permahub.click</code>. Other branches get a sanitized preview name and an ephemeral route, typically expiring after 24 hours. Check the exact URL printed by the CLI.</p>
+            <p>The CLI uploads every file under the selected directory, including hidden files; <code>.gitignore</code> does not filter them. It rejects symbolic links. Review your build output before deployment and exclude credentials or private data.</p>
+            <p>To switch an active branch back to a previous deployment, open the dashboard, explore your owner, select <strong>Deployments</strong>, load your matching <code>key.json</code>, then choose <strong>Signed rollback</strong> beside the desired release. Rollback changes the active route; it does not delete uploaded content.</p>
+          </section>
+
+          <section id="flashns" class="docs-section">
+            <p class="docs-kicker">05 / READABLE NAMES</p>
+            <h2>Give content a FlashNS name</h2>
+            <p>Link the manifest ID from a deployment to a readable name:</p>
+            <pre><code>permahub flashns link myapp.bernie --manifest MANIFEST_ID --mode permanent
+permahub flashns link preview.permahub --manifest MANIFEST_ID --mode ephemeral --ttl 3600</code></pre>
+            <p>Custom suffixes such as <code>.bernie</code> are FlashNS names, not public DNS registrations. Permahub maps them to a Cloud HTTPS alias. Use the exact <strong>Live HTTPS</strong> URL printed by the CLI or shown in the dashboard for ordinary browser access.</p>
+            <p>Ephemeral names expire after the selected TTL (60–31,536,000 seconds; default 86,400). Permanent names do not expire. Expiration disables the route but does not delete the referenced content. Names must be DNS-safe and available to your owner.</p>
+          </section>
+
+          <section id="dashboard" class="docs-section">
+            <p class="docs-kicker">06 / BROWSER WORKSPACE</p>
+            <h2>Explore in the dashboard</h2>
+            <ol>
+              <li>Open <a href="https://dashboard.permahub.click">dashboard.permahub.click</a>.</li>
+              <li>Enter your full public <code>ed25519:…</code> owner identity and select <strong>Explore owner</strong>.</li>
+              <li>Browse repositories, deployments, and FlashNS records without loading a key.</li>
+              <li>Load the matching <code>key.json</code> only when you need to link a FlashNS record or roll back a deployment.</li>
+            </ol>
+            <p>Public browsing does not require a private key. The dashboard is not a Git client and does not upload site files; use the CLI for those tasks.</p>
+          </section>
+
+          <section id="limits" class="docs-section">
+            <p class="docs-kicker">07 / PRACTICAL DETAILS</p>
+            <h2>Limits &amp; troubleshooting</h2>
+            <ul>
+              <li>Project and repository names must be lowercase DNS-safe labels of 1–63 characters.</li>
+              <li>Deployments need a root <code>index.html</code>; build output locally first.</li>
+              <li>Each uploaded content item is limited to 64 MiB. A 95,000-byte direct-upload threshold triggers chunking; it is not the maximum asset size.</li>
+              <li>A path manifest must fit within 95,000 bytes, so extremely large file lists or long paths may fail.</li>
+              <li>If commands are not found, add <code>~/.local/bin</code> to <code>PATH</code> and verify with <code>command -v permahub</code>.</li>
+              <li>If a name or alias is unavailable, choose a different one; Permahub will not take another owner's active name.</li>
+            </ul>
+            <p>Storage uploads depend on ArDrive Turbo, and routing depends on the Permahub API and edge services. Permanent storage does not promise an unlimited free tier, custom-name URLs do not become DNS-registered domains, and the current service does not publish an availability SLA.</p>
+          </section>
+          <footer class="docs-footer"><a href="/">← Back to Permahub</a><a href="https://github.com/permahub-click/documentation">Full documentation repository ↗</a><a href="https://github.com/permahub-click/permahub/issues">Report a problem ↗</a></footer>
+        </article>
+      </div>
+    </main>
+  </body>
+</html>
