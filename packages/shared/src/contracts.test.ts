@@ -1,5 +1,5 @@
 import { describe, test, expect, spyOn } from 'bun:test';
-import { canonicalize, dataItem, digest, hex, base64url, privateKey, publicKey, signingMessage, signEnvelope, verifyEnvelope, reconstruct, sha256, encoder, validRef, previewName, normalizeDomain, cloudAlias, type KeyFile, type ChunkManifest } from './index';
+import { canonicalize, dataItem, digest, hex, base64url, privateKey, publicKey, signingMessage, signEnvelope, verifyEnvelope, reconstruct, sha256, encoder, validRef, previewName, normalizeDomain, flashNamespace, availableFlashNamespace, systemDomainOwner, cloudAlias, type KeyFile, type ChunkManifest } from './index';
 const seed = '07'.repeat(32);
 async function testKey(): Promise<KeyFile> {
   const jwk = await crypto.subtle.exportKey('jwk', await privateKey(seed));
@@ -12,6 +12,34 @@ describe('Cross-package contracts', () => {
     for (const name of ['myapp.bernie', 'portal.hackon', 'demo.web3', 'preview.permahub.click']) expect(normalizeDomain(name.toUpperCase() + '.')).toBe(name);
     for (const name of ['', '.bernie', 'a..bernie', '-a.bernie', 'a-.bernie', 'https://myapp.bernie', 'a/b.bernie', 'a_b.bernie', 'münchen.bernie', `${'a'.repeat(64)}.bernie`, `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(63)}`]) expect(() => normalizeDomain(name)).toThrow();
     expect(normalizeDomain(`${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`).length).toBe(253);
+  });
+  test('namespace authorization rejects public/unknown suffixes and requires independent authenticated root denial', async () => {
+    for (const name of ['example.com', 'nonexistent.co.uk', 'unknown.random', 'permahub.click.evil', 'a..bernie']) expect(flashNamespace(name)).toBe(false);
+    for (const name of ['myapp.bernie', 'preview.permahub', 'portal.hackon', 'demo.web3', 'preview']) expect(flashNamespace(name)).toBe(true);
+    const fetch = spyOn(globalThis, 'fetch');
+    try {
+      for (const result of [{ Status: 0, Answer: [{ type: 2 }] }, { Status: 2 }, { Status: 3 }, { Status: 3, AD: true, Authority: [{ name: 'bernie.', type: 6 }] }]) {
+        fetch.mockResolvedValue(Response.json(result));
+        expect(await availableFlashNamespace('myapp.bernie')).toBe(false);
+      }
+      fetch.mockRejectedValue(new Error('offline'));
+      expect(await availableFlashNamespace('myapp.bernie')).toBe(false);
+      fetch.mockResolvedValue(Response.json({ Status: 3, AD: true, Authority: [{ name: '.', type: 6 }] }));
+      expect(await availableFlashNamespace('myapp.bernie')).toBe(true);
+      expect(String(fetch.mock.calls.at(-1)![0])).toBe('https://1.1.1.1/dns-query?name=bernie.&type=NS');
+      fetch.mockClear();
+      expect(await availableFlashNamespace('example.com')).toBe(false);
+      expect(await availableFlashNamespace('preview.permahub.click')).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { fetch.mockRestore(); }
+  });
+  test('system domains require the exact configured public owner', () => {
+    const owner = `ed25519:${'a'.repeat(64)}`;
+    expect(systemDomainOwner('permahub.click', owner)).toBe(false);
+    expect(systemDomainOwner('www.permahub.click', owner, 'invalid')).toBe(false);
+    expect(systemDomainOwner('permahub.click', owner, `ed25519:${'b'.repeat(64)}`)).toBe(false);
+    expect(systemDomainOwner('permahub.click', owner, owner)).toBe(true);
+    expect(systemDomainOwner('dashboard.permahub.click', owner, owner)).toBe(false);
   });
   test('Cloud aliases preserve Permahub subdomains and map custom TLDs', () => {
     expect(cloudAlias('weare.permahub')).toBe('weare.permahub.click');

@@ -1,4 +1,4 @@
-import { fromBase64, normalizeDomain } from '@permahub/shared';
+import { fromBase64, normalizeDomain, availableFlashNamespace, systemDomainOwner } from '@permahub/shared';
 import { catalog, rpc, requireValue, type Env } from './core';
 import type { Domain } from './coordinators';
 const enc = new TextEncoder();
@@ -13,7 +13,12 @@ export async function resolveDomainRecord(env: Env, fqdn: string): Promise<Domai
   return rpc(catalog(env), '/domain-record', { fqdn });
 }
 export async function resolveCloudDomain(env: Env, fqdn: string): Promise<Domain | null> {
-  return await resolveDomainRecord(env, fqdn) ?? rpc(catalog(env), '/domain-alias', { alias: fqdn });
+  if (!await availableFlashNamespace(fqdn)) return null;
+  const record: Domain | null = await resolveDomainRecord(env, fqdn) ?? await rpc(catalog(env), '/domain-alias', { alias: fqdn });
+  if (!record || (record.fqdn !== fqdn && !await availableFlashNamespace(record.fqdn))) return null;
+  if (['permahub.click', 'www.permahub.click'].includes(record.fqdn) && !systemDomainOwner(record.fqdn, record.owner, env.PERMAHUB_SYSTEM_OWNER)) return null;
+  if (record.fqdn === 'api.permahub.click') return null;
+  return record;
 }
 function dnsName(name: string): Uint8Array {
   const values: number[] = [];

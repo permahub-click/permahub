@@ -13,6 +13,26 @@ export function normalizeDomain(value: string): string {
   if (fqdn.length > 253 || !fqdn.split('.').every(label => NAME_RE.test(label))) throw new Error('Domain must contain DNS-safe ASCII labels of 1–63 characters (maximum 253 characters)');
   return fqdn;
 }
+export function flashNamespace(value: string): boolean {
+  let fqdn: string;
+  try { fqdn = normalizeDomain(value); } catch { return false; }
+  return fqdn === 'permahub.click' || fqdn.endsWith('.permahub.click') || ['bernie', 'hackon', 'web3', 'permahub'].some(tld => fqdn.endsWith(`.${tld}`));
+}
+export async function availableFlashNamespace(value: string): Promise<boolean> {
+  const fqdn = normalizeDomain(value);
+  if (!flashNamespace(fqdn)) return false;
+  if (fqdn === 'permahub.click' || fqdn.endsWith('.permahub.click')) return true;
+  const tld = fqdn.split('.').at(-1)!;
+  try {
+    const response = await fetch(`https://1.1.1.1/dns-query?name=${tld}.&type=NS`, { headers: { Accept: 'application/dns-json' }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return false;
+    const result = await response.json() as { Status?: number; AD?: boolean; Answer?: unknown[]; Authority?: { name: string; type: number }[] };
+    return result.Status === 3 && result.AD === true && !result.Answer?.length && result.Authority?.some(record => record.name === '.' && record.type === 6) === true;
+  } catch { return false; }
+}
+export function systemDomainOwner(fqdn: string, owner: string, configured?: string): boolean {
+  return ['permahub.click', 'www.permahub.click'].includes(fqdn) && OWNER_RE.test(configured ?? '') && owner === configured;
+}
 export function cloudAlias(value: string): string {
   const fqdn = normalizeDomain(value);
   if (fqdn === 'permahub.click' || fqdn.endsWith('.permahub.click')) return fqdn;

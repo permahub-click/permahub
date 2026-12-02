@@ -100,7 +100,8 @@ permahub deploy ./dist --project my-site --branch feature-demo</code></pre>
             <p>Link the manifest ID from a deployment to a readable name:</p>
             <pre><code>permahub flashns link myapp.bernie --manifest MANIFEST_ID --mode permanent
 permahub flashns link preview.permahub --manifest MANIFEST_ID --mode ephemeral --ttl 3600</code></pre>
-            <p>Custom suffixes such as <code>.bernie</code> are FlashNS names, not public DNS registrations. Permahub maps them to a Cloud HTTPS alias. Use the exact <strong>Live HTTPS</strong> URL printed by the CLI or shown in the dashboard for ordinary browser access.</p>
+            <p>Custom suffixes such as <code>.bernie</code> are FlashNS names, not public DNS registrations. Permahub currently supports <code>.bernie</code>, <code>.hackon</code>, <code>.web3</code>, <code>.permahub</code>, and names under <code>.permahub.click</code>. It refuses public or delegated DNS suffixes; there is no DNS TXT ownership challenge for public domains. Permahub maps accepted names to a Cloud HTTPS alias. Use the exact <strong>Live HTTPS</strong> URL printed by the CLI or shown in the dashboard for ordinary browser access.</p>
+            <p>Registration and routing independently check the public DNS delegation state of custom suffixes and fail closed when that check is unavailable. Public DNS queries without an eligible FlashNS record continue upstream; a Permahub TXT marker is not proof of ownership.</p>
             <p>Ephemeral names expire after the selected TTL (60–31,536,000 seconds; default 86,400). Permanent names do not expire. Expiration disables the route but does not delete the referenced content. Names must be DNS-safe and available to your owner.</p>
           </section>
 

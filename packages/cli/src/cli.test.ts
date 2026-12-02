@@ -107,7 +107,7 @@ test('FlashNS signs normalized domains and prints cloud HTTPS aliases', async ()
     expect(calls).toHaveLength(3);
   } finally { if (originalHome === undefined) delete process.env.HOME; else process.env.HOME = originalHome; fetch.mockRestore(); log.mockRestore(); }
 });
-function dnsQuestion(name = 'site.test', type = 1): Uint8Array {
+function dnsQuestion(name = 'site.permahub.click', type = 1): Uint8Array {
   const parts = name.split('.').flatMap(label => [label.length, ...Buffer.from(label)]);
   return Uint8Array.from([0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, ...parts, 0, type >> 8, type & 255, 0, 1]);
 }
@@ -138,7 +138,7 @@ test('DNS rewrites registered A and AAAA only, preserving public and unconfirmed
   const upstream = dnsFixture();
   try {
     const a = await forwardResolverDns(dnsQuestion(), upstream.api); expect([...a.slice(-4)]).toEqual([127, 0, 0, 1]);
-    const aaaa = await forwardResolverDns(dnsQuestion('site.test', 28), upstream.api); expect([...aaaa.slice(-16)]).toEqual([...new Uint8Array(15), 1]);
+    const aaaa = await forwardResolverDns(dnsQuestion('site.permahub.click', 28), upstream.api); expect([...aaaa.slice(-16)]).toEqual([...new Uint8Array(15), 1]);
     upstream.proofFailure(); expect(await forwardResolverDns(dnsQuestion(), upstream.api)).toEqual(dnsAnswer(dnsQuestion(), Uint8Array.of(203, 0, 113, 7)));
   } finally { await upstream.close(); }
   const publicDns = dnsFixture();
@@ -148,6 +148,13 @@ test('DNS rewrites registered A and AAAA only, preserving public and unconfirmed
   } finally { await publicDns.close(); }
   const unregistered = dnsFixture();
   try { unregistered.ordinary(); expect(await forwardResolverDns(dnsQuestion(), unregistered.api)).toEqual(dnsAnswer(dnsQuestion(), Uint8Array.of(203, 0, 113, 7))); } finally { await unregistered.close(); }
+});
+test('public names are never redirected even with an authoritative Permahub marker', async () => {
+  const upstream = dnsFixture();
+  try {
+    const q = dnsQuestion('example.com');
+    expect(await forwardResolverDns(q, upstream.api)).toEqual(dnsAnswer(q, Uint8Array.of(203, 0, 113, 7)));
+  } finally { await upstream.close(); }
 });
 test('DNS rejects malformed compression and returns SERVFAIL for unavailable upstream', async () => {
   const malformed = Uint8Array.from([0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 12, 0, 1, 0, 1]);
@@ -186,13 +193,15 @@ test('HTTP proxy preserves streaming bytes, status, headers, redirects, Host nor
   } });
   const resolver = await startResolver({ api: upstream.url.origin, httpPort: 0, dnsPort: 0 });
   try {
-    const response = await fetch(`http://127.0.0.1:${resolver.httpPort}/asset?q=1`, { method: 'POST', headers: { Host: 'MiXeD.Test:8080', 'X-Permahub-Host': 'attacker.test', Connection: 'x-remove', 'X-Remove': 'secret' }, body: 'request body', decompress: false });
+    const response = await fetch(`http://127.0.0.1:${resolver.httpPort}/asset?q=1`, { method: 'POST', headers: { Host: 'MiXeD.Permahub.Click:8080', 'X-Permahub-Host': 'attacker.test', Connection: 'x-remove', 'X-Remove': 'secret' }, body: 'request body', decompress: false });
     expect(response.status).toBe(201); expect(response.headers.get('x-upstream')).toBe('present'); expect(response.headers.get('content-encoding')).toBe('gzip');
     const bytes = new Uint8Array(await response.arrayBuffer()); expect(bytes.length).toBe(Number(response.headers.get('content-length'))); expect(Buffer.from(Bun.gunzipSync(bytes)).toString()).toBe('streamed payload');
-    expect(seen[0]!.override).toBe('mixed.test'); expect(seen[0]!.host).toBe(upstream.url.host); expect(seen[0]!.body).toBe('request body'); expect(seen[0]!.url).toEndWith('/asset?q=1'); expect(seen[0]!.removed).toBeNull();
-    const redirect = await fetch(`http://[::1]:${resolver.httpPort}/redirect`, { headers: { Host: 'site.test' }, redirect: 'manual' });
+    expect(seen[0]!.override).toBe('mixed.permahub.click'); expect(seen[0]!.host).toBe(upstream.url.host); expect(seen[0]!.body).toBe('request body'); expect(seen[0]!.url).toEndWith('/asset?q=1'); expect(seen[0]!.removed).toBeNull();
+    const redirect = await fetch(`http://[::1]:${resolver.httpPort}/redirect`, { headers: { Host: 'site.permahub.click' }, redirect: 'manual' });
     expect(redirect.status).toBe(302); expect(redirect.headers.get('location')).toBe('https://example.com/elsewhere');
     expect((await fetch(`http://127.0.0.1:${resolver.httpPort}/`, { headers: { Host: 'bad..test' } })).status).toBe(400);
+    expect((await fetch(`http://127.0.0.1:${resolver.httpPort}/`, { headers: { Host: 'example.com' } })).status).toBe(403);
+    expect(seen).toHaveLength(2);
   } finally { await resolver.close(); await upstream.stop(true); }
 });
 test('429 retries reuse the exact signed item and never add payment headers', async () => {

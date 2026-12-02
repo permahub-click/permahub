@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { verifyEnvelope, OWNER_RE, NAME_RE, TX_RE, SHA1_RE, DIRECT_LIMIT, validRef, previewName, normalizeDomain, cloudAlias, RESERVED_DOMAINS, type Envelope, type ObjectMapping, type RefUpdate } from '@permahub/shared';
+import { verifyEnvelope, OWNER_RE, NAME_RE, TX_RE, SHA1_RE, DIRECT_LIMIT, validRef, previewName, normalizeDomain, availableFlashNamespace, cloudAlias, RESERVED_DOMAINS, systemDomainOwner, type Envelope, type ObjectMapping, type RefUpdate } from '@permahub/shared';
 import { type Env, HttpError, requireValue, verifyObject, pathManifest, rpc, catalog, gateway, DurableKV } from './core';
 const ZERO = '0'.repeat(40);
 export interface Domain { fqdn: string; cloud_fqdn?: string; subdomain?: string; ttl: number; owner: string; mode: 'ephemeral' | 'permanent'; expires_at: number | null; manifest_tx_id: string | null; repo?: string; branch?: string }
@@ -60,8 +60,8 @@ export class ObjectCoordinator extends DurableObject<Env> {
     const existing = this.domain(record.fqdn);
     const ownerLocked = ['permahub.click', 'www.permahub.click'].includes(record.fqdn);
     const ownershipRecord = ownerLocked ? this.domainRecord(record.fqdn) : existing;
-    requireValue(record.fqdn !== 'api.permahub.click', 'Reserved system domain', 403);
-    requireValue(!RESERVED_DOMAINS.has(record.fqdn) || ownerLocked || existing?.owner === record.owner, 'Reserved system domain', 403);
+    if (ownerLocked) requireValue(systemDomainOwner(record.fqdn, record.owner, this.env.PERMAHUB_SYSTEM_OWNER), 'System domain requires configured system owner', 403);
+    requireValue(!RESERVED_DOMAINS.has(record.fqdn) || ownerLocked, 'Reserved system domain', 403);
     requireValue(!ownershipRecord || ownershipRecord.owner === record.owner, 'Domain belongs to another owner', ownerLocked ? 403 : 409);
     const alias = cloudAlias(record.fqdn);
     requireValue(!RESERVED_DOMAINS.has(alias) || alias === record.fqdn, 'Reserved system domain', 403);
@@ -190,6 +190,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
       requireValue(typeof (p.fqdn ?? p.subdomain) === 'string' && TX_RE.test(p.manifest_tx_id) && ['ephemeral', 'permanent'].includes(p.mode), 'Invalid domain mapping');
       let fqdn: string;
       try { fqdn = normalizeDomain(p.fqdn ?? p.subdomain); } catch { throw new HttpError(400, 'Invalid domain name'); }
+      requireValue(await availableFlashNamespace(fqdn), 'Domain is outside an available FlashNS namespace; public DNS ownership verification is not supported', 403);
       try { cloudAlias(fqdn); } catch { throw new HttpError(400, 'Domain cannot be represented by a valid cloud HTTPS alias'); }
       const ttl = p.ttl ?? 86400;
       requireValue(Number.isSafeInteger(ttl) && ttl >= 60 && ttl <= 31_536_000, 'TTL must be 60–31536000 seconds');

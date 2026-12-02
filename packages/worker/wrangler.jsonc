@@ -4,6 +4,8 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-03-10",
 	"workers_dev": true,
+	// Set vars.PERMAHUB_SYSTEM_OWNER to the authorized public ed25519:<64 lowercase hex> identity.
+	// Missing configuration denies apex/www writes and routing; never put private keys here.
 	"routes": [
 		{
 			"pattern": "permahub.click/*",
