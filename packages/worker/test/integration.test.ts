@@ -1,11 +1,13 @@
 import { env, SELF, fetchMock, runInDurableObject } from 'cloudflare:test';
-import { beforeAll, afterEach, describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { Buffer } from 'node:buffer';
 import { signEnvelope, privateKey, hex, fromBase64, encoder, gitSha, digest, base64url, sha256, cloudAlias, type KeyFile, type ObjectMapping, type Envelope } from '@permahub/shared';
 import { parseQuestion } from '../src/dns';
 import { gateway as fetchGateway } from '../src/core';
-beforeAll(() => { fetchMock.activate(); fetchMock.disableNetConnect(); });
-afterEach(() => { fetchMock.assertNoPendingInterceptors(); });
+beforeAll(() => {
+  fetchMock.activate(); fetchMock.disableNetConnect();
+  for (const tld of ['bernie', 'hackon', 'web3', 'permahub']) fetchMock.get('https://1.1.1.1').intercept({ path: `/dns-query?name=${tld}.&type=NS` }).reply(200, JSON.stringify({ Status: 3, AD: true, Authority: [{ name: '.', type: 6 }] })).persist();
+});
 async function key(seed = '07'): Promise<KeyFile> {
   const private_key = seed.repeat(32), jwk = await crypto.subtle.exportKey('jwk', await privateKey(private_key));
   return { version: 1, algorithm: 'ed25519', private_key, public_key: hex(fromBase64(jwk.x!)) };
@@ -99,25 +101,25 @@ describe('Custom FlashNS domains', () => {
     const k = await key(), html = '<head></head><a href="/asset">Resolver</a>', ids = await deployment(k, 'resolver-source', html);
     const manifest = JSON.stringify({ manifest: 'irys/paths', version: '0.1.0', index: { path: 'index.html' }, paths: { 'index.html': { id: ids.asset, chunked: false } } });
     gateway(ids.manifest, manifest);
-    expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: 'resolver.test', manifest_tx_id: ids.manifest, mode: 'permanent' })).status).toBe(200);
+    expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: 'resolver.permahub.click', manifest_tx_id: ids.manifest, mode: 'permanent' })).status).toBe(200);
     gateway(ids.manifest, manifest, 4); gateway(ids.asset, html, 2);
     for (const path of ['/', '/api/v1/flashns/resolve/another.test/']) {
-      const response = await SELF.fetch(`https://api.permahub.click${path}`, { headers: { 'X-Permahub-Host': ' RESOLVER.TEST. ' } });
+      const response = await SELF.fetch(`https://api.permahub.click${path}`, { headers: { 'X-Permahub-Host': ' RESOLVER.PERMAHUB.CLICK. ' } });
       expect(response.status).toBe(200); expect(await response.text()).toBe(html);
       expect(response.headers.get('Content-Security-Policy')).toBeNull();
     }
-    const head = await SELF.fetch('https://api.permahub.click/', { method: 'HEAD', headers: { 'X-Permahub-Host': 'resolver.test' } });
+    const head = await SELF.fetch('https://api.permahub.click/', { method: 'HEAD', headers: { 'X-Permahub-Host': 'resolver.permahub.click' } });
     expect(head.status).toBe(200); expect(await head.text()).toBe('');
-    expect((await SELF.fetch('https://api.permahub.click/', { method: 'POST', headers: { 'X-Permahub-Host': 'resolver.test' } })).status).toBe(405);
+    expect((await SELF.fetch('https://api.permahub.click/', { method: 'POST', headers: { 'X-Permahub-Host': 'resolver.permahub.click' } })).status).toBe(405);
     expect((await SELF.fetch('https://api.permahub.click/', { headers: { 'X-Permahub-Host': 'missing.test' } })).status).toBe(404);
-    for (const value of ['', 'https://resolver.test', 'resolver.test:8080', 'a..test']) {
+    for (const value of ['', 'https://resolver.permahub.click', 'resolver.permahub.click:8080', 'a..test']) {
       expect((await SELF.fetch('https://api.permahub.click/', { headers: { 'X-Permahub-Host': value } })).status).toBe(400);
     }
-    expect(await (await SELF.fetch('https://permahub.click/', { headers: { 'X-Permahub-Host': 'resolver.test' } })).json()).toEqual({ service: 'Permahub', version: 1 });
+    expect(await (await SELF.fetch('https://permahub.click/', { headers: { 'X-Permahub-Host': 'resolver.permahub.click' } })).json()).toEqual({ service: 'Permahub', version: 1 });
     expect(await (await SELF.fetch('https://permahub.click/')).json()).toEqual({ service: 'Permahub', version: 1 });
     expect(await (await SELF.fetch('https://www.permahub.click/')).json()).toEqual({ service: 'Permahub', version: 1 });
-    expect((await SELF.fetch('https://edge.example/', { headers: { Host: 'api.permahub.click', 'X-Permahub-Host': 'resolver.test' } })).status).toBe(200);
-    expect((await SELF.fetch('https://unregistered.permahub.click/', { headers: { 'X-Permahub-Host': 'resolver.test' } })).status).toBe(404);
+    expect((await SELF.fetch('https://edge.example/', { headers: { Host: 'api.permahub.click', 'X-Permahub-Host': 'resolver.permahub.click' } })).status).toBe(200);
+    expect((await SELF.fetch('https://unregistered.permahub.click/', { headers: { 'X-Permahub-Host': 'resolver.permahub.click' } })).status).toBe(404);
     const native = await SELF.fetch('https://resolver-source.permahub.click/', { headers: { 'X-Permahub-Host': 'missing.test' } });
     expect(await native.text()).toBe(html);
   });
@@ -154,7 +156,7 @@ describe('Custom FlashNS domains', () => {
     expect((await signed(other, 'flashns', '/api/v1/flashns', { fqdn: 'expires.bernie', manifest_tx_id: ids.manifest, mode: 'permanent' })).status).toBe(200);
     expect((await env.PERMAHUB_KV.get(`flashns_owner:${owner}`, 'json') as any).domains.map((d: any) => d.fqdn)).not.toContain('expires.bernie');
   });
-  it('allows apex and www FlashNS records only for their first owner', async () => {
+  it('allows apex and www FlashNS records only for the configured system owner', async () => {
     const k = await key(), other = await key('09');
     const root = await deployment(k, 'root-source', '<h1>Root site</h1>'), www = await deployment(k, 'www-source', '<h1>WWW site</h1>');
     const sites = [
@@ -167,7 +169,7 @@ describe('Custom FlashNS domains', () => {
       expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: site.fqdn, manifest_tx_id: site.ids.manifest, mode: 'ephemeral', ttl: 600 })).status).toBe(200);
       expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: site.fqdn, manifest_tx_id: site.ids.manifest, mode: 'permanent' })).status).toBe(200);
       const stolen = await signed(other, 'flashns', '/api/v1/flashns', { fqdn: site.fqdn, manifest_tx_id: site.ids.manifest, mode: 'permanent' });
-      expect(stolen.status).toBe(403); expect(await stolen.json()).toEqual({ error: 'Domain belongs to another owner' });
+      expect(stolen.status).toBe(403); expect(await stolen.json()).toEqual({ error: 'System domain requires configured system owner' });
       gateway(site.ids.asset, site.html);
       const page = await SELF.fetch(`https://${site.fqdn}/`);
       expect(page.status).toBe(200); expect(await page.text()).toBe(site.html);
@@ -180,18 +182,34 @@ describe('Custom FlashNS domains', () => {
   it('rejects other reserved and malformed domains without registering them', async () => {
     const k = await key(), ids = await deployment(k, 'reserved-source');
     const manifest = JSON.stringify({ manifest: 'irys/paths', version: '0.1.0', index: { path: 'index.html' }, paths: { 'index.html': { id: ids.asset, chunked: false } } });
-    for (const fqdn of ['dashboard.permahub.click']) {
+    for (const fqdn of ['dashboard.permahub.click', 'api.permahub.click']) {
       gateway(ids.manifest, manifest);
       const response = await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' });
       expect(response.status).toBe(403); expect(await response.json()).toEqual({ error: 'Reserved system domain' });
     }
-    for (const fqdn of ['a..bernie', '-bad.bernie', 'https://myapp.bernie', 'www.permahub']) {
+    for (const fqdn of ['a..bernie', '-bad.bernie', 'https://myapp.bernie']) {
       gateway(ids.manifest, manifest);
       const response = await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' });
       expect(response.status).toBe(400);
     }
+    for (const fqdn of ['www.permahub.click.evil']) {
+      const response = await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' });
+      expect(response.status).toBe(403);
+    }
   });
-  it('forwards public DNS JSON, wire GET and wire POST without changing the query', async () => {
+  it('rejects public and unsupported namespaces before fetching a manifest', async () => {
+    for (const fqdn of ['example.com', 'absent.example.org', 'example.co.uk', 'unknown.random', 'permahub.click.evil']) {
+      expect((await signed(await key(), 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: 'a'.repeat(43), mode: 'permanent' })).status).toBe(403);
+    }
+  });
+  it('forwards public DNS JSON, wire GET and wire POST even with a legacy registry record', async () => {
+    await runInDurableObject(env.OBJECTS.get(env.OBJECTS.idFromName('catalog-v1')), async (_instance, state) => {
+      const record = { fqdn: 'example.com', owner: `ed25519:${'a'.repeat(64)}`, ttl: 600, mode: 'permanent', expires_at: null, manifest_tx_id: 'a'.repeat(43) };
+      state.storage.sql.exec('INSERT INTO domains VALUES(?,?,?,?)', record.fqdn, record.owner, JSON.stringify(record), null);
+      state.storage.sql.exec('INSERT INTO domain_aliases VALUES(?,?)', record.fqdn, 'example--com.permahub.click');
+    });
+    expect((await SELF.fetch('https://api.permahub.click/api/v1/flashns/resolve/example.com/')).status).toBe(404);
+    expect((await SELF.fetch('https://example--com.permahub.click/')).status).toBe(404);
     fetchMock.get('https://1.1.1.1').intercept({ path: '/dns-query?name=example.com&type=A', headers: { accept: 'application/dns-json' } }).reply(200, JSON.stringify({ Status: 0, Answer: [{ data: '93.184.215.14' }] }), { headers: { 'Content-Type': 'application/dns-json' } });
     expect((await (await SELF.fetch('https://api.permahub.click/dns-query?name=example.com&type=A')).json() as any).Answer[0].data).toBe('93.184.215.14');
     fetchMock.get('https://1.1.1.1').intercept({ path: '/dns-query?name=api.permahub.click&type=AAAA' }).reply(200, JSON.stringify({ Status: 0, Answer: [{ data: '2606:4700::1' }] }), { headers: { 'Content-Type': 'application/dns-json' } });
@@ -302,7 +320,7 @@ describe('Deployments, FlashNS and wildcard hosting', () => {
     gateway(manifest, manifestBody);
     expect((await signed(await key('09'), 'flashns', '/api/v1/flashns', { fqdn: 'dashboard.permahub.click', manifest_tx_id: manifest, mode: 'permanent' })).status).toBe(403);
     gateway(manifest, manifestBody);
-    expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: 'dashboard.permahub.click', manifest_tx_id: manifest, mode: 'permanent' })).status).toBe(200);
+    expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: 'dashboard.permahub.click', manifest_tx_id: manifest, mode: 'permanent' })).status).toBe(403);
     gateway(manifest, manifestBody, 4); gateway(asset, html, 3);
     for (const host of ['permahub.click', 'www.permahub.click', 'dashboard.permahub.click']) {
       const page = await SELF.fetch(`https://${host}/`);

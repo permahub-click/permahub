@@ -1,6 +1,6 @@
 import { createSocket } from 'node:dgram';
 import { createServer, type Socket } from 'node:net';
-import { normalizeDomain } from '@permahub/shared';
+import { normalizeDomain, flashNamespace } from '@permahub/shared';
 
 type Question = { name: string; type: number; qclass: number; end: number };
 type RecordEntry = { name: string; type: number; qclass: number; start: number; end: number };
@@ -86,7 +86,7 @@ export async function forwardDns(query: Uint8Array, api: string): Promise<Uint8A
   };
   try {
     const response = await doh(query);
-    if (q.qclass !== 1 || ![1, 28].includes(q.type) || (view(response).getUint16(2) & 0x20f)) return response;
+    if (!flashNamespace(q.name) || q.qclass !== 1 || ![1, 28].includes(q.type) || (view(response).getUint16(2) & 0x20f)) return response;
     let confirmed = false;
     try {
       const proof = await doh(txtQuery(query, q));
@@ -143,6 +143,7 @@ export async function startResolver(options: { api: string; httpPort: number; dn
       const host = request.headers.get('host') ?? '';
       if (!/^[^:\s/]+(?::\d+)?$/.test(host)) throw new Error('Invalid Host');
       fqdn = normalizeDomain(host.replace(/:\d+$/, ''));
+      if (!flashNamespace(fqdn)) return new Response('Host outside FlashNS namespaces', { status: 403 });
     } catch { return new Response('Invalid Host header', { status: 400 }); }
     const controller = new AbortController(); controllers.add(controller);
     try {
