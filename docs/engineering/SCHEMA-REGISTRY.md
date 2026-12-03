@@ -5,14 +5,18 @@ All machine-readable contracts in one place. **Rule:** every schema has an ID, a
 | Schema ID | File (proposed) | Version | Producer | Consumer | Compatibility |
 |---|---|---|---|---|---|
 | `permahub/manifest` | `schemas/manifest.v1.json` | 1.0.0 | CLI | CLI, control plane | Additive only within v1 |
-| `permahub/bundle` | `schemas/bundle.v1.json` | 1.0.0 | CLI | verifier, export | Additive only |
-| `permahub/receipt` | `schemas/receipt.v1.json` | 1.0.0 | verifier | everyone, incl. third parties | **Frozen**; breaking → v2 |
+| `permahub/bundle` | `schemas/bundle.v2.json` | 2.0.0 | CLI | verifier, export | **Frozen on publication**; changes → v3 |
+| `permahub/bundle` (legacy) | `schemas/bundle.v1.json` | 1.0.0 | never emitted | verifier (read only) | Documented, not produced |
+| `permahub/receipt` | `schemas/receipt.v2.json` | 2.0.0 | verifier | everyone, incl. third parties | Additive within v2 |
+| `permahub/receipt` (legacy) | `schemas/receipt.v1.json` | 1.0.0 | frozen | verifier | **Frozen forever** |
 | `permahub/error` | `schemas/error.v1.json` | 1.0.0 | CLI, API | CLI, agents | Additive enum values allowed |
 | `permahub/api` | `schemas/api.v1.yaml` (OpenAPI) | 1.0.0 | control plane | SDK/CLI | Additive |
 | `permahub/export` | `schemas/export.v1.json` | 1.0.0 | CLI | restore tooling | Additive |
 | `permahub/ci-binding` | `schemas/ci-binding.v1.json` | 1.0.0 | control plane | CI templates | Additive |
+| `permahub/key-history` | `schemas/key-history.v1.json` | 1.0.0 | control plane | verifier | Additive |
+| `permahub/revocation` | `schemas/revocation.v1.json` | 1.0.0 | control plane | verifier | Additive |
 
-**Canonicalization:** RFC 8785-style JSON Canonicalization Scheme (JCS): object keys sorted by UTF-16 code units; no insignificant whitespace; numbers in ECMAScript shortest round-trip form; `-0` normalized to `0`; non-finite numbers, unpaired surrogates and non-plain objects rejected. This matches the existing `canonicalize()` in `packages/shared` and must remain the single implementation used by the verifier.
+**Canonicalization:** RFC 8785-style JSON Canonicalization Scheme (JCS): object keys sorted by UTF-16 code units; no insignificant whitespace; numbers in ECMAScript shortest round-trip form; `-0` normalized to `0`; non-finite numbers, unpaired surrogates and non-plain objects rejected. The canonicalizer is owned by `packages/verify` (Apache-2.0) and consumed by the rest of the repo: the app may import it, the verifier may not import the app (ADR-0011). There is exactly one implementation per language, validated against the vectors in §5.
 
 ---
 
@@ -147,7 +151,11 @@ All machine-readable contracts in one place. **Rule:** every schema has an ID, a
 
 ---
 
-## 2. Bundle schema (`permahub/bundle` v1)
+## 2. Bundle schema (`permahub/bundle` v2)
+
+**v2 changes (ADR-0014):** identity moves from `bundle_digest` over the whole document to `content_digest` over the content set only. `snapshot_id`, `created_at`, `captured_by`, `tool_versions` and `storage_binding_id` move into an undigested `capture` block. A required `completeness` block becomes part of the digest. `source` gains `tree`, `lfs[]` and `submodules[]`; `source.commit` accepts 40 or 64 hex. In git mode `objects[]` enumerates **stored objects** (bundle packfile, LFS objects, artifact blobs), not source files — the committed file list is derived from the git tree.
+
+### v1 (legacy, not emitted)
 
 ```json
 {
@@ -198,11 +206,13 @@ All machine-readable contracts in one place. **Rule:** every schema has an ID, a
 }
 ```
 
-**Digest definition:** `bundle_digest = "sha256:" + hex(SHA-256(JCS(bundle_document_without_bundle_digest)))`. The document used for the digest excludes the `bundle_digest` field itself; `snapshot_digest` in receipts equals this value.
+**Digest definition (v2):** `content_digest = "sha256:" + hex(SHA-256(JCS(C)))` where `C` contains only `bundle_version`, `manifest_sha256`, `source` (`provider`, `commit`, `tree`, sorted `lfs[]`, sorted `submodules[]`), sorted `objects[]` and `completeness`. Capture metadata is excluded, so two captures of identical content with identical completeness produce the same digest. The complete normative definition is ADR-0014; this paragraph is a summary and the ADR wins. Receipts bind `content_digest`, never `snapshot_id`.
 
 ---
 
-## 3. Receipt schema (`permahub/receipt` v1) — FROZEN
+## 3. Receipt schema (`permahub/receipt` v2 current; v1 frozen)
+
+**v2 changes (ADR-0010):** `snapshot_digest` → `content_digest`; `result` → `outcome` (`verified`/`partial`/`failed`); required `trust_model`, `issuer_identity`, `executor`, `verification_levels`, `snapshot_completeness` and `nonce`; `ci_binding` required for every `executor: ci` record; `limitations` becomes a closed enum; `claims` is removed (the verifier reports record age instead). The JSON below is the frozen **v1** document, kept because v1 receipts must remain verifiable forever.
 
 ```json
 {
@@ -276,13 +286,16 @@ All machine-readable contracts in one place. **Rule:** every schema has an ID, a
 }
 ```
 
-**Signature definition:** `signature = hex(Ed25519.sign(JCS(receipt_body_without_signature)))`. The body **must** include `limitations` (at least one item) so a receipt can never imply more than was checked.
+**Signature definition (v2):** `signature = hex(Ed25519.sign(body_canonical))`, where `body_canonical` is the exact JCS bytes persisted by the producer. Producers MUST emit JCS-normalised numbers and MUST NOT rely on a consumer's JSON parser preserving their form. A verifier MUST re-canonicalize the parsed body and reject the record if the result differs from the recorded `body_sha256` — this is what makes the stored-bytes rule enforceable across implementations. `limitations` is a closed enum, shared verbatim with ADR-0010: `no_data_state`, `no_infrastructure_state`, `no_external_services`, `no_secrets_state`, `network_dependent_install`, `working_tree_excluded`, `lfs_not_captured`, `submodules_not_captured`, `smoke_checks_user_defined`, `trivial_smoke`, `partial_completeness`, `environment_customer_controlled`, `timestamp_self_asserted`, `signature_not_independent`.
 
 **Invariants (validated by the verifier):**
-- `result == "pass"` ⇒ every check with `result != "skipped"` is `"pass"`, and there is no `failure`.
-- `result == "fail"` ⇒ `failure` present.
-- `duration_ms ≈ finished_at - started_at` (tolerance 5 s).
-- `receipt_version == "1"`, `additionalProperties: false` everywhere.
+- `outcome == "verified"` ⇒ integrity, dependency and build checks pass, at least one non-trivial `smoke` check passed, `snapshot_completeness.status == "complete"`, no `failure`, and `limitations` contains no downgrading entry (`trivial_smoke`, `partial_completeness`, `network_dependent_install` against a `hermetic: true` manifest).
+- `outcome == "partial"` ⇒ integrity and build pass and at least one of the downgrade conditions above holds.
+- `outcome == "failed"` ⇒ `failure` present with exactly one category.
+- `trust_model == "keyless"` ⇒ `issuer_identity` and `ci_binding` present; `trust_model == "self"` ⇒ `ci_binding` may be absent when `executor == "local"`.
+- `limitations` must be consistent with `trust_model`: a `keyless` record may not carry `signature_not_independent`, and a `self` record may not omit it.
+- `duration_ms ≈ finished_at - started_at` (tolerance 5 s), both self-asserted.
+- `receipt_version == "2"`, `additionalProperties: false` everywhere.
 
 ---
 
@@ -337,6 +350,8 @@ Canonical body (exact bytes to sign, UTF-8):
 
 **Verification procedure:** parse JSON → JCS → SHA-256 must equal `body SHA-256` → Ed25519 verify with `public key` must succeed → mutate any byte and verification must fail. This is the acceptance test for PRD-AC-007.
 
+**The v2 vector does not exist yet and must not be invented.** Before `receipt.v2` is published, a second vector MUST be generated by the reference implementation and must cover, at minimum: a `partial` outcome; `trust_model: self` with `executor: local` and no `ci_binding`; a `jsonb` round-trip hazard (for example `1200.0`, `1e3`, a 64-bit integer at the safe-integer boundary); an empty `checks` array with the corresponding `limitations`; and a rejected-signature mutation. Until that vector exists and passes in both TypeScript and Rust, the v2 schema is `Draft`, not `Frozen`.
+
 ---
 
 ## 6. Cross-language alignment rules
@@ -348,6 +363,9 @@ Canonical body (exact bytes to sign, UTF-8):
 5. **Timestamps** are RFC 3339 UTC with `Z`; no local offsets.
 6. **Digests** always carry the `sha256:` prefix in external documents; internal bytea stores raw bytes.
 7. **Schema changes** require: version bump for breaking changes, registry update, test vector update, migration note in `docs/engineering/DATA-MODEL.md`.
+8. **Ownership and licence.** `packages/verify` owns the canonicalizer and the published schema files and ships them under Apache-2.0; the rest of the repository remains AGPL-3.0-only. The dependency is one-way: app → verify, never verify → app (ADR-0011).
+9. **Never re-canonicalize from a database representation.** Verification always runs over the stored canonical bytes; `jsonb`/`dict` round-trips are permitted for indexing only (ADR-0010 R4).
+10. **A schema is not `Frozen` until a v2 test vector passes.** Editorial `Frozen` status has no meaning without a vector; see §5.
 
 ---
 

@@ -18,9 +18,10 @@ This SRS specifies *behaviour*. Architecture and deployment are in `docs/archite
 |---|---|
 | **Project** | A named, versioned build target the customer wants to keep recoverable (normally one deployable app). |
 | **Manifest** | `permahub.yaml`, the declared inputs and checks for a project. |
-| **Snapshot** | An immutable, content-addressed bundle of a project's buildable state, identified by `snapshot_digest`. |
-| **Verification** | An executed restore of a snapshot in a clean environment plus build and smoke checks. |
-| **Receipt** | A signed JSON record of one verification run and its outcome. |
+| **Snapshot** | An immutable, content-addressed bundle of a project's captured state, identified by `content_digest`. Capture metadata (ULID, timestamp, tool versions) is excluded from the digest (ADR-0014). |
+| **Completeness** | The derived status of a snapshot — `complete`, `partial` or `degraded` — plus an itemised list of the state classes it did not capture. Part of the snapshot's identity. |
+| **Verification** | A rebuild of a snapshot in a clean environment plus declared behavioural checks. Dispatched to customer CI and recorded by observation, not by a Permahub runner (ADR-0013). |
+| **Receipt** | A signed JSON record of one rebuild, its declared `outcome`, trust model and coverage. It is a record under `self`/`notary` and independent evidence only under `keyless` (ADR-0010). |
 | **Workspace** | The tenant boundary: members, projects, billing, tokens. |
 | **Bundle** | The stored artifact: objects + `bundle.json`. |
 | **Drift** | A difference between a snapshot's declared inputs and the current project state. |
@@ -67,14 +68,14 @@ This SRS specifies *behaviour*. Architecture and deployment are in `docs/archite
 **Processing (normative order):**
 1. Validate manifest against schema v1.
 2. Scan for secrets (`E-SECRET` on high-confidence match).
-3. Build file inventory with size and SHA-256; apply `exclude`.
-4. Produce source archive: `git bundle create <tmp> --all` when Git is present and `source.mode: git`; else deterministic tar (`--sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner`).
-5. Collect declared inputs: lockfiles, runtime version files, Dockerfile/compose, deploy configs, CI config, migrations directory (schema only).
-6. Compute canonical `bundle.json` (see SCHEMA-REGISTRY) and `snapshot_digest = SHA-256(canonical bundle.json)`.
-7. Write objects with keys `objects/sha256/<hex>`; write `bundles/<digest>/bundle.json`; read back and verify every digest.
-8. Register snapshot metadata with the control plane (idempotent by digest).
-**Outputs:** `snapshot_id` (ULID), `snapshot_digest`, size, object count, exclusions, warnings.
-**Invariants:** a snapshot is never marked `complete` unless all objects and the bundle manifest are readable and hash-valid.
+3. Build file inventory with size and SHA-256; apply `exclude`. Inventory the working tree separately from the committed tree so the difference can be reported.
+4. Produce source archive: `git bundle create <tmp> --all` when Git is present and `source.mode: git`; else deterministic tar (`--sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner`). When `capture.working_tree` is enabled, also record the working-tree tree object (temporary index) and the staged/unstaged distinction. Fetch LFS objects and resolve submodules recursively, or record the exclusion with a reason code.
+5. Collect declared inputs: lockfiles, runtime version files, Dockerfile/compose, deploy configs, CI config, migrations directory (schema only), and any `require_artifacts` globs.
+6. Derive `completeness` from the exclusion list (never operator-settable), then compute `content_digest` over the content set only: manifest hash, source revision (commit/tree/LFS/submodules), stored objects, and completeness. Capture metadata is excluded (ADR-0014).
+7. Write objects with keys `objects/sha256/<hex>`; write `bundles/<content_digest>/bundle.json`; read back and verify every object and the digest.
+8. Register snapshot metadata with the control plane (deduplicated by `(workspace_id, content_digest)`; a duplicate capture is an audit event, not a new snapshot).
+**Outputs:** `snapshot_id` (ULID), `content_digest`, size, object count, `completeness.status`, itemised `excluded[]`, warnings. The excluded classes are printed on every run, not only on warnings.
+**Invariants:** a snapshot record is never marked `complete` unless all objects and the bundle manifest are readable and hash-valid, and a derived `completeness` block is present. "Complete" refers to the snapshot record only; it never asserts that the project's entire state was captured.
 **Failure:** storage write fail → `E_STORAGE`; hash mismatch → `E_INTEGRITY`; secret → `E_SECRET`; oversized → `E_QUOTA`.
 **Authorization:** member/CI/agent (agent restricted to allowlist).
 **Audit:** `snapshot.created` with digest, size, object count; never contents.
@@ -84,16 +85,16 @@ This SRS specifies *behaviour*. Architecture and deployment are in `docs/archite
 
 **Preconditions:** snapshot exists and is readable; runtime available (local container or CI runner); manifest declares build command and ≥1 smoke check (or `smoke: []` with an explicit `allow_no_smoke: true`).
 **Processing:**
-1. Resolve snapshot; fetch `bundle.json`; verify `snapshot_digest`.
+1. Resolve snapshot; fetch `bundle.json`; verify `content_digest` and the completeness block.
 2. Fetch and verify every object hash before extraction.
 3. Create an isolated workspace (temporary directory or container with a clean HOME and no host secrets).
-4. Restore source from bundle; verify the commit SHA matches `bundle.json` when present.
-5. Install dependencies strictly from lockfiles (fail on lockfile mutation unless `allow_lockfile_update: true`).
-6. Execute `build` with `timeout`.
-7. Execute each `smoke` check with `timeout`; record exit code, duration, and redacted output tail.
-8. Determine result: PASS iff integrity, dependency install, build, and all smoke checks pass.
-9. Canonicalize receipt body; sign with the workspace signing key (Ed25519); store; index.
-**Outputs:** receipt (JSON), exit code 0 on PASS / 3 on FAIL, human summary.
+4. Restore source from bundle; verify the commit/tree matches `bundle.json` when present. Record which working-tree classes were captured.
+5. Install dependencies strictly from lockfiles (fail on lockfile mutation unless `allow_lockfile_update: true`). Record whether the install was hermetic or network-dependent.
+6. Execute `build` with the CI-side timeout.
+7. Execute each `smoke` check; record exit code, duration, redacted output tail, and whether the check is trivial (a no-op denylist is maintained by the verifier).
+8. Derive `outcome` per ADR-0014: `verified` requires integrity, dependency install, build, at least one non-trivial behavioural check, `completeness: complete`, and no contradicted hermetic claim; `partial` otherwise when integrity and build pass; `failed` on any required failure.
+9. Canonicalize the receipt v2 body; sign it according to the declared `trust_model`; store the exact canonical bytes alongside a JSON index; index the record.
+**Outputs:** receipt v2 (JSON), exit code 0 on `verified`/`partial` and 3 on `failed`, human summary including `trust_model`, `outcome`, completeness and every `limitations` entry.
 **Failure taxonomy:** `integrity`, `dependency`, `build`, `runtime`, `smoke`, `timeout`, `environment`, `config`.
 **Environment capture:** image digest, OS, runtime version, package manager version, container runtime version, locale, timezone, CPU arch.
 **Authorization:** member/CI/agent.
@@ -119,16 +120,16 @@ This SRS specifies *behaviour*. Architecture and deployment are in `docs/archite
 ### 3.6 Scheduling and drift (FR-009/010)
 
 **Preconditions:** project has a CI integration or a stored verification token.
-**Processing:** scheduler enqueues a verification at cadence; dispatches to the configured CI (repository_dispatch/workflow_dispatch) or to a managed runner if enabled; records dispatch and completion; marks missed runs.
+**Processing:** scheduler requests a verification at cadence and dispatches to the configured CI (`repository_dispatch`/`workflow_dispatch`) or, if enabled, to a managed runner. It records `dispatched_at` and `ci_run_id`; an arriving receipt moves the run to `observed`; absence past the expected window derives `missed`. There is no queue and no `running` state (ADR-0013). Timeouts are set by the CI workflow, not by Permahub.
 **Drift:** compare latest snapshot manifest to current HEAD manifest (when the repo is reachable) and to the previous snapshot; classify added/removed/changed inputs; severity: `info` (lockfile patch), `warn` (dependency major, runtime change), `high` (build command, service, env name removed).
-**Failure:** dispatch failure retried with exponential backoff (max 3); after 3, alert `scheduler_dispatch_failed`.
+**Failure:** dispatch failure retried with exponential backoff (max 3); after 3, transition to `dispatch_failed` and alert. A missing callback or receipt yields `missed`, which is an absence, not a verification failure.
 **Acceptance:** PRD-AC-008, 009.
 
 ### 3.7 Receipt verification (FR-021)
 
 **Preconditions:** receipt JSON + issuer public key.
-**Processing:** validate schema → canonicalize body → verify Ed25519 signature → check `snapshot_digest` format → optionally cross-check that receipt digest matches a bundle the verifier has → output structured result.
-**Invariants:** verification is offline; no network call to Permahub is required or made by the default verifier.
+**Processing:** validate schema → re-canonicalize the body and confirm it equals the recorded `body_sha256` (rejecting records whose parse→canonicalize round-trip differs) → verify the Ed25519 signature → check `content_digest` format → render `trust_model`, `outcome`, `verification_levels`, `snapshot_completeness` and every `limitations` entry → optionally cross-check a bundle the verifier holds → optionally check a locally cached key history/revocation list.
+**Invariants:** verification is offline; no network call to Permahub is required or made by the default verifier. A valid signature under `trust_model: self` is reported as a self-attestation, never as independent evidence. An expired or revoked key does not retroactively invalidate a record; it is reported as such.
 **Acceptance:** PRD-AC-007.
 
 ### 3.8 Tokens and authorization (FR-016/024)
@@ -166,7 +167,7 @@ This SRS specifies *behaviour*. Architecture and deployment are in `docs/archite
 
 ### 4.3 CI contract
 
-GitHub Action inputs: `project`, `command` (`snapshot|verify`), `smoke`, `timeout`, `storage-backend`, `receipt-artifact`. Outputs: `receipt-id`, `result`, `snapshot-digest`. Action must fail the job on verification FAIL.
+GitHub Action inputs: `project`, `command` (`snapshot|verify`), `smoke`, `storage-backend`, `receipt-artifact`. Outputs: `receipt-id`, `outcome`, `content-digest`. The action fails the job on `outcome: failed` and warns (without failing) on `outcome: partial`. The job timeout is set by the workflow, not by an action input.
 
 ### 4.4 MCP contract
 
@@ -183,10 +184,10 @@ Tools: `snapshot.create`, `snapshot.list`, `verify.run`, `receipt.get`, `project
 | Availability | Control plane 99.9%/month; receipt reads unaffected by verification outages | SLO dashboard |
 | Durability | Managed: 3 copies, ≥2 locations; customer: documented single-location unless versioned | Architecture review + restore test |
 | Integrity | 100% of objects verified before restore; zero partial restores | Fault-injection tests |
-| Security | No secret values in bundles; TLS 1.2+; AES-256-GCM at rest; Ed25519 receipts | Threat model + tests |
+| Security | No secret values in bundles; TLS 1.2+; AES-256-GCM at rest; Ed25519 receipts over stored canonical bytes with an explicit trust model | Threat model + tests |
 | Privacy | Telemetry opt-in; no content/filenames/env values | Code review + schema allowlist |
 | Portability | Export restores on a clean machine with no Permahub access | Monthly drill |
-| Determinism | Same inputs + same image ⇒ same check results (timing excluded) | Repeat-run test ×10 |
+| Determinism | Same `content_digest` + same pinned image ⇒ same check outcomes and same `verification_levels` (timing and network variance excluded) | Repeat-run test ×10 |
 | Accessibility | WCAG 2.1 AA on web | Audit before GA |
 | Observability | Every request has `request_id`; snapshot/verify traces span phases | Trace inspection |
 | Cost | ≤$0.50 variable cost per verification (excluding customer CI) | Cost model review |
@@ -206,7 +207,7 @@ Tools: `snapshot.create`, `snapshot.list`, `verify.run`, `receipt.get`, `project
 
 ## 7. Security requirements (normative)
 
-1. Receipts: Ed25519, 32-byte keys, signature over the canonical JSON body (RFC 8785-style), hex-encoded 64-byte signature.
+1. Receipts: Ed25519, 32-byte keys, signature over the canonical JSON body (RFC 8785-style), hex-encoded 64-byte signature. The exact canonical bytes are persisted (`body_canonical`); `jsonb` is an index only and is never re-canonicalized for verification. `trust_model` is mandatory, and only `keyless` records may be described as independently verifiable evidence (ADR-0010).
 2. Managed storage encryption: AES-256-GCM, 96-bit random nonce per object, AAD = `permahub:v1:<workspace_id>:<object_key>`, per-object 256-bit data key wrapped by a workspace KEK (AES-256-GCM), KEK in KMS, rotation ≤90 days.
 3. Client-side encryption (V1.5): age v1 (X25519 + ChaCha20-Poly1305 STREAM), recipient key supplied by the customer; Permahub never receives the identity key.
 4. Token storage: SHA-256 hash only; constant-time comparison.
@@ -237,8 +238,8 @@ Tools: `snapshot.create`, `snapshot.list`, `verify.run`, `receipt.get`, `project
 ## 9. Assumptions and constraints
 
 1. Customers have a container runtime locally or in CI; Permahub does not ship one.
-2. Verification is executed by the customer's CI in the MVP; managed runners are optional later.
+2. Verification is executed by the customer's CI in the MVP; Permahub dispatches and observes, and cannot enforce a run timeout. Managed runners are optional later and use a separate executor path (ADR-0013).
 3. Git is the primary source format; non-Git is a documented fallback.
 4. Database *state* is out of scope; migrations/schema are captured.
-5. The receipt is evidence of a specific verification run, not a warranty of future availability (see legal disclaimer in `AI-GOVERNANCE`/PRD risks).
+5. The receipt is a record of a specific rebuild, not a warranty of future availability. It is independent evidence only under `keyless`; under `self`/`notary` it attests that a keyholder made the claim (see legal disclaimer in `AI-GOVERNANCE`/PRD risks).
 6. No LLM output can change a receipt result.

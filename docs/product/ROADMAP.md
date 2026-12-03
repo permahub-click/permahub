@@ -19,22 +19,22 @@ Dates assume a 2-person team starting January 2027, with validation running in p
 
 ## MVP — Alpha (Feb – Mar 2027)
 
-**Goal:** 7 design partners reach a passing receipt with the CLI.
+**Goal:** 7 design partners reach a `verified` outcome with the CLI.
 
 | Deliverable | Requirements |
 |---|---|
 | `init` detection + manifest schema | FR-001/002 |
-| `snapshot` with Git bundle, lockfiles, env schema, deploy config | FR-003 |
+| `snapshot` with Git bundle, working-tree policy, LFS, submodules, lockfiles, env schema, deploy config, and a derived completeness/exclusion report | FR-003 |
 | Secret scanning + block | FR-005 |
 | `verify` in local Docker + GitHub Action | FR-006/007/015 |
-| Signed receipt (v1 schema) + local verifier | FR-008/021 (local) |
+| Attested rebuild record (receipt v2) with explicit trust model + local verifier (v1 still verifiable) | FR-008/021 (local) |
 | `restore` (non-destructive) | FR-011 |
 | `--json` + exit codes | FR-013 |
 | BYO S3/R2 storage | FR-004 |
 | Support matrix badges | FR-023 |
 | Minimal control plane: projects, snapshots, receipts | — |
 
-**Exit criteria:** PRD-AC-001, 002, 003, 004, 006 pass; ≥5 partners with a PASS receipt; zero secret incidents.
+**Exit criteria:** PRD-AC-001, 002, 003, 004, 006 pass; ≥5 partners with a `verified` outcome; zero secret incidents.
 
 ---
 
@@ -54,7 +54,7 @@ Dates assume a 2-person team starting January 2027, with validation running in p
 | Read-only MCP server | FR-014 |
 | Web dashboard (status, receipts, project list) | — |
 
-**Exit criteria:** 10 paying accounts; activation ≥40%; median time-to-first-receipt <15 min; no P0 security findings.
+**Exit criteria:** 10 paying accounts; activation ≥40%; median time-to-first-`verified` outcome <15 min; no P0 security findings.
 
 ---
 
@@ -65,7 +65,8 @@ Dates assume a 2-person team starting January 2027, with validation running in p
 | Deliverable | Requirements |
 |---|---|
 | Managed storage (US/EU) | FR-004, NFR-015 |
-| Open verifier + schema + test vectors + docs | FR-021 |
+| Open verifier + schema + test vectors + docs (Apache-2.0, ADR-0011) | FR-021 |
+| Published key history + revocation list | FR-008 (ADR-0010) |
 | Audit log | FR-017 |
 | Scoped/agent tokens | FR-024 |
 | GitLab CI component | FR-015 |
@@ -119,7 +120,7 @@ Dates assume a 2-person team starting January 2027, with validation running in p
 
 ## What is explicitly not scheduled
 
-Permanent public hosting, FlashNS, custom TLDs, DNS resolver, decentralized compute, token payments, Git hosting, registries, live-cluster DR. These remain out of roadmap until evidence contradicts this document.
+Permanent public hosting, FlashNS, custom TLDs, DNS resolver, decentralized compute, token payments, Git hosting, registries, live-cluster DR, and blockchain/permanent-ledger anchoring (ADR-0012 — a transparency log is the preferred mechanism if independent existence proof is ever required). These remain out of roadmap until evidence contradicts this document.
 
 ---
 

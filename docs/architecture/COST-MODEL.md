@@ -17,7 +17,6 @@ All prices are list prices accessed 2026-12-02 unless marked `ASSUMPTION`. The m
 | R2 Class B (read) | $0.36/million | same |
 | R2 egress | $0 | same |
 | S3 standard (reference) | ~$0.023/GB-month | ASSUMPTION (not re-verified) |
-| Arweave anchor (optional) | ~$44–55/GiB one-off | turbo.ar.io |
 
 **Per-project storage assumption:** 0.6 GB average for 3 snapshots of a 200 MB repo (compressed), × $0.015 = **$0.009/month**. Even at 5 GB/project, $0.075/month.
 
@@ -98,6 +97,8 @@ With hosted runners (weekly verification = 4.3 runs/month):
 | Control plane writes | ~$0.0001 | ~0.0001 |
 | **Total to Permahub** | **~$0.001** | **~$0.10** |
 
+Dispatch and observation add no compute: one API call to start the workflow, one receipt upload, and an optional webhook receiver. At 1,000 projects × 4.3 runs/month that is ~4,300 webhook deliveries — well inside any free tier and not a separate line item.
+
 **Pricing implication:** verification is nearly free to deliver in CI mode, so pricing should not be per-verification; it should be per-project with a cadence. Charging per verification would create a bad incentive (customers verify less).
 
 ---
@@ -123,7 +124,7 @@ This is consistent with a seed-funded company that must raise once. It is not a 
 | Managed storage grows to TBs per customer | Storage cost > price | Pass-through above included quota; lifecycle to infrequent access |
 | Support load from stack diversity | Margin collapse | Narrow stacks; self-serve diagnostics; community recipes |
 | Payment fees on small transactions | 5–8% of revenue | Annual plans; minimum plan price |
-| Arweave anchoring at scale | One-off cost per snapshot | Optional, batched (Merkle root), not per snapshot |
+| CI provider API rate limits on reconciliation polling | Dispatch latency, support load | Webhooks first; bounded polling as fallback only |
 | Egress if we ever proxy bundles | Unbounded | Never proxy by default; use presigned URLs |
 
 ---

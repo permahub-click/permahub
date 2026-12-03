@@ -2,7 +2,7 @@
 
 **Legend:** YES = documented and available · PARTIAL = available with material limits or only in higher tiers · NO = documented as absent · UNKNOWN = not found in public documentation (not proof of absence).
 **Column set:** products chosen because they represent a budget or a substitute, not because they are all direct competitors.
-**Date:** 2026-12-02.
+**Date:** 2026-12-02. The "Permahub target" column reflects ADR-0010–0014 (Proposed); the "Permahub v1" column is a historical description of the shipping product and is not updated.
 
 ---
 
@@ -18,11 +18,11 @@
 | Automated repository backup | PARTIAL (mirror/API, user-run) | YES (instance-level, self-managed) | PARTIAL (replication) | PARTIAL | YES (infra) | NO (durability, not backup) | NO | NO | YES |
 | **Environment / build-recipe capture** | NO | NO | NO | NO | PARTIAL (VM/app-aware) | NO | NO | **NO** | **YES** |
 | **Restore drill (executed, automated)** | NO | NO (manual docs) | NO | NO | YES (enterprise, infra) | NO | NO | **NO** | **YES** |
-| **Signed restore receipt** | NO | NO | PARTIAL (build attestation) | NO | PARTIAL (recovery reports) | NO | NO | **NO** | **YES** |
+| **Signed restore receipt** | NO | NO | PARTIAL (build attestation) | NO | PARTIAL (recovery reports) | NO | NO | **NO** | **YES** (explicit trust model) |
 | Provider-neutral / portable bundle | PARTIAL (Git is portable) | PARTIAL | NO | NO | PARTIAL | PARTIAL (public data) | PARTIAL | **NO** (Turbo only) | YES |
 | Per-project handover export | NO | NO | NO | NO | NO | NO | NO | NO | YES |
 | Agent-operable interface (MCP/CLI/JSON) | PARTIAL (MCP for some surfaces) | PARTIAL | YES (agent/MCP features added 2026) | PARTIAL (MCP server) | UNKNOWN | NO | NO | PARTIAL (CLI only) | YES |
-| Permanent public storage | NO | NO | NO | NO | NO | YES | YES | YES (≤95 KB/asset) | Optional anchor only |
+| Permanent public storage | NO | NO | NO | NO | NO | YES | YES | YES (≤95 KB/asset) | NO (deferred; transparency log if required) |
 | Free tier suitable for a real project | YES | YES | NO ($150/mo) | PARTIAL (Community self-host) | NO | PARTIAL (pay-once, public) | YES (1–5 GB) | PARTIAL (~10 MiB lifetime) | YES (limited projects) |
 
 ---
@@ -74,7 +74,7 @@
 |---|---|---|---|
 | 1 | Restore drill with signed receipt | Only executed proof answers the buyer's question | Medium (engineering + trust) |
 | 2 | Environment/recipe manifest | Universal gap; becomes the portable object | Medium |
-| 3 | Provider-neutral bundle + optional hash anchor | Turns vendor risk into a feature without owning storage | Low-medium |
+| 3 | Provider-neutral bundle + verifiable content identity | Turns vendor risk into a feature without owning storage or publishing hashes of private content | Low-medium |
 | 4 | Handover export | Agency-specific, high willingness to pay | Low |
 | 5 | Agent-operable continuity tools | Distribution into agent workflows | Low (but time-sensitive) |
 | 6 | Stack recipe library | Compounds with every customer | High over time (data/ecosystem) |

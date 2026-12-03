@@ -12,7 +12,7 @@
 
 | Boundary | Entry points | Notes |
 |---|---|---|
-| Customer machine | CLI, local keys, Docker socket | Highest trust; keys never leave |
+| Customer machine | CLI, local keys, Docker socket | Highest trust; a customer-held key never leaves. A notary key is KMS-held by Permahub and never reaches the customer |
 | Customer CI | Action, tokens, logs | Compromisable; tokens must be short-lived and scoped |
 | Customer bucket | S3 API, credentials | Untrusted storage; integrity checked on read |
 | Control plane | HTTPS API, webhooks, MCP | Multi-tenant; RLS + scoping |
@@ -29,7 +29,8 @@
 | ID | Threat | L | I | Mitigation |
 |---|---|---|---|---|
 | S1 | Attacker uses a stolen CI token to snapshot a malicious repo | M | M | Short expiry (≤24 h), project scoping, IP allowlist optional, anomaly alerts |
-| S2 | Forged receipt presented as genuine | M | H | Ed25519 signature; public key pinning; key ID in receipt; offline verify |
+| S2 | Forged receipt presented as genuine | M | H | Ed25519 signature; key ID and fingerprint in the receipt; offline verify against published key history; revocation checked |
+| S5 | A `self`- or `notary`-signed receipt is presented as independently verified execution | **H** | **H** | `trust_model` is mandatory and machine-readable; only `keyless` may be described as independent evidence; the verifier renders the model and refuses to output a bare "valid" |
 | S3 | Malicious MCP client impersonates an agent | M | M | Agent tokens distinct from CI; read-only default; no destructive tools |
 | S4 | Session hijack on web console | L | H | HttpOnly/Secure/SameSite cookies, MFA for owners, short sessions |
 
@@ -37,10 +38,11 @@
 
 | ID | Threat | L | I | Mitigation |
 |---|---|---|---|---|
-| T1 | Bundle object replaced in customer bucket | M | H | SHA-256 per object + bundle digest verified before restore; fail closed |
-| T2 | `bundle.json` edited to point at other objects | M | H | Digest covers canonical document; object hashes verified |
-| T3 | Receipt body altered | M | H | Signature over canonical body; verifier rejects |
-| T4 | DB metadata altered to mark a failing project verified | L | H | Status derived from signed receipts; receipts validated on read; audit |
+| T1 | Bundle object replaced in customer bucket | M | H | SHA-256 per stored object plus `content_digest` verified before restore; fail closed |
+| T2 | `bundle.json` edited to point at other objects, or to hide an exclusion | M | H | `content_digest` covers the stored-object set **and** the completeness block; a verifier recomputes it |
+| T3 | Receipt body altered | M | H | Signature over `body_canonical`; verifier re-canonicalizes and rejects unless it equals `body_sha256` |
+| T4 | DB metadata altered to mark a failing project verified | L | H | Status derived from **observed** receipts only; `observed` cannot be set without a verified signature; audit |
+| T7 | An old valid receipt is replayed as current state | M | M | `nonce` for presentation freshness; the verifier reports record age from self-asserted timestamps and never asserts present state |
 | T5 | Manifest modified between snapshot and verify | M | M | Digest binds manifest; verification uses bundled manifest, not local file |
 | T6 | Malicious dependency executes during build | H | H | Sandboxed non-root container; network egress logged; no host mounts; lockfile enforcement |
 
@@ -60,7 +62,7 @@
 | I3 | Bundle readable via misconfigured bucket | M | H | Setup validator checks public-access-block; docs; warning if ACL public |
 | I4 | Logs contain source or env values | M | H | Redaction allowlist; log tail capped and scanned; no raw stdout persisted |
 | I5 | Repo identifier leak via DB dump | L | M | HMAC of repo ref; no plaintext URLs |
-| I6 | Receipt leaks sensitive project info | M | M | Receipts contain digests, not code; workspace/project IDs are opaque |
+| I6 | Receipt leaks sensitive project info | M | M | Receipts contain digests, not code; workspace/project IDs are opaque. Note that `snapshot_completeness` does reveal state classes (for example, whether a working tree existed) |
 
 ### 2.5 Denial of service
 
@@ -102,7 +104,8 @@
 |---|---|---|---|
 | Receipt signature | Ed25519 (RFC 8032) | 32-byte public key, 64-byte signature | hex, lowercase |
 | Canonicalization | JCS (RFC 8785) | UTF-8, sorted keys, ECMAScript numbers | UTF-8 bytes |
-| Content digest | SHA-256 | 32 bytes | `sha256:<hex>` external, raw bytea internal |
+| Content digest | SHA-256 over JCS of the content set | 32 bytes | `sha256:<hex>` external, raw bytea internal |
+| Receipt canonical bytes | JCS (RFC 8785) | exact stored bytes | `body_canonical` bytea; parsed JSON is an index only |
 | Managed storage encryption | AES-256-GCM | 96-bit random nonce, 128-bit tag, AAD `permahub:v1:<workspace_id>:<object_key>` | binary |
 | Key wrapping | AES-256-GCM | KEK in KMS; per-object DEK | binary |
 | KDF (if passphrase) | Argon2id | m=64 MiB, t=3, p=1, 16-byte salt | base64url |
@@ -120,17 +123,17 @@
 | AG1 | Prompt injection in repo content tells the agent to exfiltrate secrets | Agent has no secret access; tools are narrow; outputs are metadata only; content is treated as data |
 | AG2 | Agent creates snapshots of the wrong project | Project allowlist + explicit workspace binding in token |
 | AG3 | Agent loops, causing cost/quota exhaustion | Server-side quotas; idempotency keys; max runs/hour |
-| AG4 | Agent misreports a failed verification as success | Result comes from the deterministic runner, not the model; receipts signed by the runner |
+| AG4 | Agent misreports a failed verification as success | The outcome is derived by rule from an executed record, never from model output; the receipt is signed by the executor against a declared key |
 | AG5 | Agent-supplied manifest command is malicious | Commands execute only in sandbox; warning; no host mounts; reviewed defaults |
 
-**Hard rule:** an LLM may *propose* a manifest or a fix; only deterministic validation and a real verification run can produce a PASS.
+**Hard rule:** an LLM may *propose* a manifest or a fix; only deterministic validation and a real rebuild can produce `outcome: verified`.
 
 ---
 
 ## 6. Residual risks (accepted, with rationale)
 
 1. **Customer bucket misconfiguration** cannot be fully prevented; we validate and warn, but the customer owns the bucket.
-2. **CI provider compromise** can forge a run in that CI; receipts record the environment and external run reference, and customers can require customer-signed receipts.
+2. **CI provider compromise** can forge a run in that CI; receipts record the environment and CI binding, and customers who need more can require `keyless` attestation. A `self` receipt is forgeable by its own signer **by design** — that is what the trust model discloses, not a defect to patch.
 3. **Metadata confidentiality** is limited: Permahub knows project names and stack shapes; this is disclosed in the DPA.
 4. **Availability during control-plane outage**: verification and restore continue locally; only new scheduling/receipt indexing is affected.
 
@@ -141,7 +144,7 @@
 - Cross-tenant access tests (automated, every PR).
 - Path traversal and archive bomb tests (zip/tar bombs, symlinks, hardlinks).
 - Secret scanner corpus with false-positive/negative review.
-- Receipt test vector + mutation tests (every field).
+- Receipt test vectors for v1 and v2 (both outcomes, all three trust models, a `jsonb` numeric round-trip) plus mutation tests on every field.
 - Dependency and container image scanning in CI.
 - External penetration test before public GA.
 - Tabletop exercise: key compromise, bucket leak, malicious bundle.

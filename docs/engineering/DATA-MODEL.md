@@ -122,21 +122,26 @@ erDiagram
 | id | text | PK (ULID) |
 | workspace_id | uuid | FK |
 | project_id | uuid | FK |
-| digest | bytea | NOT NULL (32 bytes) |
+| content_digest | bytea | NOT NULL (32 bytes) — identity; excludes capture metadata (ADR-0014) |
+| completeness_status | text | NOT NULL CHECK in ('complete','partial','degraded') |
+| completeness | jsonb | NOT NULL (itemised `excluded[]`; mirrored from the signed bundle for queries) |
 | size_bytes | bigint | NOT NULL CHECK > 0 |
 | object_count | integer | NOT NULL CHECK > 0 |
 | source_provider | text | CHECK in ('git','tar') |
-| source_commit | char(40) | NULL (SHA-1 hex) |
+| source_commit | text | NULL, CHECK `^[0-9a-f]{40}$` or `^[0-9a-f]{64}$` (SHA-256 Git supported) |
+| tool_versions | jsonb | NOT NULL (capture metadata; not part of `content_digest`) |
 | storage_binding_id | uuid | FK |
 | bundle_key | text | NOT NULL |
-| status | text | CHECK in ('started','uploading','complete','failed') |
+| status | text | CHECK in ('started','uploading','verifying','complete','failed') |
 | created_by_token | uuid | NULL |
 | created_at | timestamptz | NOT NULL |
 | completed_at | timestamptz | NULL |
-| UNIQUE (workspace_id, digest) | | dedupe |
+| UNIQUE (workspace_id, content_digest) | | dedupe by identity |
 | CHECK | | `status <> 'complete' OR completed_at IS NOT NULL` |
 
-**Index:** `(project_id, created_at DESC)`, `(workspace_id, created_at DESC)`.
+**Index:** `(project_id, created_at DESC)`, `(workspace_id, created_at DESC)`, `(workspace_id, completeness_status)`.
+
+**Note:** `completeness` is duplicated from the signed bundle for querying only; the bundle remains authoritative. A repeat capture with the same `content_digest` returns the existing row and logs an audit event (ADR-0014 R2).
 
 ### 2.8 `bundle_objects`
 | Column | Type | Constraints |
@@ -147,7 +152,7 @@ erDiagram
 | size_bytes | bigint | NOT NULL |
 | PK (snapshot_id, object_key) | | |
 
-**Note:** this table can be large (20k+ rows per snapshot). For MVP it is acceptable; at scale, store the object list only in `bundle.json` and keep a count/hash in `snapshots`. Flagged as a scaling decision in ADR-0005.
+**Note:** this table is a **derived index only**; the authoritative object list lives in the signed `bundle.json` (ADR-0014 R8). It can be dropped and rebuilt from the bundle at any time, which resolves the scaling question left open by ADR-0005.
 
 ### 2.9 `verification_runs`
 | Column | Type | Constraints |
@@ -157,16 +162,21 @@ erDiagram
 | project_id | uuid | FK |
 | snapshot_id | text | FK |
 | trigger | text | CHECK in ('manual','schedule','snapshot','agent','ci') |
-| status | text | CHECK in ('queued','running','passed','failed','timed_out','cancelled') |
-| result | text | NULL CHECK in ('pass','fail') |
-| failure_category | text | NULL CHECK in ('integrity','dependency','build','runtime','smoke','timeout','environment','config') |
+| executor | text | NOT NULL CHECK in ('github_actions','gitlab_ci','local','hosted') |
+| status | text | CHECK in ('requested','dispatched','observed','missed','dispatch_failed','cancelled') |
+| ci_run_id | text | NULL |
+| run_attempt | integer | NULL |
+| observation_source | text | NULL CHECK in ('receipt','webhook','poll','local') |
+| outcome | text | NULL CHECK in ('verified','partial','failed') — copied from the receipt, never asserted here |
+| failure_category | text | NULL — copied from the receipt |
 | environment | jsonb | NOT NULL |
-| started_at / finished_at | timestamptz | NULL |
-| duration_ms | integer | NULL |
-| external_run_url | text | NULL (hashed/optional) |
-| CHECK | | `result IS NULL OR result = 'pass' AND failure_category IS NULL OR result = 'fail' AND failure_category IS NOT NULL` |
+| dispatched_at / observed_at | timestamptz | NULL |
+| UNIQUE (project_id, ci_run_id, run_attempt) | | idempotent observation (ADR-0013 R4) |
+| CHECK | | `status <> 'observed' OR observed_at IS NOT NULL` |
 
-**Index:** `(project_id, started_at DESC)`, `(status)` partial where status in ('queued','running').
+**Index:** `(project_id, dispatched_at DESC)`, `(status)` partial where status in ('dispatched','missed').
+
+**Note:** there is no `running`, `timed_out` or `duration_ms` column. The control plane cannot observe execution in progress or enforce a timeout; those facts live in the receipt (ADR-0013 R2, R7).
 
 ### 2.10 `check_results`
 | Column | Type | Constraints |
@@ -187,16 +197,22 @@ erDiagram
 | workspace_id | uuid | FK |
 | project_id | uuid | FK |
 | run_id | text | FK, UNIQUE |
-| snapshot_digest | bytea | NOT NULL |
-| body | jsonb | NOT NULL (signed content, sans signature) |
+| content_digest | bytea | NOT NULL |
+| receipt_version | smallint | NOT NULL CHECK in (1,2) |
+| trust_model | text | NOT NULL CHECK in ('self','notary','keyless') |
+| outcome | text | NOT NULL CHECK in ('verified','partial','failed') |
+| body_canonical | bytea | NOT NULL (the exact signed bytes — authoritative) |
+| body | jsonb | NOT NULL (query index only; never re-canonicalized for verification) |
 | body_sha256 | bytea | NOT NULL |
 | signature | bytea | NOT NULL (64 bytes) |
 | issuer_key_id | text | NOT NULL |
-| result | text | CHECK in ('pass','fail') |
+| issuer_fingerprint | bytea | NULL (required when `trust_model = 'keyless'`) |
 | issued_at | timestamptz | NOT NULL |
 | expires_at | timestamptz | NULL (retention, not validity) |
 
-**Index:** `(project_id, issued_at DESC)`, `(workspace_id, result)`.
+**Index:** `(project_id, issued_at DESC)`, `(workspace_id, outcome)`, `(content_digest)`.
+
+**Note:** `body` exists for querying and reporting only. Verification always runs over `body_canonical`, because PostgreSQL `jsonb` normalises numbers and reorders keys, which can change the canonical bytes (ADR-0010 R4).
 
 ### 2.12 `receipt_verifications`
 | Column | Type | Constraints |
@@ -246,7 +262,23 @@ erDiagram
 
 **Append-only:** no UPDATE/DELETE grants; retention 12 months (enterprise configurable); monthly partitions.
 
-### 2.16 `subscriptions` / `usage_counters`
+### 2.16 `signing_keys`
+| Column | Type | Constraints |
+|---|---|---|
+| key_id | text | PK |
+| workspace_id | uuid | FK |
+| purpose | text | CHECK in ('receipt') |
+| public_key | bytea | NOT NULL (32 bytes) |
+| trust_model | text | CHECK in ('notary','keyless') |
+| history_document | jsonb | NOT NULL (signed rotation statement, published) |
+| created_at | timestamptz | NOT NULL |
+| retired_at | timestamptz | NULL |
+| revoked_at | timestamptz | NULL |
+| revocation_reason | text | NULL |
+
+**Rule:** keys are never deleted. Revocation does not invalidate historical receipts; it is reported by the verifier (ADR-0010 R6).
+
+### 2.17 `subscriptions` / `usage_counters`
 
 `subscriptions`: `workspace_id PK`, `provider_customer_id`, `provider_subscription_id`, `plan_code`, `status`, `current_period_end`, `cancel_at`, `created_at`, `updated_at`.
 
@@ -305,7 +337,7 @@ erDiagram
 
 | Concern | MVP approach | Trigger to change |
 |---|---|---|
-| `bundle_objects` row count | Keep rows | >50M rows → drop table, rely on `bundle.json` + digest (ADR-0005) |
+| `bundle_objects` row count | Derived index | >50M rows → drop the table entirely and rebuild on demand from `bundle.json` + `content_digest` (ADR-0014 R8) |
 | Audit volume | Monthly partitions | >10M events/month → move to object storage + query layer |
 | Snapshot metadata | Single Postgres | >5k writes/s → shard by workspace |
 | Receipt reads | Postgres + CDN cache | p95 >200 ms → read replica/cache |

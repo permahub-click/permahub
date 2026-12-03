@@ -15,9 +15,9 @@
 
 ## 1. Executive summary
 
-Permahub will become a **software continuity** product: it captures a project's complete buildable state, verifies by execution that the state restores, and issues a signed receipt. The initial market is small product teams and agencies; the operating model is CLI/CI first with an MCP surface for agents. The existing permanent-hosting/FlashNS capabilities are preserved as a demo but are outside the product roadmap.
+Permahub will become a **software continuity** product: it captures a project's committed state plus its declared build recipe and dependency inputs, rebuilds that state in a clean environment, and emits an attested rebuild record that states its own coverage and trust model. It does not claim to capture "complete" project state; every capture reports what it could not include. The initial market is small product teams and agencies; the operating model is CLI/CI first with an MCP surface for agents. The existing permanent-hosting/FlashNS capabilities are preserved as a demo but are outside the product roadmap. **Sections marked (ADR-0010…0014) are aligned to those Proposed ADRs and remain provisional until they are ratified.**
 
-MVP scope is deliberately narrow: two stacks, one storage backend plus BYO bucket, verification executed in customer CI, receipts, restore, export, and a minimal web view. No hosted runner fleet, no billing beyond plan checks, no enterprise controls.
+MVP scope is deliberately narrow: two stacks, one storage backend plus BYO bucket, verification executed in customer CI, attested rebuild records, restore, export, and a minimal web view. No hosted runner fleet, no billing beyond plan checks, no enterprise controls.
 
 ---
 
@@ -81,6 +81,7 @@ See `docs/product-strategy/02-positioning.md`. Summary: "Snapshot the buildable 
 - N6: Crypto payments, token, or "permanent storage" marketing.
 - N7: Enterprise SSO/compliance in MVP.
 - N8: An LLM in the critical path of snapshot, restore or verification.
+- N9: Writes to a permanent public ledger (blockchain anchoring). If independent existence proof is ever required, a transparency log is preferred (ADR-0012).
 
 ---
 
@@ -108,7 +109,7 @@ See `docs/product-strategy/02-positioning.md`. Summary: "Snapshot the buildable 
 |---|---|---|
 | PRD-FR-001 | `permahub init` must detect project type, package manager, lockfiles, build/test commands, runtime version files, Dockerfile, and deployment config from the working tree, and write a `permahub.yaml` manifest. | P0 |
 | PRD-FR-002 | The manifest must be human-editable, schema-validated, and show a diff between detected and declared values before the first snapshot. | P0 |
-| PRD-FR-003 | `permahub snapshot` must produce a content-addressed bundle containing: a Git bundle of all reachable objects (or a documented fallback for non-Git projects), lockfiles, manifest, env **schema**, deployment config, and a metadata file with tool versions. | P0 |
+| PRD-FR-003 | `permahub snapshot` must produce a content-addressed bundle containing: committed Git objects and refs (or a documented fallback for non-Git projects), the working-tree state required by project policy, Git LFS objects, submodule contents, lockfiles, manifest, env **schema**, deployment config, and a metadata file with tool versions. It must emit a derived completeness status (`complete`/`partial`/`degraded`) with an itemised exclusion list (ADR-0014). | P0 |
 | PRD-FR-004 | Bundles must be written to a configured storage backend: S3-compatible bucket (BYO) or Permahub-managed storage. Writes must be idempotent by content digest. | P0 |
 | PRD-FR-005 | Secret scanning must run before upload and block on high-confidence matches (private keys, cloud credentials, `.env` values). Env values must never be captured by default. | P0 |
 
@@ -118,8 +119,8 @@ See `docs/product-strategy/02-positioning.md`. Summary: "Snapshot the buildable 
 |---|---|---|
 | PRD-FR-006 | `permahub verify <snapshot>` must restore the bundle into a clean temporary environment, execute the declared build, and run declared smoke checks. | P0 |
 | PRD-FR-007 | Verification must support execution in the customer's CI (GitHub Actions first) without requiring Permahub-hosted compute. | P0 |
-| PRD-FR-008 | Each verification must emit a **restore receipt** containing: snapshot digest, project ID, commit SHA (if any), start/end timestamps, duration, environment image/tool versions, checks executed with pass/fail, failure category and message, and a signature. | P0 |
-| PRD-FR-009 | Scheduled verification must run at a configurable cadence (default weekly) via CI schedule or Permahub scheduler that dispatches to CI. | P0 |
+| PRD-FR-008 | Each verification must emit an **attested rebuild record** (receipt v2) containing: `content_digest`, project and workspace identifiers, `trust_model`, `issuer_identity`, `ci_binding`, `verification_levels`, `snapshot_completeness`, `outcome` (`verified`/`partial`/`failed`), checks executed with results, environment fingerprint, self-asserted timestamps, `limitations` from a fixed enum, a nonce, and a signature over canonical bytes (ADR-0010). | P0 |
+| PRD-FR-009 | Scheduled verification must dispatch to the customer's CI at a configurable cadence (default weekly) and record the observation: `dispatch_failed`, `missed` (no receipt within the expected window) or `observed`. Permahub never enforces run timeouts and never reports a run as `running` (ADR-0013). | P0 |
 | PRD-FR-010 | Drift detection must compare consecutive manifests/snapshots and report added/removed/changed inputs (dependencies, env names, build commands, runtime versions). | P1 |
 
 ### 9.3 Recovery and handover
@@ -145,10 +146,10 @@ See `docs/product-strategy/02-positioning.md`. Summary: "Snapshot the buildable 
 | PRD-FR-017 | An audit log must record snapshot, verify, restore, export, member and token events with actor, timestamp, IP and object digest. | P1 |
 | PRD-FR-018 | Plans must enforce project/seat/history limits and expose upgrade paths; entitlements must be checked server-side. | P1 |
 | PRD-FR-019 | Receipt history must be retained per plan (7 days free, 12 months team/agency, configurable enterprise) and be exportable. | P1 |
-| PRD-FR-020 | Alerts must notify on verification failure, first success after failure, and drift beyond threshold via email and Slack/webhook. | P1 |
+| PRD-FR-020 | Alerts must notify on `dispatch_failed`, `missed`, `observed_failed` and `observed_partial`, and on first recovery after failure, via email and Slack/webhook. An alert can never fire for a run outcome without a receipt, except for dispatch failure or absence (ADR-0013). | P1 |
 | PRD-FR-021 | An open-source verifier must validate a receipt's signature and contents offline, with a published schema and test vectors. | P1 |
 | PRD-FR-022 | Project deletion must remove metadata and managed bundles within 30 days, with a documented backup-retention caveat for customer-owned storage. | P0 |
-| PRD-FR-023 | The UI/CLI must display supported/partial/unsupported status per stack and refuse to claim verification for unsupported checks. | P0 |
+| PRD-FR-023 | The UI/CLI must display per-stack support (`supported`/`partial`/`unsupported`), snapshot completeness, and receipt `outcome`, and must refuse to present a `partial` outcome or a `partial`/`degraded` snapshot as verified (ADR-0010, ADR-0014). | P0 |
 | PRD-FR-024 | Tokens must be scoped (project, action, expiry) and revocable; agent tokens must be read-only by default. | P1 |
 
 ---
@@ -161,12 +162,12 @@ See `docs/product-strategy/02-positioning.md`. Summary: "Snapshot the buildable 
 | PRD-NFR-002 | Verification duration | Median ≤8 min for supported stacks; hard timeout 30 min | CI economics |
 | PRD-NFR-003 | Control-plane availability | 99.9% monthly | Receipts must be retrievable; verification runs in CI so outage does not block recovery |
 | PRD-NFR-004 | Bundle durability | 3 copies across ≥2 storage locations when managed; customer-owned storage documented as single-location unless versioned | Provisional |
-| PRD-NFR-005 | Integrity | SHA-256 per object + bundle digest verified before any restore; mismatch aborts | Non-negotiable |
+| PRD-NFR-005 | Integrity | SHA-256 per stored object plus `content_digest` verified before any restore; mismatch aborts | Non-negotiable |
 | PRD-NFR-006 | Confidentiality | TLS 1.2+ in transit; AES-256-GCM at rest for managed storage; optional client-side encryption for bundles (age/X25519) | Detailed contract in SRS |
 | PRD-NFR-007 | Secret safety | No env values captured by default; scanner blocks upload; zero secret incidents | Non-negotiable |
 | PRD-NFR-008 | Privacy | Telemetry opt-in; no source contents, file names or env values in telemetry | GDPR posture |
 | PRD-NFR-009 | Portability | `export` restores without Permahub services; format documented | Strategic |
-| PRD-NFR-010 | Determinism | Same snapshot + same image ⇒ same receipt check results (except timing) | Enables trust |
+| PRD-NFR-010 | Determinism | Same `content_digest` + same pinned image ⇒ same check outcomes and same `verification_levels` (timing and network variance excluded) | Enables trust |
 | PRD-NFR-011 | Accessibility | WCAG 2.1 AA for web surfaces | Legal/ethical |
 | PRD-NFR-012 | Observability | Structured logs, traces for snapshot/verify, error taxonomy, SLO dashboards | Operations |
 | PRD-NFR-013 | Cost | ≤$0.50 variable cost per verification excluding customer CI | Unit economics |
@@ -190,22 +191,22 @@ Fields: `version`, `project`, `stack`, `runtime`, `package_manager`, `build`, `t
 1. Validate manifest; run secret scan; compute file inventory.
 2. Create Git bundle (`git bundle create --all`) or tar fallback with explicit warning.
 3. Collect lockfiles, runtime version files, Dockerfile/compose, deploy config, CI config.
-4. Compute per-object SHA-256 and a canonical bundle digest.
-5. Write objects and `bundle.json` to storage; verify read-back of digest.
-6. Record snapshot metadata (no contents) in control plane.
-7. Output snapshot ID, digest, size, and what was excluded.
+4. Compute `content_digest` over the content set only (manifest hash, source revision, stored objects, completeness). Capture metadata — snapshot ULID, timestamp, tool versions, storage binding — is excluded from the digest (ADR-0014).
+5. Write objects and `bundle.json` to storage; verify read-back of every object and of `content_digest`.
+6. Record snapshot metadata (no contents) in control plane, deduplicated by `(workspace_id, content_digest)`.
+7. Output snapshot ID, `content_digest`, size, completeness status, and the itemised excluded classes — on every run, not only on warnings.
 
 ### 12.3 Verification algorithm
-1. Fetch bundle by digest; verify every object hash and bundle digest.
+1. Fetch the bundle by `content_digest`; verify every object hash and the digest.
 2. Create clean workspace and container/image per manifest (default: official runtime image + service containers).
 3. Restore source; install dependencies from lockfile with network access logged.
 4. Run build command with timeout; capture exit code and tail of logs (redacted).
 5. Run smoke checks (user-defined commands or HTTP probes) with timeout.
-6. Emit receipt: PASS only if integrity, build and all smoke checks pass; otherwise FAIL with a category (`integrity`, `dependency`, `build`, `runtime`, `smoke`, `timeout`, `environment`).
-7. Sign receipt with the workspace key; store; return.
+6. Derive `outcome` (ADR-0014 §Outcome derivation): `verified` only if integrity, dependency install, build and at least one non-trivial behavioural check pass, completeness is `complete`, and no hermetic claim is contradicted; `partial` if integrity and build pass but a behavioural check is absent or trivial, or completeness is `partial`/`degraded`; otherwise `failed` with a category (`integrity`, `dependency`, `build`, `runtime`, `smoke`, `timeout`, `environment`).
+7. Canonicalize the record, sign it according to the declared `trust_model`, store the exact canonical bytes, and return. A CI-side timeout yields `outcome: failed` with category `timeout`; Permahub does not terminate the run.
 
 ### 12.4 Receipt format
-JSON with `receipt_version`, `issuer`, `project_id`, `snapshot_digest`, `commit`, `checks[]`, `result`, `started_at`, `finished_at`, `duration_ms`, `environment`, `tool_versions`, `failure{category,message,log_ref}`, and `signature` over the canonicalized body (Ed25519). Must be verifiable offline with the published public key and schema.
+Receipt v2 (JSON) with `receipt_version`, `trust_model`, `issuer`/`issuer_identity`, `project_id`, `content_digest`, `source_revision`, `ci_binding`, `verification_levels`, `snapshot_completeness`, `outcome`, `checks[]`, self-asserted `started_at`/`finished_at`/`duration_ms`, `environment`, `limitations[]` (fixed enum), `nonce`, and a `signature` over the canonical bytes. The signature attests only that the keyholder asserted these bytes: the record is independently verifiable evidence only when `trust_model` is `keyless` (ADR-0010). Receipt v1 remains verifiable forever.
 
 ---
 
@@ -213,17 +214,17 @@ JSON with `receipt_version`, `issuer`, `project_id`, `snapshot_digest`, `commit`
 
 | ID | Criterion | Verifies |
 |---|---|---|
-| PRD-AC-001 | On a fresh clone of a supported sample repo, `init` + `snapshot` + `verify` yields a PASS receipt in <15 minutes with no manual edits. | FR-001/003/006 |
+| PRD-AC-001 | On a fresh clone of a supported sample repo, `init` + `snapshot` + `verify` yields a record with `outcome: verified` in <15 minutes, after the user enters one behavioural (smoke) check. | FR-001/003/006 |
 | PRD-AC-002 | Deleting a random object from storage causes verification to fail with `integrity` and no partial restore. | FR-006, NFR-005 |
 | PRD-AC-003 | A repo containing an AWS key in `.env` is blocked before upload with a specific message. | FR-005, NFR-007 |
 | PRD-AC-004 | `restore` into an existing non-empty directory without `--force` exits non-zero and changes nothing. | FR-011 |
 | PRD-AC-005 | `export` bundle restores on a machine with no Permahub account and no network access to Permahub. | FR-012, NFR-009 |
 | PRD-AC-006 | `--json` output validates against the published schema and exit codes match the taxonomy. | FR-013 |
 | PRD-AC-007 | Receipt verification succeeds with the open verifier and fails if one byte of the body changes. | FR-021 |
-| PRD-AC-008 | Scheduled verification runs weekly and an induced failure produces an alert within 5 minutes. | FR-009/020 |
+| PRD-AC-008 | A scheduled dispatch that cannot start a CI run produces `dispatch_failed` and an alert within 5 minutes; a dispatched run with no receipt by the expected window becomes `missed`, not `failed`. | FR-009/020 |
 | PRD-AC-009 | A second consecutive snapshot with a changed dependency reports the exact package diff. | FR-010 |
 | PRD-AC-010 | Agent token cannot trigger restore or delete; attempting returns 403 with a machine-readable error. | FR-014/024 |
-| PRD-AC-011 | Unsupported stack shows `partial` and the receipt enumerates which checks were skipped. | FR-023 |
+| PRD-AC-011 | An unsupported stack, or a snapshot with `completeness: partial`, produces `outcome: partial` and the record enumerates which checks were skipped and which state classes were excluded. | FR-023 |
 | PRD-AC-012 | Project deletion removes metadata within 24 hours and managed bundles within 30 days. | FR-022 |
 
 ---
@@ -232,14 +233,14 @@ JSON with `receipt_version`, `issuer`, `project_id`, `snapshot_digest`, `commit`
 
 1. Monorepo with multiple apps → one project per app or a workspace-aware manifest; MVP supports one build target per project.
 2. Private Git submodules → bundled if credentials are available at snapshot time; otherwise flagged in receipt.
-3. Native dependencies requiring system packages → declared in manifest; verification image must include them; otherwise FAIL `environment`.
+3. Native dependencies requiring system packages → declared in manifest; the verification image must include them; otherwise `outcome: failed` with category `environment`.
 4. Databases with state → MVP captures schema/migrations, not data; state capture is explicitly out of scope and disclosed.
 5. Non-Git projects → tar fallback with a warning; no commit SHA.
 6. Repos >2 GB → chunked upload; snapshot may exceed plan limits; explicit error.
 7. Secrets injected at build time → captured as names only; verification uses placeholder values and reports which were missing.
 8. Network-dependent builds → verification logs network access; flaky FAILs classified `dependency`.
 9. Concurrent verification of same snapshot → idempotent by digest; second run returns existing receipt or a distinct run ID.
-10. Clock skew / replay → receipts timestamped and signed; verifier checks freshness only for "current" claims, not historical validity.
+10. Clock skew / replay → receipts carry self-asserted timestamps and a `nonce`; the verifier reports record age and never asserts present state. Consumers apply their own freshness policy; a historical record is not invalidated by age.
 
 ---
 
@@ -256,7 +257,7 @@ JSON with `receipt_version`, `issuer`, `project_id`, `snapshot_digest`, `commit`
 | E-SMOKE | Smoke check failed | Probe output | Fix app or check |
 | E-TIMEOUT | Exceeded budget | Phase and elapsed time | Raise timeout / optimize |
 | E-QUOTA | Plan limit | Current usage, upgrade link | Upgrade |
-| E-NETWORK | Control plane unreachable | Local snapshot/verify continues; receipt queued | Retry |
+| E-NETWORK | Control plane unreachable | Local snapshot/verify continues; receipt stored locally and uploaded on reconnect | Retry |
 
 ---
 
@@ -277,7 +278,7 @@ JSON with `receipt_version`, `issuer`, `project_id`, `snapshot_digest`, `commit`
 ## 17. Security and privacy requirements
 
 1. No secrets in bundles by default; scanner blocks high-confidence patterns; env values opt-in only with client-side encryption.
-2. Receipts signed with Ed25519; private key never leaves the customer environment for customer-signed receipts; managed signing uses per-workspace keys in a KMS.
+2. Receipts are Ed25519-signed over canonical bytes. The trust model is explicit in the record: `self` (customer-held key — a record, not evidence), `notary` (Permahub KMS key — a notarised claim), or `keyless` (CI-identity attestation — the only model offered as independently verifiable evidence). Keys are never reused across purposes; signed key history and revocation are published before any third-party reliance claim (ADR-0010).
 3. Managed storage: AES-256-GCM, per-object data keys, key rotation ≤90 days, documented nonce strategy (see SRS).
 4. Tenant isolation enforced in every query by `workspace_id`; no cross-tenant object access.
 5. Tokens: short-lived (≤24 h), scoped, revocable; agent tokens read-only by default.
@@ -298,9 +299,9 @@ Opt-in only. Events: `snapshot_created`, `verify_started/finished` (result, cate
 | Metric | Definition | Target (12 mo) |
 |---|---|---|
 | North Star | Projects with a verified restore in the last 30 days | 100 |
-| Activation | New workspace reaches first PASS receipt ≤24 h | ≥50% |
+| Activation | New workspace reaches a first `verified` outcome ≤24 h | ≥50% |
 | Time to first receipt | Median minutes | <15 |
-| Verification pass rate | PASS / total verifications | ≥85% (excluding induced failures) |
+| Verification pass rate | `verified` / total observed receipts | ≥85% (excluding induced failures) |
 | Monthly verification coverage | Active projects verified ≥1×/month | ≥70% |
 | Paid conversion | Trial → paid within 30 days | ≥8% |
 | Net revenue retention | 12-month cohort | ≥105% |
@@ -343,7 +344,7 @@ Gate: no public beta until PRD-AC-001..007 pass and zero secret incidents in alp
 | PRD-RISK-002 | Verification cannot generalize across stacks | High | High | Two stacks first; support matrix; community recipes |
 | PRD-RISK-003 | Platform bundles the feature | Medium | High | Integrate; own cross-provider/handover |
 | PRD-RISK-004 | Churn after one-time use | High | High | Recurring schedule; drift alerts; monthly evidence |
-| PRD-RISK-005 | False PASS damages trust | Medium | Fatal | Conservative criteria; explicit check list; no overclaiming |
+| PRD-RISK-005 | A false `verified` outcome damages trust | Medium | Fatal | Conservative criteria; explicit check list; no overclaiming |
 | PRD-RISK-006 | Secret leakage in snapshot | Medium | Fatal | Scanner, defaults, tests, incident process |
 | PRD-RISK-007 | Verification compute cost | Medium | Medium | Customer CI; caching; frequency tiers |
 | PRD-RISK-008 | Legal exposure from "verified" claims | Low | High | Precise scope, disclaimers, no guarantee language |
@@ -360,5 +361,5 @@ Gate: no public beta until PRD-AC-001..007 pass and zero secret incidents in alp
 | PRD-Q-004 | What is the minimum smoke check users will define? | Design | Alpha |
 | PRD-Q-005 | Can receipts be made SLSA/in-toto compatible without confusing buyers? | Eng | Beta |
 | PRD-Q-006 | Does the free tier need verification, or only snapshots? | Product | Pricing test |
-| PRD-Q-007 | What is the liability posture for a PASS that later fails? | Legal | GA |
+| PRD-Q-007 | What is the liability posture for a `verified` record whose project later fails? | Legal | GA |
 | PRD-Q-008 | Do agencies need client-facing branding in beta? | Product | E7 |
