@@ -187,14 +187,22 @@ export class ObjectCoordinator extends DurableObject<Env> {
           let name: string; try { name = previewName(branch, body.repo); } catch { continue; }
           const existing = this.domain(name); if (existing && existing.owner !== body.owner) continue;
           const fqdn = normalizeDomain(name);
-          await this.assertSiteHostnameVacant(fqdn);
+          try { cloudAlias(fqdn); } catch { continue; }
+          try { await this.assertSiteHostnameVacant(fqdn); } catch (error) {
+            if (error instanceof HttpError && error.status === 409) continue;
+            throw error;
+          }
           previews.push({ fqdn, subdomain: name, ttl: 86400, owner: body.owner, mode: 'ephemeral', expires_at: Math.floor(Date.now() / 1000) + 86400, manifest_tx_id: null, repo: body.repo, branch });
         }
         sql.exec('INSERT OR IGNORE INTO repos VALUES (?, ?)', body.owner, body.repo);
         for (const record of previews) {
           const existing = this.domain(record.fqdn);
           if (existing && existing.owner !== body.owner) continue;
-          this.putDomain(record); await this.cacheDomain(record);
+          try { this.putDomain(record); } catch (error) {
+            if (error instanceof HttpError && error.status === 409) continue;
+            throw error;
+          }
+          await this.cacheDomain(record);
         }
         return Response.json({ ok: true });
       }

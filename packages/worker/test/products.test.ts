@@ -58,6 +58,15 @@ async function setupActiveSite(app: App, seed: string) {
 async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
 
 describe('four products actual D1 persistence',()=>{
+ it('N2 records healthy repo previews after a conflicting preview', async () => {
+  const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
+  await result(await post(app, site.k, `/sites/${site.id}/bindings`, 'sites.bindings.create', { ...fields(1), fqdn: 'blocked-example.permahub.click' }));
+  const catalog = env.OBJECTS.get(env.OBJECTS.idFromName('catalog-v1'));
+  const response = await catalog.fetch(new Request('https://catalog/repo-record', { method: 'POST', body: JSON.stringify({ owner: `ed25519:${site.k.public_key}`, repo: 'example', branches: ['blocked', 'healthy'] }) }));
+  expect(response.status, await response.text()).toBe(200);
+  const read = await catalog.fetch(new Request('https://catalog/domain-record', { method: 'POST', body: JSON.stringify({ fqdn: 'healthy-example.permahub.click' }) }));
+  expect(await read.json()).toMatchObject({ repo: 'example', branch: 'healthy' });
+ });
  it('N1 checks the direct hostname when a cloud alias cannot be represented', async () => {
   const fqdn = `${'a'.repeat(63)}.bernie`;
   expect(() => cloudAlias(fqdn)).toThrow();
