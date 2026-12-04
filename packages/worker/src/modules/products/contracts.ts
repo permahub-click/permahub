@@ -11,6 +11,7 @@ import {
   commandFields,
   type Parser,
 } from '@permahub/shared/contracts/v2';
+import { normalizeDomain, RESERVED_DOMAINS } from '@permahub/shared';
 
 // These limits bound control-plane requests; they are not approved storage/compute entitlements.
 export const digest = text(/^[0-9a-f]{64}$/, 64);
@@ -70,6 +71,26 @@ export const versionCommand = strictObject(commandFields);
 export const activateGeneration = strictObject({ ...commandFields, generation_id: opaqueId });
 export const createSiteRelease = strictObject({ ...commandFields, label, generation_id: opaqueId });
 export const activateSite = strictObject({ ...commandFields, release_id: opaqueId, branch });
+const siteHostname: Parser<string> = (value, field = 'fqdn') => {
+  const input = text(/^[A-Za-z0-9.-]+$/, 253)(value, field);
+  if (!input.includes('.')) throw new ContractError(field, 'A fully-qualified assigned subdomain is required');
+  let fqdn: string;
+  try {
+    fqdn = normalizeDomain(input);
+  } catch {
+    throw new ContractError(field, 'Invalid assigned subdomain');
+  }
+  const subdomain = fqdn.endsWith('.permahub.click') ? fqdn.slice(0, -'.permahub.click'.length) : '';
+  if (!subdomain || subdomain.includes('.') || RESERVED_DOMAINS.has(fqdn))
+    throw new ContractError(field, 'Only non-reserved subdomains under permahub.click can be bound');
+  return fqdn;
+};
+export const siteBindingCreate = strictObject({ ...commandFields, fqdn: siteHostname });
+export const siteBindingUnbind = strictObject(commandFields);
+export const siteBindingId: Parser<string> = (value, field = 'binding') => {
+  const binding = text(/^[A-Za-z0-9.-]+$/, 253)(value, field);
+  return binding === 'main' ? binding : siteHostname(binding, field);
+};
 export const spec = strictObject({
   cpu_millis: positive,
   memory_mib: positive,

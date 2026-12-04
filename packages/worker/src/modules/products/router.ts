@@ -204,14 +204,20 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
   function command(
     path: string,
     action: string,
-    handler: (ctx: ControlContext, id: string, ports: D.ProductPorts) => Promise<CommandResult>,
+    handler: (
+      ctx: ControlContext,
+      id: string,
+      ports: D.ProductPorts,
+      binding: string | undefined,
+      env: Env,
+    ) => Promise<CommandResult>,
   ) {
     router.post(path, async (c) => {
       const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, action);
       const id = c.req.param('id');
       if (id) opaqueId(id, 'path.id');
       const ports = typeof source === 'function' ? source(c.env) : source;
-      const result = await handler(ctx, id ?? '', ports);
+      const result = await handler(ctx, id ?? '', ports, c.req.param('binding'), c.env);
       const bookmark = ctx.db.getBookmark();
       if (bookmark) c.header('X-D1-Bookmark', bookmark);
       return c.json(result, result.status === 'accepted' ? 202 : 201);
@@ -230,6 +236,12 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
   command('/generations/:id/verify', 'generations.verify', (ctx, id, ports) => D.verifyGeneration(ctx, id, ports));
   command('/bucket/:id/activate', 'bucket.activate', (ctx, id, ports) => D.activateBucket(ctx, id, ports));
   command('/sites/:id/releases', 'sites.releases.create', D.createSiteRelease);
+  command('/sites/:id/bindings', 'sites.bindings.create', (ctx, id, _ports, _binding, env) =>
+    D.createSiteBinding(ctx, id, env),
+  );
+  command('/sites/:id/bindings/:binding/unbind', 'sites.bindings.unbind', (ctx, id, _ports, binding) =>
+    D.unbindSiteBinding(ctx, id, binding ?? ''),
+  );
   command('/sites/:id/activate', 'sites.activate', (ctx, id, ports) => D.activateSite(ctx, id, false, ports));
   command('/sites/:id/rollback', 'sites.rollback', (ctx, id, ports) => D.activateSite(ctx, id, true, ports));
   command('/services/:id/releases', 'services.releases.create', D.createServiceRelease);

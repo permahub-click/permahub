@@ -17,6 +17,8 @@ All creations below return the shared CommandResult (`resource_id`, `resource_ve
 | `/generations/:id/verify`               | `generations.verify`          | none                                                             | generation (starts at 1)                              |
 | `/bucket/:id/activate`                  | `bucket.activate`             | `generation_id`                                                  | active pointer (0 if absent)                          |
 | `/sites/:id/releases`                   | `sites.releases.create`       | `label,generation_id`                                            | Site resource                                         |
+| `/sites/:id/bindings`                   | `sites.bindings.create`       | `fqdn`                                                           | main site channel/binding                             |
+| `/sites/:id/bindings/:binding/unbind`   | `sites.bindings.unbind`       | none                                                             | main site channel/binding                             |
 | `/sites/:id/activate`                   | `sites.activate`              | `branch,release_id`                                              | channel (0 if absent)                                 |
 | `/sites/:id/rollback`                   | `sites.rollback`              | `branch,release_id`                                              | channel; release must have prior activation in branch |
 | `/services/:id/releases`                | `services.releases.create`    | `label,image,spec`                                               | Service resource                                      |
@@ -65,6 +67,8 @@ Signed queries all accept `{project_id?,resource_id?,cursor?,limit?}`. `resource
 | `/appforge/links/query`         | `appforge.links.query`         |
 
 Workload query includes independent desired/observed generations and chain/lease/runtime/endpoint evidence; absence of observations is unknown, never ready/closed. Product metadata is private and tenant-scoped. Legacy repository refs remain authoritative in existing DO APIs; new repository metadata does not migrate refs. Site channel activation is v2 metadata and does not claim legacy hostname routing has changed. External-domain bindings, builds and logs are unavailable until their trusted capabilities exist.
+
+Assigned site bindings accept only non-reserved, single-label fully-qualified subdomains of `permahub.click`. `:binding` is `main` (or the currently bound FQDN). Binding checks the legacy catalog's direct-name and alias records before an atomic D1 channel-version CAS; catalog unavailability fails closed. Unbind marks the main channel route inactive and retains its FQDN. This does not configure DNS/TLS or migrate legacy aliases.
 
 Repository query includes the immutable `legacy_owner` alias for existing Git remotes and `visibility_enforcement:metadata-only`. The requested visibility is metadata intent; existing v1 Git reads remain public. Do not present this as an implemented private Git transport. Repository names are unique across the account because legacy refs are keyed by owner/name, irrespective of Bucket grouping.
 

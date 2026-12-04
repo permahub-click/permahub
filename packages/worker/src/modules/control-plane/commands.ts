@@ -244,6 +244,7 @@ export async function executeDomainCommand(
   ctx: ControlContext,
   payload: { idempotency_key: string },
   plan: (commandId: string) => Promise<DomainCommandPlan> | DomainCommandPlan,
+  preflight?: () => Promise<void>,
 ): Promise<CommandResult> {
   const e = ctx.envelope,
     hash = await semanticRequestHash(e),
@@ -251,6 +252,7 @@ export async function executeDomainCommand(
   if (prior) return replayCommand(ctx, prior, hash);
   if (!ctx.bootstrap) await currentPrincipal(ctx.db, e);
   await rejectNonce(ctx);
+  await preflight?.();
   const id = crypto.randomUUID(),
     p = await plan(id),
     now = Math.floor(Date.now() / 1000);

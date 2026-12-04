@@ -1,4 +1,5 @@
 import { canonicalize, sha256 } from '@permahub/shared';
+import { catalog, rpc, type Env } from '../../core';
 import { ContractError, type CommandResult } from '@permahub/shared/contracts/v2';
 import {
   changedOne,
@@ -438,7 +439,7 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
         ...(await readbackEvidenceStatements(ctx, g, e)),
         ctx.db
           .prepare(
-            "INSERT INTO site_channels(site_id,account_id,branch,active_release_id,version,route_state) VALUES(?,?,?,?,1,'active') ON CONFLICT(site_id,branch) DO UPDATE SET active_release_id=excluded.active_release_id,route_state='active',version=site_channels.version+1 WHERE site_channels.version=?",
+            "INSERT INTO site_channels(site_id,account_id,branch,active_release_id,version,route_state) VALUES(?,?,?,?,1,'active') ON CONFLICT(site_id,branch) DO UPDATE SET active_release_id=excluded.active_release_id,version=site_channels.version+1 WHERE site_channels.version=?",
           )
           .bind(id, ctx.envelope.account_id, p.branch, p.release_id, p.expected_version),
         changedOne(ctx, commandId, 'channel-cas'),
@@ -460,6 +461,102 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
       ],
     };
   });
+}
+
+interface LegacyDomainRecord {
+  owner: string;
+}
+
+async function legacyDomainOwners(env: Env, fqdn: string): Promise<string[]> {
+  try {
+    const [direct, alias] = await Promise.all([
+      rpc(catalog(env), '/domain-record', { fqdn }) as Promise<LegacyDomainRecord | null>,
+      rpc(catalog(env), '/domain-alias', { alias: fqdn }) as Promise<LegacyDomainRecord | null>,
+    ]);
+    return [direct, alias].flatMap((record) => {
+      if (record === null) return [];
+      if (!record || typeof record.owner !== 'string' || !/^ed25519:[0-9a-f]{64}$/.test(record.owner))
+        throw new Error('Invalid legacy domain owner response');
+      return [record.owner];
+    });
+  } catch {
+    throw unavailable('Legacy domain catalog is unavailable; site binding was not changed');
+  }
+}
+
+export async function createSiteBinding(ctx: ControlContext, id: string, env: Env) {
+  const p = C.siteBindingCreate(ctx.envelope.payload),
+    branch = 'main';
+  return executeDomainCommand(
+    ctx,
+    p,
+    (commandId) => ({
+      resourceId: id,
+      resourceVersion: p.expected_version + 1,
+      guards: [
+        ownerGuard(ctx, id, 'site'),
+        guard(
+          'site-binding-version',
+          'EXISTS(SELECT 1 FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=?)',
+          [id, ctx.envelope.account_id, branch, p.expected_version],
+        ),
+      ],
+      statements: [
+        ctx.db
+          .prepare(
+            "UPDATE site_channels SET fqdn=?,route_state='active',version=version+1 WHERE site_id=? AND account_id=? AND branch=? AND version=?",
+          )
+          .bind(p.fqdn, id, ctx.envelope.account_id, branch, p.expected_version),
+        changedOne(ctx, commandId, 'site-binding-cas'),
+      ],
+    }),
+    async () => {
+      await resource(ctx, id, 'site');
+      const channel = await ctx.db
+        .prepare('SELECT version FROM site_channels WHERE site_id=? AND account_id=? AND branch=?')
+        .bind(id, ctx.envelope.account_id, branch)
+        .first<{ version: number }>();
+      if (!channel) throw missing();
+      if (channel.version !== p.expected_version)
+        throw new ControlError('VERSION_CONFLICT', 409, 'Site binding version changed');
+      const legacyOwner = await ctx.db
+        .prepare('SELECT owner FROM legacy_owners WHERE account_id=?')
+        .bind(ctx.envelope.account_id)
+        .first<{ owner: string }>();
+      if (!legacyOwner) throw unavailable('Account legacy owner is unavailable; site binding was not changed');
+      const owners = await legacyDomainOwners(env, p.fqdn);
+      if (owners.some((owner) => owner !== legacyOwner.owner))
+        throw new ControlError('CONFLICT', 409, 'Assigned hostname is already owned by another legacy account');
+    },
+  );
+}
+
+export async function unbindSiteBinding(ctx: ControlContext, id: string, bindingId: string) {
+  const p = C.siteBindingUnbind(ctx.envelope.payload),
+    binding = C.siteBindingId(bindingId);
+  if (binding !== 'main' && !binding.endsWith('.permahub.click'))
+    throw new ContractError('path.binding', 'Invalid site binding identifier');
+  const branch = 'main';
+  return executeDomainCommand(ctx, p, (commandId) => ({
+    resourceId: id,
+    resourceVersion: p.expected_version + 1,
+    guards: [
+      ownerGuard(ctx, id, 'site'),
+      guard(
+        'site-binding-version',
+        "EXISTS(SELECT 1 FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=? AND route_state='active' AND (?='main' OR fqdn=?))",
+        [id, ctx.envelope.account_id, branch, p.expected_version, binding, binding],
+      ),
+    ],
+    statements: [
+      ctx.db
+        .prepare(
+          "UPDATE site_channels SET route_state='inactive',version=version+1 WHERE site_id=? AND account_id=? AND branch=? AND version=? AND route_state='active' AND (?='main' OR fqdn=?)",
+        )
+        .bind(id, ctx.envelope.account_id, branch, p.expected_version, binding, binding),
+      changedOne(ctx, commandId, 'site-binding-unbind-cas'),
+    ],
+  }));
 }
 function serviceReleaseInsert(
   ctx: ControlContext,

@@ -1,4 +1,4 @@
-import { env, fetchMock, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
+import { env, fetchMock, createExecutionContext, waitOnExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { describe,it,expect,vi } from 'vitest';
 import { privateKey,fromBase64,hex,sha256,canonicalize,type KeyFile } from '@permahub/shared';
@@ -93,6 +93,51 @@ describe('four products actual D1 persistence',()=>{
    expect(await resolveSiteByHost(runtime,reserved)).toBeNull();
   }
   await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(host,f.id,'main').run();
+ });
+ it('binds assigned site hostnames with legacy collision checks, channel CAS, rollback and unbind',async()=>{
+  const nativeGateway='https://site-bindings.fixture';fetchMock.activate();fetchMock.disableNetConnect();
+  const app=makeApp(fixturePorts()),site=await setup('sites',app,'4d'),other=await setup('sites',app,'4e');
+  const siteRuntime={...env,CONTROL_ENVIRONMENT:'local' as const,IRYS_DEVNET_GATEWAY:nativeGateway} as Env;
+  const host=`binding-${crypto.randomUUID().slice(0,8)}.permahub.click`,legacyHost=`legacy-${crypto.randomUUID().slice(0,8)}.permahub.click`;
+  const request=async()=>worker.fetch(new Request(`https://${host}/`),siteRuntime,createExecutionContext());
+  const publish=async(locator:string,label:string,resourceVersion:number)=>{
+   const body=`<h1>${label}</h1>`,bytes=new TextEncoder().encode(body),asset={path:'index.html',locator,sha256:await sha256(bytes),size:bytes.length};
+   fetchMock.get(nativeGateway).intercept({path:`/${locator}`}).reply(200,body).persist();
+   const generation=await result(await post(app,site.k,`/sites/${site.id}/generations`,'sites.generations.create',{...fields(resourceVersion),network:'irys-devnet',contents:[asset]}));
+   await result(await post(app,site.k,`/generations/${generation.resource_id}/verify`,'generations.verify',fields(1)));
+   const release=await result(await post(app,site.k,`/sites/${site.id}/releases`,'sites.releases.create',{...fields(resourceVersion+1),label,generation_id:generation.resource_id}));
+   return{release:release.resource_id,body};
+  };
+  const first=await publish('D'.repeat(43),'v1',1);
+  await result(await post(app,site.k,`/sites/${site.id}/activate`,'sites.activate',{...fields(0),branch:'main',release_id:first.release}));
+
+  for(const fqdn of ['permahub.click','www.permahub.click','api.permahub.click','dashboard.permahub.click','outside.example','nested.site.permahub.click']){
+   expect((await post(app,site.k,`/sites/${site.id}/bindings`,'sites.bindings.create',{...fields(1),fqdn})).status).toBe(400);
+  }
+  await runInDurableObject(env.OBJECTS.get(env.OBJECTS.idFromName('catalog-v1')),async(_instance,state)=>{
+   const record={fqdn:legacyHost,owner:`ed25519:${'9'.repeat(64)}`,ttl:86400,mode:'permanent',expires_at:null,manifest_tx_id:'M'.repeat(43)};
+   state.storage.sql.exec('INSERT INTO domains VALUES(?,?,?,?)',legacyHost,record.owner,JSON.stringify(record),null);
+  });
+  const collision=await post(app,site.k,`/sites/${site.id}/bindings`,'sites.bindings.create',{...fields(1),fqdn:legacyHost});
+  expect(collision.status).toBe(409);
+  expect(await db.prepare("SELECT fqdn,route_state,version FROM site_channels WHERE site_id=? AND branch='main'").bind(site.id).first()).toMatchObject({fqdn:null,route_state:'active',version:1});
+   expect((await post(app,other.k,`/sites/${site.id}/bindings`,'sites.bindings.create',{...fields(1),fqdn:host})).status).toBe(404);
+
+   await result(await post(app,site.k,`/sites/${site.id}/bindings`,'sites.bindings.create',{...fields(1),fqdn:host}));
+   const served=await request();expect(served.status).toBe(200);expect(await served.text()).toBe(first.body);
+   expect((await post(app,site.k,`/sites/${site.id}/bindings`,'sites.bindings.create',{...fields(1),fqdn:`stale-${crypto.randomUUID().slice(0,8)}.permahub.click`})).status).toBe(409);
+   expect(await(await request()).text()).toBe(first.body);
+
+  const second=await publish('E'.repeat(43),'v2',3);
+  await result(await post(app,site.k,`/sites/${site.id}/activate`,'sites.activate',{...fields(2),branch:'main',release_id:second.release}));
+  expect(await db.prepare("SELECT fqdn,route_state,version FROM site_channels WHERE site_id=? AND branch='main'").bind(site.id).first()).toMatchObject({fqdn:host,route_state:'active',version:3});
+  await result(await post(app,site.k,`/sites/${site.id}/rollback`,'sites.rollback',{...fields(3),branch:'main',release_id:first.release}));
+  expect(await(await request()).text()).toBe(first.body);
+
+  await result(await post(app,site.k,`/sites/${site.id}/bindings/main/unbind`,'sites.bindings.unbind',fields(4)));
+  const inactive=await db.prepare("SELECT fqdn,route_state,version FROM site_channels WHERE site_id=? AND branch='main'").bind(site.id).first();
+  expect(inactive).toMatchObject({fqdn:host,route_state:'inactive',version:5});
+  expect((await request()).status).toBe(404);
  });
  it('creates real Free metadata in every domain; strict fields and tenant filters',async()=>{
   const app=makeApp();
