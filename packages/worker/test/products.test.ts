@@ -1,4 +1,4 @@
-import { env, fetchMock, createExecutionContext } from 'cloudflare:test';
+import { env, fetchMock, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { describe,it,expect,vi } from 'vitest';
 import { privateKey,fromBase64,hex,sha256,canonicalize,type KeyFile } from '@permahub/shared';
@@ -48,7 +48,11 @@ describe('four products actual D1 persistence',()=>{
   const nativeGateway='https://site-assets.fixture';fetchMock.activate();fetchMock.disableNetConnect();
   const host=`site-${crypto.randomUUID().slice(0,8)}.permahub.click`,app=makeApp(fixturePorts()),f=await setup('sites',app,'4c');
   const siteRuntime={...env,CONTROL_ENVIRONMENT:'local' as const,IRYS_DEVNET_GATEWAY:nativeGateway} as Env;
-  const request=async(url=`https://${host}/`)=>worker.fetch(new Request(url),siteRuntime,createExecutionContext());
+  const request=async(url=`https://${host}/`)=>{
+   const ctx=createExecutionContext(),response=await worker.fetch(new Request(url),siteRuntime,ctx);
+   await waitOnExecutionContext(ctx);
+   return response;
+  };
   const publish=async(locator:string,label:string,resourceVersion:number)=>{
    const body=`<h1>${label}</h1>`,bytes=new TextEncoder().encode(body),content={path:'index.html',locator,sha256:await sha256(bytes),size:bytes.length};
    fetchMock.get(nativeGateway).intercept({path:`/${locator}`}).reply(200,body).persist();
@@ -61,8 +65,11 @@ describe('four products actual D1 persistence',()=>{
   await result(await post(app,f.k,`/sites/${f.id}/activate`,'sites.activate',{...fields(0),branch:'main',release_id:first.release}));
   await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(host,f.id,'main').run();
   const initial=await request();expect(await initial.text()).toBe(first.body);expect(initial.headers.get('Content-Security-Policy')).toBeNull();
-  const resolver=await request(`https://api.permahub.click/api/v1/flashns/resolve/${host}/`);
+  const resolverURL=`https://${host}/api/v1/flashns/resolve/${host}/`;
+  const resolver=await request(resolverURL);
   expect(await resolver.text()).toBe(first.body);expect(resolver.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts; worker-src \'none\'');
+  const cachedResolver=await request(resolverURL);
+  expect(await cachedResolver.text()).toBe(first.body);expect(cachedResolver.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts; worker-src \'none\'');
 
   const second=await publish('B'.repeat(43),'v2',3);
   await result(await post(app,f.k,`/sites/${f.id}/activate`,'sites.activate',{...fields(1),branch:'main',release_id:second.release}));

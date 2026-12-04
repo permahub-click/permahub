@@ -70,7 +70,7 @@ app.use('*', async (c, next) => {
       requireValue(asset, 'Site generation has no matching asset or index.html', 404);
 
       const cacheURL = new URL(c.req.url);
-      cacheURL.pathname = `/__immutable/${asset.locator}/${encodeURIComponent(path)}`;
+      cacheURL.pathname = `/__immutable/${gateway ? `gateway-v2/${label}/` : ''}${asset.locator}/${encodeURIComponent(path)}`;
       cacheURL.search = '';
       const cacheKey = new Request(cacheURL, { method: 'GET' });
       const cache = caches.default;
