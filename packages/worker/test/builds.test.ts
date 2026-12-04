@@ -213,6 +213,26 @@ describe('Worker owned source/build integration with D1 and signed commands', ()
     expect(await count('reservations')).toBe(1);
     await expect(db.prepare('UPDATE source_builds SET cancel_requested=0 WHERE id=?').bind(f.build.resource_id).run()).rejects.toThrow();
   });
+  it('PH-21 retries a proven pre-submit verification failure by submitting once', async () => {
+    const f = await admitted(); const claimed = await event(f.build.resource_id);
+    const verify = f.pipeline.verifySource;
+    f.pipeline.verifySource = async () => { throw new Error('fixture verifier unavailable'); };
+    await expect(dispatchBuildEvent(session(), claimed, f.pipeline)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(f.actions).toEqual([]);
+    f.pipeline.verifySource = verify;
+    await dispatchBuildEvent(session(), claimed, f.pipeline);
+    expect(f.actions).toEqual(['submit']);
+    expect(await db.prepare("SELECT receipt_ref FROM operation_steps WHERE command_id=? AND step='submit-dispatch'").bind(f.build.operation_id).first()).toMatchObject({ receipt_ref: 'attempted' });
+  });
+  it('PH-21 never resubmits after a transport may have accepted the job', async () => {
+    const f = await admitted(); const claimed = await event(f.build.resource_id);
+    f.setHandler(async () => json({ state: 'invalid-after-remote-accept' }));
+    await dispatchBuildEvent(session(), claimed, f.pipeline).catch(() => undefined);
+    expect(await db.prepare("SELECT receipt_ref FROM operation_steps WHERE command_id=? AND step='submit-dispatch'").bind(f.build.operation_id).first()).toMatchObject({ receipt_ref: 'attempted' });
+    f.setHandler(null);
+    await dispatchBuildEvent(session(), claimed, f.pipeline);
+    expect(f.actions).toEqual(['submit', 'query']);
+  });
   it('keeps ambiguous submit outcomes unknown and reconciles without automatic resubmission/refund', async () => {
     const f = await admitted(); f.setHandler(async () => new Response('unavailable', { status: 503 }));
     const row = await dispatchBuildEvent(session(), await event(f.build.resource_id), f.pipeline); expect(row.state).toBe('unknown');

@@ -285,14 +285,24 @@ export async function dispatchBuildEvent(
   const stored = await loadBuild(db, event.resource_id, event.account_id);
   await storedPolicy(stored, pipeline);
   const delivery = await admitInbox(db, 'source-builds-v1', event, event.type === 'builds.cancel' ? 'cancel' : 'build');
+  if (event.type === 'builds.submit') {
+    // A durable preflight phase proves that no submit has been attempted. Old
+    // inbox-only deliveries remain conservative: their remote outcome is unknown.
+    await db.prepare(
+      "INSERT INTO operation_steps(command_id,step,state,version,updated_at,receipt_ref) VALUES(?,'submit-dispatch','pending',1,?,?) ON CONFLICT DO NOTHING",
+    ).bind(event.command_id, nowSeconds(), delivery === 'new' ? 'prepared' : 'attempted').run();
+  }
   if (terminal(stored.row.state)) {
     await markOutboxDelivered(db, event);
     return stored.row;
   }
   const client = createBuildClient(pipeline.configuration);
+  const dispatch = await db.prepare(
+    "SELECT receipt_ref FROM operation_steps WHERE command_id=? AND step='submit-dispatch'",
+  ).bind(event.command_id).first<{ receipt_ref: string }>();
   let result: BuildResult;
   if (stored.row.cancel_requested) result = await client.cancel(stored.request);
-  else if (delivery === 'duplicate' || event.type === 'builds.cancel') result = await client.getStatus(stored.request);
+  else if (dispatch?.receipt_ref !== 'prepared' || event.type === 'builds.cancel') result = await client.getStatus(stored.request);
   else {
     await assertCommandAuthorization(db, stored.row.operation_id);
     const approved = await approvedPolicy(db, stored.row.account_id, pipeline);
@@ -303,7 +313,10 @@ export async function dispatchBuildEvent(
     if (latest.row.cancel_requested) result = await client.cancel(stored.request);
     else {
       await assertCommandAuthorization(db, stored.row.operation_id);
-      result = await client.submit(stored.request);
+      const claimed = await db.prepare(
+        "UPDATE operation_steps SET receipt_ref='attempted',version=version+1,updated_at=? WHERE command_id=? AND step='submit-dispatch' AND receipt_ref='prepared' AND EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) RETURNING command_id",
+      ).bind(nowSeconds(), event.command_id, event.event_id, event.version, event.lease_owner, nowSeconds()).first();
+      result = claimed ? await client.submit(stored.request) : await client.getStatus(stored.request);
     }
   }
   // Reload so a cancellation committed during transport is visible. Ready evidence
