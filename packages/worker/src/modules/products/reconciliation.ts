@@ -439,6 +439,7 @@ export async function renewStorageGenerations(db: D1DatabaseSession, port: Stora
       await port.verify({receiptRef:receipt.receiptRef,evidenceRef:readback.evidenceRef,manifestSha256:p.manifestSha256});
       const fence = crypto.randomUUID();
       await db.batch([
+        assertion(db,fence,'renewal-account',"EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active')",[g.account_id]),
         assertion(db,fence,'renewal-policy',"EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND version=? AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",[g.account_id,policy.version]),
         assertion(db,fence,'renewal-pointer','EXISTS(SELECT 1 FROM product_active_generations WHERE resource_id=? AND generation_id=? AND version=?)',[g.resource_id,g.id,g.pointer_version]),
         db.prepare("INSERT INTO product_generations(id,account_id,resource_id,predecessor_id,state,content_scope,network,manifest_sha256,version,created_at) VALUES(?,?,?,?,'preparing',?,'irys-devnet',?,1,?)").bind(id,g.account_id,g.resource_id,g.id,g.content_scope,p.manifestSha256,now),

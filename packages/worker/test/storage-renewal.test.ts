@@ -42,6 +42,13 @@ it('keeps old active generation on failed verification and never retries ambiguo
   expect(await db.prepare('SELECT generation_id FROM product_active_generations').first()).toEqual({ generation_id: 'renew-old' });
   expect(await renewStorageGenerations(db, port(), { owner: 'retry', now: 200 })).toMatchObject({ claimed: 0 });
 });
+it('does not activate after account suspension during trusted verification', async () => {
+  await seed();
+  const p = port();
+  p.verify = async () => { await db.prepare("UPDATE accounts SET status='suspended' WHERE id='renew-account'").run(); };
+  expect(await renewStorageGenerations(db, p, { owner: 'scheduler', now: 100 })).toMatchObject({ failed: 1, activated: 0 });
+  expect(await db.prepare('SELECT generation_id FROM product_active_generations').first()).toEqual({ generation_id: 'renew-old' });
+});
 it('runs receipt/readback verification before guarded active pointer switch', async () => {
   await seed();
   const p = port(); const calls: string[] = [];
