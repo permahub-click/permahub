@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:test';
+import { env, fetchMock, createExecutionContext } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { describe,it,expect,vi } from 'vitest';
 import { privateKey,fromBase64,hex,sha256,canonicalize,type KeyFile } from '@permahub/shared';
@@ -7,6 +7,7 @@ import { createProductsRouter,createNativeDevnetReadbackPort,createRuntimeProduc
 import { v2Router } from '../src/modules/control-plane/router';
 import { ControlError,authenticateRequest,executeDomainCommand } from '../src/modules/control-plane/commands';
 import { createRepo } from '../src/modules/products/domain';
+import worker from '../src/index';
 import type { Env } from '../src/core';
 const runtime={...env,CONTROL_ENVIRONMENT:'local' as const} as Env & {CONTROL_DB:D1Database};
 const db=runtime.CONTROL_DB;
@@ -42,6 +43,35 @@ function fixturePorts(options:{badDigest?:boolean;missingLocator?:string}={}):Pr
 async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
 
 describe('four products actual D1 persistence',()=>{
+ it('serves active site generations by hostname, rolls back, and ignores unverified generations',async()=>{
+  const nativeGateway='https://site-assets.fixture';fetchMock.activate();fetchMock.disableNetConnect();
+  const host=`site-${crypto.randomUUID().slice(0,8)}.permahub.click`,app=makeApp(fixturePorts()),f=await setup('sites',app,'4c');
+  const siteRuntime={...env,CONTROL_ENVIRONMENT:'local' as const,IRYS_DEVNET_GATEWAY:nativeGateway} as Env;
+  const request=async()=>worker.fetch(new Request(`https://${host}/`),siteRuntime,createExecutionContext());
+  const publish=async(locator:string,label:string,resourceVersion:number)=>{
+   const body=`<h1>${label}</h1>`,bytes=new TextEncoder().encode(body),content={path:'index.html',locator,sha256:await sha256(bytes),size:bytes.length};
+   fetchMock.get(nativeGateway).intercept({path:`/${locator}`}).reply(200,body).persist();
+   const generation=await result(await post(app,f.k,`/sites/${f.id}/generations`,'sites.generations.create',{...fields(resourceVersion),network:'irys-devnet',contents:[content]}));
+   await result(await post(app,f.k,`/generations/${generation.resource_id}/verify`,'generations.verify',fields(1)));
+   const release=await result(await post(app,f.k,`/sites/${f.id}/releases`,'sites.releases.create',{...fields(resourceVersion+1),label,generation_id:generation.resource_id}));
+   return{release:release.resource_id,generation:generation.resource_id,body};
+  };
+  const first=await publish('A'.repeat(43),'v1',1);
+  await result(await post(app,f.k,`/sites/${f.id}/activate`,'sites.activate',{...fields(0),branch:'main',release_id:first.release}));
+  await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(host,f.id,'main').run();
+  expect(await(await request()).text()).toBe(first.body);
+
+  const second=await publish('B'.repeat(43),'v2',3);
+  await result(await post(app,f.k,`/sites/${f.id}/activate`,'sites.activate',{...fields(1),branch:'main',release_id:second.release}));
+  expect(await(await request()).text()).toBe(second.body);
+
+  await result(await post(app,f.k,`/sites/${f.id}/rollback`,'sites.rollback',{...fields(2),branch:'main',release_id:first.release}));
+  expect(await(await request()).text()).toBe(first.body);
+  const pending=await post(app,f.k,`/sites/${f.id}/generations`,'sites.generations.create',{...fields(5),network:'irys-devnet',contents:[{path:'index.html',locator:'C'.repeat(43),sha256:'c'.repeat(64),size:7}]});
+  expect(pending.status).toBe(201);
+  expect((await db.prepare('SELECT state FROM product_generations WHERE id=?').bind((await pending.json() as CommandResult).resource_id).first<{state:string}>())?.state).toBe('preparing');
+  expect(await(await request()).text()).toBe(first.body);
+ });
  it('creates real Free metadata in every domain; strict fields and tenant filters',async()=>{
   const app=makeApp();
   for(const [kind,seed,path,action] of [['bucket','31','/bucket/query','bucket.query'],['sites','32','/sites/query','sites.query'],['fullstack','33','/services/query','services.query'],['appforge','34','/appforge/apps/query','appforge.apps.query']] as const){const f=await setup(kind,app,seed);const rows=await query(app,f.k,path,action);expect(rows.items).toHaveLength(1);expect(rows.items[0]!.id).toBe(f.id);}

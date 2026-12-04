@@ -438,7 +438,7 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
         ...(await readbackEvidenceStatements(ctx, g, e)),
         ctx.db
           .prepare(
-            'INSERT INTO site_channels VALUES(?,?,?,?,1) ON CONFLICT(site_id,branch) DO UPDATE SET active_release_id=excluded.active_release_id,version=site_channels.version+1 WHERE site_channels.version=?',
+            "INSERT INTO site_channels(site_id,account_id,branch,active_release_id,version,route_state) VALUES(?,?,?,?,1,'active') ON CONFLICT(site_id,branch) DO UPDATE SET active_release_id=excluded.active_release_id,route_state='active',version=site_channels.version+1 WHERE site_channels.version=?",
           )
           .bind(id, ctx.envelope.account_id, p.branch, p.release_id, p.expected_version),
         changedOne(ctx, commandId, 'channel-cas'),

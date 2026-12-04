@@ -8,6 +8,7 @@ import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
 import { createProductsRouter, expireProductWorkloads } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
+import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
 import { buildsRouter } from './modules/builds';
 export { RepoCoordinator, ObjectCoordinator } from './coordinators';
 const app = new Hono<{ Bindings: Env }>();
@@ -39,6 +40,72 @@ app.use('*', async (c, next) => {
   }
   const rootHost = label === 'permahub.click' || label === 'www.permahub.click';
   if (!label || (forwardedHost === undefined && !gateway && label === 'api.permahub.click')) return next();
+  const siteRoute = await resolveSiteByHost(c.env, label);
+  if (siteRoute) {
+    const generation = await resolveActiveGeneration(
+      c.env,
+      siteRoute.site_id,
+      siteRoute.account_id,
+      siteRoute.active_release_id,
+    );
+    if (generation) {
+      requireValue(['GET', 'HEAD'].includes(c.req.method), 'Static hosting only accepts GET and HEAD', 405);
+      if (gateway && !gateway[2]) return c.redirect(`${url.pathname}/${url.search}`, 302);
+      let path: string;
+      try {
+        path = decodeURIComponent(gateway ? gateway[2]! : url.pathname).replace(/^\//, '');
+      } catch {
+        throw new HttpError(400, 'Invalid URL encoding');
+      }
+      requireValue(
+        !/[\x00-\x1f\\]/.test(path) && !path.split('/').some((p) => p === '..' || p === '.'),
+        'Invalid asset path',
+      );
+      if (!path || path.endsWith('/')) path += 'index.html';
+      let asset = generation.assets.find((item) => item.path === path);
+      if (!asset) {
+        path = 'index.html';
+        asset = generation.assets.find((item) => item.path === path);
+      }
+      requireValue(asset, 'Site generation has no matching asset or index.html', 404);
+
+      const cacheURL = new URL(c.req.url);
+      cacheURL.pathname = `/__immutable/${asset.locator}/${encodeURIComponent(path)}`;
+      cacheURL.search = '';
+      const cacheKey = new Request(cacheURL, { method: 'GET' });
+      const cache = caches.default;
+      const hit = await cache.match(cacheKey);
+      if (hit) return c.req.method === 'HEAD' ? new Response(null, hit) : hit;
+
+      const content = await storedContent(asset.locator, false, c.env, {
+        backend: 'irys',
+        network: generation.network,
+      });
+      const ext = path.split('.').pop()?.toLowerCase() ?? '';
+      const types: Record<string, string> = {
+        html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
+        js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+        json: 'application/json', txt: 'text/plain; charset=utf-8', svg: 'image/svg+xml',
+        png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
+        ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2', wasm: 'application/wasm',
+        pdf: 'application/pdf', xml: 'application/xml', avif: 'image/avif', mp4: 'video/mp4',
+      };
+      const response = new Response(content, {
+        headers: {
+          'Content-Type': types[ext] ?? 'application/octet-stream',
+          'Content-Length': String(content.length),
+          'Cache-Control': 'public, max-age=0, s-maxage=31536000',
+          ETag: `"${asset.locator}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'strict-origin-when-cross-origin',
+        },
+      });
+      c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
+      if (c.req.header('If-None-Match') === `"${asset.locator}"`)
+        return new Response(null, { status: 304, headers: response.headers });
+      return c.req.method === 'HEAD' ? new Response(null, response) : response;
+    }
+  }
   let domain = await resolveCloudDomain(c.env, label);
   if (!domain && label === 'www.permahub.click') {
     label = 'permahub.click';
