@@ -466,6 +466,15 @@ describe('native gateway readback and immutable evidence',()=>{
 });
 
 describe('trusted observation persistence and expiry safety',()=>{
+ it('runtime adapter records trusted provider evidence in D1 and rejects non-Sandbox sources',async()=>{
+  const {recordRuntimeProviderObservation}=await import('../src/modules/products/runtime');
+  const f=await runningFixture(),session=db.withSession('first-primary');
+  await expect(recordRuntimeProviderObservation(session,acct(f.k),f.workload,{...observationPort(),network:'akash-mainnet'} as never)).rejects.toMatchObject({code:'NETWORK_DISABLED'});
+  expect(await count('product_observation_evidence')).toBe(0);
+  expect((await recordRuntimeProviderObservation(session,acct(f.k),f.workload,observationPort())).status).toBe('recorded');
+  expect(await count('product_observation_evidence')).toBe(1);
+  expect(await db.prepare('SELECT workload_id FROM product_workload_observations WHERE workload_id=?').bind(f.workload).first()).toEqual({workload_id:f.workload});
+ });
  it('persists authenticated port evidence once, rejects stale/forged callbacks and never edits desired state',async()=>{
   const f=await runningFixture(),session=db.withSession('first-primary'),port=observationPort(),before=await count('outbox');
   const recorded=await recordTrustedWorkloadObservation(session,acct(f.k),f.workload,port);expect(recorded.status).toBe('recorded');expect(await recordTrustedWorkloadObservation(session,acct(f.k),f.workload,port)).toEqual({...recorded,status:'duplicate'});expect(await count('product_observation_evidence')).toBe(1);expect(await count('outbox')).toBe(before+1);
