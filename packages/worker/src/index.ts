@@ -6,7 +6,8 @@ import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
 import { catalog, repoStub, rpc, object, pathManifest, storedContent, repoAsset, verifyObject, HttpError, requireValue, type Env } from './core';
 import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
-import { createProductsRouter, expireProductWorkloads } from './modules/products';
+import { dispatchOutbox } from './modules/control-plane/delivery';
+import { createProductsRouter, expireProductWorkloads, renewStorageGenerations } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
 import { buildsRouter } from './modules/builds';
@@ -198,6 +199,22 @@ export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (!env.CONTROL_DB) return;
-    ctx.waitUntil(expireProductWorkloads(env.CONTROL_DB.withSession('first-primary'), { limit: 25, cleanupDeadlineSeconds: 300 }));
+    const db = env.CONTROL_DB.withSession('first-primary');
+    ctx.waitUntil((async () => {
+      await expireProductWorkloads(db, { limit: 25, cleanupDeadlineSeconds: 300 });
+      if (env.WORKLOAD_CREDENTIALS) {
+        const stopped = await db.prepare("SELECT id,account_id,desired_generation FROM product_workloads w WHERE desired_state='stopped' AND network='akash-sandbox' AND NOT EXISTS(SELECT 1 FROM workload_credential_cleanup c WHERE c.workload_id=w.id AND c.generation=w.desired_generation) ORDER BY id LIMIT 25").all<{id:string;account_id:string;desired_generation:number}>();
+        for (const w of stopped.results) {
+          try {
+            await env.WORKLOAD_CREDENTIALS.revoke({accountId:w.account_id,workloadId:w.id,generation:w.desired_generation});
+            await db.prepare('INSERT INTO workload_credential_cleanup VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(w.id,w.desired_generation,Math.floor(Date.now()/1000)).run();
+          } catch {
+            // No success marker: retry this scoped revocation on the next poll.
+          }
+        }
+      }
+    })());
+    if (env.STORAGE_RENEWAL) ctx.waitUntil(renewStorageGenerations(db, env.STORAGE_RENEWAL, { owner: crypto.randomUUID() }));
+    if (env.OUTBOX_EVENTS) ctx.waitUntil(dispatchOutbox(db, { owner: crypto.randomUUID(), leaseSeconds: 60, limit: 25, send: event => env.OUTBOX_EVENTS!.send(event) }));
   },
 };
