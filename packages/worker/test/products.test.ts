@@ -6,6 +6,8 @@ import { parseCommandResult,signV2Envelope,type CommandResult } from '@permahub/
 import { createProductsRouter,createNativeDevnetReadbackPort,createRuntimeProductPorts,recordTrustedWorkloadObservation,expireProductWorkloads,type ProductPorts,type ProductPortsFactory,type TrustedObservationPort } from '../src/modules/products';
 import { v2Router } from '../src/modules/control-plane/router';
 import { ControlError,authenticateRequest,executeDomainCommand } from '../src/modules/control-plane/commands';
+import { dispatchForgeBackupEvent } from '../src/modules/products/forge-backup';
+import { claimOutbox } from '../src/modules/control-plane/delivery';
 import { createRepo } from '../src/modules/products/domain';
 import { resolveSiteByHost } from '../src/modules/products/serving';
 import worker from '../src/index';
@@ -404,6 +406,51 @@ describe('four products actual D1 persistence',()=>{
   await result(await post(makeApp(fixturePorts()),f.k,`/appforge/releases/${release.resource_id}/verify`,'appforge.releases.verify',fields(1)));
   expect((await query(f.app,f.k,'/appforge/releases/query','appforge.releases.query')).items[0]!.verification_scope).toBe('referenced-bytes');
   await expect(db.prepare("UPDATE forge_releases SET manifest_json='{}' WHERE id=?").bind(release.resource_id).run()).rejects.toThrow();
+ });
+ it('backs up only verified AppForge metadata and references through a scoped Devnet fixture port',async()=>{
+  const calls:unknown[]=[];
+  const ports:ProductPorts={...fixturePorts(), backupReservationSeconds:3600, backupForge:async input=>{
+   calls.push(input);expect(input.network).toBe('irys-devnet');expect(input.scope).toBe('metadata-manifest-references');
+   const document=JSON.parse(input.document);expect(document.metadata.name).toBe('Scoped app');expect(document.manifest.artifacts[0].kind).toBe('oci-image');
+   return {network:'irys-devnet',locator:'f'.repeat(43),contentSha256:await sha256(new TextEncoder().encode(input.document)),size:new TextEncoder().encode(input.document).length,evidenceRef:'fixture-receipt-readback',verifiedAt:Math.floor(Date.now()/1000)};
+  }};
+  const app=makeApp(ports),f=await setup('appforge',app);
+  await result(await post(app,f.k,`/appforge/apps/${f.id}/drafts`,'appforge.drafts.save',{...fields(0),metadata:{name:'Scoped app'},manifest:{schema_version:1,artifacts:[{kind:'oci-image',path:'runtime',image,sha256:'a'.repeat(64),size:20}]}}));
+  const release=await result(await post(app,f.k,`/appforge/apps/${f.id}/releases`,'appforge.releases.create',{...fields(1),label:'v1',draft_version:1}));
+  await db.prepare("INSERT INTO meter_policies VALUES(?,'storage_bytes','irys-devnet','STORAGE_CREDIT',1,1000000,'test-fixture',?)").bind(acct(f.k),Math.floor(Date.now()/1000)).run();
+  const path='/appforge/releases/'+release.resource_id+'/backup',payload=fields(1);
+  await db.prepare("UPDATE meter_policies SET limit_amount=1 WHERE account_id=? AND meter='storage_bytes'").bind(acct(f.k)).run();
+  expect((await post(app,f.k,path,'appforge.backup',fields(1))).status).toBe(429);
+  expect(calls).toHaveLength(0);expect(await count('forge_backup_jobs')).toBe(0);
+  await db.prepare("UPDATE meter_policies SET limit_amount=1000000 WHERE account_id=? AND meter='storage_bytes'").bind(acct(f.k)).run();
+  const backup=await result(await post(app,f.k,path,'appforge.backup',payload),202);
+  expect(await result(await post(app,f.k,path,'appforge.backup',payload),202)).toEqual(backup);expect(calls).toHaveLength(0);
+  const claimed=(await claimOutbox(db.withSession('first-primary'),'forge-fixture',60,100)).find(e=>e.command_id===backup.operation_id)!;
+  // Lost receipt leaves the attempt durable; retry can only reconcile it.
+  await expect(dispatchForgeBackupEvent(db.withSession('first-primary'),claimed,{...ports,backupForge:async input=>{calls.push(input);return null;}})).rejects.toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});
+  expect(await db.prepare('SELECT phase FROM forge_backup_jobs WHERE command_id=?').bind(backup.operation_id).first()).toEqual({phase:'attempted'});
+  await dispatchForgeBackupEvent(db.withSession('first-primary'),claimed,ports);expect(calls).toHaveLength(2);
+  expect(calls.map(input=>(input as {mode:string}).mode)).toEqual(['publish','reconcile']);
+  expect(await db.prepare('SELECT scope,network,locator FROM forge_backups WHERE release_id=?').bind(release.resource_id).first()).toEqual({scope:'metadata-manifest-references',network:'irys-devnet',locator:'f'.repeat(43)});
+  const bad:ProductPorts={...ports,backupForge:async()=>({network:'mainnet' as never,locator:'f'.repeat(43),contentSha256:'0'.repeat(64),size:1,evidenceRef:'forged',verifiedAt:Math.floor(Date.now()/1000)})};
+  const second=await result(await post(app,f.k,path,'appforge.backup',fields(1)),202);
+  const rejected=(await claimOutbox(db.withSession('first-primary'),'bad-forge-fixture',60,100)).find(e=>e.command_id===second.operation_id)!;
+  await expect(dispatchForgeBackupEvent(db.withSession('first-primary'),rejected,bad)).rejects.toMatchObject({code:'INTEGRITY_MISMATCH'});
+  const third=await result(await post(app,f.k,path,'appforge.backup',fields(1)),202);
+  const racing=(await claimOutbox(db.withSession('first-primary'),'race-forge-fixture',60,100)).find(e=>e.command_id===third.operation_id)!;
+  const real=db.withSession('first-primary');
+  const fenced=new Proxy(real,{get(target,property){
+   if(property!=='prepare')return Reflect.get(target,property);
+   return (sql:string)=>{
+    const wrap=(statement:D1PreparedStatement):D1PreparedStatement=>new Proxy(statement,{get(st,key){
+     if(key==='bind')return (...values:unknown[])=>wrap(st.bind(...values));
+     if(key==='first' && sql.startsWith('UPDATE forge_backup_jobs SET phase='))return async()=>{await db.prepare("UPDATE meter_policies SET approved_by=NULL WHERE account_id=? AND meter='storage_bytes'").bind(acct(f.k)).run();return st.first();};
+     const value=Reflect.get(st,key);return typeof value==='function'?value.bind(st):value;
+    }});return wrap(target.prepare(sql));
+   };
+  }});
+  await expect(dispatchForgeBackupEvent(fenced,racing,ports)).rejects.toMatchObject({code:'VERSION_CONFLICT'});
+  expect(calls).toHaveLength(2);
  });
  it('links AppForge exact immutable OCI digest to normal Fullstack Preview in one command transaction',async()=>{
   const app=makeApp(fixturePorts()),f=await setup('appforge',app),workspace=await db.prepare('SELECT workspace_id FROM projects WHERE id=?').bind(f.project).first<{workspace_id:string}>();

@@ -8,3 +8,4 @@ export { recordTrustedWorkloadObservation, expireProductWorkloads } from './reco
 export type { TrustedObservationPort, WorkloadObservation, ObservationTarget, ExpiryOptions } from './reconciliation';
 export { renewStorageGenerations } from './reconciliation';
 export type { StorageRenewalPort, StorageRenewalContent } from './reconciliation';
+export { dispatchForgeBackupEvent } from './forge-backup';

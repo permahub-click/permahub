@@ -86,9 +86,19 @@ export interface ProductPorts {
   verifyForge?: (input: {
     accountId: string;
     releaseId: string;
+    metadata: ReturnType<typeof C.metadata>;
     manifest: ReturnType<typeof C.manifest>;
     manifestSha256: string;
   }) => Promise<VerificationEvidence>;
+  /** Independently operated trusted publisher. Only canonical metadata and scoped
+   * references are sent; no artifact bytes or caller-selected destination. */
+  backupReservationSeconds?: number;
+  backupForge?: (input: {
+    accountId: string; releaseId: string; operationId: string; mode: 'publish' | 'reconcile';
+    network: 'irys-devnet'; scope: 'metadata-manifest-references';
+    document: string; contentSha256: string; verificationEvidenceRef: string;
+  }) => Promise<{ network: 'irys-devnet'; locator: string; contentSha256: string;
+    size: number; evidenceRef: string; verifiedAt: number } | null>;
   admitPreview?: (
     ctx: ControlContext,
     intent: PreviewIntent,
@@ -875,6 +885,7 @@ async function forgeEvidence(ctx: ControlContext, r: ForgeRelease, ports: Produc
   const e = await ports.verifyForge({
     accountId: ctx.envelope.account_id,
     releaseId: r.id,
+    metadata: C.metadata(JSON.parse(r.metadata_json)),
     manifest: C.manifest(JSON.parse(r.manifest_json)),
     manifestSha256: r.manifest_sha256,
   });
@@ -909,6 +920,34 @@ export async function verifyForge(ctx: ControlContext, id: string, ports: Produc
       ],
       statements: [forgeVerificationStatement(ctx, id, e)],
     };
+  });
+}
+export async function backupForge(ctx: ControlContext, id: string, ports: ProductPorts) {
+  const p = C.versionCommand(ctx.envelope.payload);
+  return executeDomainCommand(ctx, p, async (commandId) => {
+    if (p.expected_version !== 1) throw new ControlError('VERSION_CONFLICT', 409, 'Immutable release version is 1');
+    const r = await forgeRelease(ctx, id);
+    const policy = await ctx.db.prepare(
+      "SELECT version FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND credit_kind='STORAGE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL",
+    ).bind(ctx.envelope.account_id).first<{ version: number }>();
+    if (!policy) throw new ControlError('POLICY_UNCONFIGURED', 503, 'Approved bounded Irys Devnet storage policy is not configured');
+    if (!ports.backupForge) throw unavailable('Trusted scoped Irys Devnet backup publisher is not configured');
+    const verified = await forgeEvidence(ctx, r, ports);
+    const document = canonicalize({ schema_version: 1, scope: 'metadata-manifest-references',
+      account_id: ctx.envelope.account_id, release_id: id,
+      metadata: C.metadata(JSON.parse(r.metadata_json)), manifest: C.manifest(JSON.parse(r.manifest_json)) });
+    const contentSha256 = await sha256(new TextEncoder().encode(document));
+    const size = new TextEncoder().encode(document).length;
+    if (!Number.isSafeInteger(ports.backupReservationSeconds) || ports.backupReservationSeconds! <= 0)
+      throw unavailable('Approved bounded backup reservation duration is not configured');
+    const deadline = now() + ports.backupReservationSeconds!;
+    return { resourceId: id, resourceVersion: 1, status: 'accepted', eventType: 'appforge.backup', guards: [
+      guard('forge-backup-owner', 'EXISTS(SELECT 1 FROM forge_releases WHERE id=? AND account_id=? AND manifest_sha256=?)', [id, ctx.envelope.account_id, r.manifest_sha256]),
+      guard('forge-backup-policy', "EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND version=? AND approved_by IS NOT NULL AND approved_at IS NOT NULL)", [ctx.envelope.account_id, policy.version]),
+    ], reservations: [{ meter: 'storage_bytes', window: 'irys-devnet', amount: size, creditKind: 'STORAGE_CREDIT', expiresAt: deadline }],
+    statements: [forgeVerificationStatement(ctx, id, verified), ctx.db.prepare(
+      "INSERT INTO forge_backup_jobs(command_id,release_id,account_id,document,content_sha256,size,verification_ref,phase,version) VALUES(?,?,?,?,?,?,?,'prepared',1)",
+    ).bind(commandId, id, ctx.envelope.account_id, document, contentSha256, size, verified.evidenceRef)] };
   });
 }
 export async function deployForgePreview(ctx: ControlContext, id: string, ports: ProductPorts) {
