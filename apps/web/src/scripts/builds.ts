@@ -68,8 +68,12 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-build-workflow]
               const choose = el('button', 'Select this build', 'button quiet');
               choose.type = 'button';
               choose.addEventListener('click', () => {
-                root.querySelectorAll<HTMLInputElement>('[name=build_id]').forEach(input => { input.value = String(item.id); });
-                const version = root.querySelector<HTMLInputElement>('[data-build-command=cancel] [name=expected_version]');
+                root.querySelectorAll<HTMLInputElement>('[name=build_id]').forEach((input) => {
+                  input.value = String(item.id);
+                });
+                const version = root.querySelector<HTMLInputElement>(
+                  '[data-build-command=cancel] [name=expected_version]',
+                );
                 if (version) version.value = String(item.version);
                 feedback.textContent = 'Build selected for logs or cancellation.';
               });
@@ -130,22 +134,37 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-build-workflow]
             logs.hidden = false;
             logs.textContent = '';
             let cursor: string | null = null;
+            let rawText = '';
             const seen = new Set<string>();
             do {
-            const result = await context.client.request(
-              `/api/v2/builds/${opaqueId(value('build_id'))}/logs/query`,
-              'builds.logs.query',
-              { cursor },
-              read.signal,
-            );
-            if (context.generation !== getWorkspaceScope()?.generation) return;
-            const page = displayLogPage(result);
-            logs.textContent = `${logs.textContent}\n${page.text}`.slice(-64000);
-            cursor = page.nextCursor;
-            if (cursor && seen.has(cursor)) throw new Error('Repeated log cursor; refresh logs.');
-            if (cursor) seen.add(cursor);
-            } while (cursor && seen.size < 10 && !read.signal.aborted);
-            feedback.textContent = cursor ? 'Log page limit reached. Display retains the latest bounded output.' : 'Authorized build logs loaded with common secrets redacted. Review before sharing. Runtime log transport is unavailable.';
+              const result = await context.client.request(
+                `/api/v2/builds/${opaqueId(value('build_id'))}/logs/query`,
+                'builds.logs.query',
+                { cursor },
+                read.signal,
+              );
+              if (context.generation !== getWorkspaceScope()?.generation) return;
+              if (!record(result) || !Array.isArray(result.chunks)) throw new Error('Unsupported log page');
+              // Keep a bounded prefix and redact the accumulated text so secrets
+              // split at page boundaries are never rendered as separate fragments.
+              rawText = (
+                rawText +
+                result.chunks
+                  .map((chunk) => {
+                    if (!record(chunk) || typeof chunk.text !== 'string') throw new Error('Unsupported log chunk');
+                    return chunk.text;
+                  })
+                  .join('')
+              ).slice(0, 64000);
+              const page = displayLogPage({ ...result, chunks: [{ text: rawText }] });
+              logs.textContent = page.text;
+              cursor = page.nextCursor;
+              if (cursor && seen.has(cursor)) throw new Error('Repeated log cursor; refresh logs.');
+              if (cursor) seen.add(cursor);
+            } while (cursor && seen.size < 10 && rawText.length < 64000 && !read.signal.aborted);
+            feedback.textContent = cursor
+              ? 'Log page limit reached. Display retains the latest bounded output.'
+              : 'Authorized build logs loaded with common secrets redacted. Review before sharing. Runtime log transport is unavailable.';
             return;
           }
           let path: string,
