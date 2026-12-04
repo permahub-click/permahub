@@ -177,3 +177,32 @@ export async function assertCommandAuthorization(db: D1DatabaseSession, commandI
     .first();
   if (!row) throw new ControlError('FORBIDDEN', 403, 'Operation authorization is no longer current');
 }
+
+export interface OutboxDispatchOptions {
+  owner: string;
+  leaseSeconds: number;
+  limit: number;
+  now?: number;
+  send: (event: OutboxEvent) => Promise<void>;
+}
+/** Downstream acceptance is not evidence that a provider effect completed.
+ * Consumers deduplicate deliveries by event_id. */
+export async function dispatchOutbox(db: D1DatabaseSession, options: OutboxDispatchOptions) {
+  const now = options.now ?? Math.floor(Date.now() / 1000);
+  const events = await claimOutbox(db, options.owner, options.leaseSeconds, options.limit, now);
+  const result = { claimed: events.length, delivered: 0, retried: 0, stale: 0 };
+  for (const event of events) {
+    try {
+      await options.send(event);
+    } catch {
+      const retry = await db.prepare(
+        'UPDATE outbox SET lease_owner=NULL,lease_until=?,version=version+1 WHERE event_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL',
+      ).bind(now + Math.min(3600, 2 ** Math.min(12, (event as OutboxEvent & { attempts: number }).attempts)), event.event_id, event.version, event.lease_owner, now).run();
+      if (retry.meta.changes === 1) result.retried++; else result.stale++;
+      continue;
+    }
+    if (await markOutboxDelivered(db, event, options.now ?? Math.floor(Date.now() / 1000))) result.delivered++;
+    else result.stale++;
+  }
+  return result;
+}
