@@ -9,6 +9,11 @@ async function fixtureKey(): Promise<KeyFile> {
   return { version: 1, algorithm: 'ed25519', private_key: seed, public_key: hex(fromBase64(jwk.x!)) };
 }
 describe('signed control-plane CLI transport', () => {
+  it('maps v2 key lifecycle commands to account-scoped signed routes', () => {
+    expect(resolveControlRoute('key', 'add', 'account-fixture')).toEqual({ path: '/api/v2/accounts/account-fixture/keys/add', action: 'keys.add' });
+    expect(resolveControlRoute('key', 'revoke', 'account-fixture')).toEqual({ path: '/api/v2/accounts/account-fixture/keys/revoke', action: 'keys.revoke' });
+    expect(() => resolveControlRoute('key', 'revoke')).toThrow('resource ID');
+  });
   it('maps every product to explicit signed routes and rejects ambiguous resource IDs', () => {
     expect(resolveControlRoute('bucket', 'create')).toEqual({ path: '/api/v2/bucket', action: 'bucket.create' });
     expect(resolveControlRoute('site', 'rollback', 'site-1')).toEqual({

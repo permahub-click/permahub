@@ -63,6 +63,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     console.log(JSON.stringify(await signEnvelope(key, action, target, input.payload as Record<string, unknown>))); return;
   }
   const route = values.help ? undefined : resolveControlRoute(command ?? '', arg ?? '', subdomain);
+  if (values.help || !command) console.log('permahub key <add|revoke> <account-id> --input command.json --environment local|sandbox|production');
   if (route) {
     if (positionals.length > 3) throw new Error('Control-plane commands take a command, action and optional resource ID; pass JSON using --input <file>');
     const configuredEnvironment = values.environment ?? process.env.PERMAHUB_ENVIRONMENT;

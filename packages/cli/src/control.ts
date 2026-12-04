@@ -131,6 +131,8 @@ export async function readCommandInput(path: string): Promise<Record<string, unk
 export const controlRoutes = {
   'account claim': ['/accounts/claim', 'accounts.claim'],
   'account identity': ['/identity/query', 'identity.query'],
+  'key add': ['/accounts/:id/keys/add', 'keys.add'],
+  'key revoke': ['/accounts/:id/keys/revoke', 'keys.revoke'],
   'workspace list': ['/workspaces/query', 'workspaces.query'],
   'workspace create': ['/workspaces', 'workspaces.create'],
   'project list': ['/projects/query', 'projects.query'],
