@@ -149,6 +149,8 @@ export interface DomainCommandPlan {
   resourceId: string;
   resourceVersion: number;
   status?: 'accepted' | 'succeeded';
+  resultDetails?: Pick<CommandResult, 'released_fqdn'>;
+  auditDetail?: Record<string, unknown>;
   guards?: SqlGuard[];
   // Bootstrap is only used by account claim. All normal domain writes follow the auth guard.
   bootstrap?: D1PreparedStatement[];
@@ -269,6 +271,7 @@ export async function executeDomainCommand(
     resource_id: p.resourceId,
     resource_version: p.resourceVersion,
     status_url: '/api/v2/operations/query',
+    ...p.resultDetails,
   };
   const statements = [
     ...guards.map((g) => sqlGuard(ctx, id, g)),
@@ -299,7 +302,16 @@ export async function executeDomainCommand(
       .prepare(
         'INSERT INTO audit_events(id,account_id,actor,operation_id,event_type,resource_id,redacted_detail,created_at) VALUES(?,?,?,?,?,?,?,?)',
       )
-      .bind(crypto.randomUUID(), e.account_id, e.key_id, id, e.action, p.resourceId, '{}', now),
+      .bind(
+        crypto.randomUUID(),
+        e.account_id,
+        e.key_id,
+        id,
+        e.action,
+        p.resourceId,
+        JSON.stringify(p.auditDetail ?? {}),
+        now,
+      ),
     ctx.db
       .prepare('INSERT INTO outbox(event_id,command_id,account_id,type,resource_id,created_at) VALUES(?,?,?,?,?,?)')
       .bind(crypto.randomUUID(), id, e.account_id, p.eventType ?? e.action, p.resourceId, now),

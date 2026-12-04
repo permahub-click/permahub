@@ -537,26 +537,37 @@ export async function unbindSiteBinding(ctx: ControlContext, id: string, binding
   if (binding !== 'main' && !binding.endsWith('.permahub.click'))
     throw new ContractError('path.binding', 'Invalid site binding identifier');
   const branch = 'main';
-  return executeDomainCommand(ctx, p, (commandId) => ({
-    resourceId: id,
-    resourceVersion: p.expected_version + 1,
-    guards: [
-      ownerGuard(ctx, id, 'site'),
-      guard(
-        'site-binding-version',
-        "EXISTS(SELECT 1 FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=? AND route_state='active' AND (?='main' OR fqdn=?))",
-        [id, ctx.envelope.account_id, branch, p.expected_version, binding, binding],
-      ),
-    ],
-    statements: [
-      ctx.db
-        .prepare(
-          "UPDATE site_channels SET route_state='inactive',version=version+1 WHERE site_id=? AND account_id=? AND branch=? AND version=? AND route_state='active' AND (?='main' OR fqdn=?)",
-        )
-        .bind(id, ctx.envelope.account_id, branch, p.expected_version, binding, binding),
-      changedOne(ctx, commandId, 'site-binding-unbind-cas'),
-    ],
-  }));
+  return executeDomainCommand(ctx, p, async (commandId) => {
+    const channelValues = [id, ctx.envelope.account_id, branch, p.expected_version];
+    const channelWhere = 'site_id=? AND account_id=? AND branch=? AND version=?';
+    const channel = await ctx.db
+      .prepare(`SELECT fqdn FROM site_channels WHERE ${channelWhere} AND (?='main' OR fqdn=?)`)
+      .bind(...channelValues, binding, binding)
+      .first<{ fqdn: string | null }>();
+    const fqdn = channel?.fqdn ?? null;
+    const detail = fqdn === null ? undefined : { released_fqdn: fqdn };
+    // Recheck the hostname snapshot in the batch so the audit records the exact slot released.
+    const bindingWhere = `${channelWhere} AND fqdn=?`;
+    return {
+      resourceId: id,
+      resourceVersion: p.expected_version + 1,
+      resultDetails: detail,
+      auditDetail: detail,
+      guards: [
+        ownerGuard(ctx, id, 'site'),
+        guard('site-binding-version', `EXISTS(SELECT 1 FROM site_channels WHERE ${bindingWhere})`, [
+          ...channelValues,
+          fqdn,
+        ]),
+      ],
+      statements: [
+        ctx.db
+          .prepare(`UPDATE site_channels SET fqdn=NULL,route_state='inactive',version=version+1 WHERE ${bindingWhere}`)
+          .bind(...channelValues, fqdn),
+        changedOne(ctx, commandId, 'site-binding-unbind-cas'),
+      ],
+    };
+  });
 }
 function serviceReleaseInsert(
   ctx: ControlContext,

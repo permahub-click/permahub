@@ -57,5 +57,19 @@ export type ErrorCode = typeof ERROR_CODES[number];
 export interface ApiError { error: { code: ErrorCode; message: string; retryable: boolean; request_id: string; operation_id?: string; field_errors?: Record<string, string> } }
 export const operationStatus = enumeration(['accepted', 'running', 'succeeded', 'failed', 'cancelled'] as const);
 export type OperationStatus = Infer<typeof operationStatus>;
-export interface CommandResult { operation_id: string; status: OperationStatus; resource_id: string; resource_version: number; status_url: '/api/v2/operations/query' }
-export const parseCommandResult = strictObject({ operation_id: opaqueId, status: operationStatus, resource_id: opaqueId, resource_version: integer, status_url: literal('/api/v2/operations/query') });
+export interface CommandResult {
+  operation_id: string;
+  status: OperationStatus;
+  resource_id: string;
+  resource_version: number;
+  status_url: '/api/v2/operations/query';
+  released_fqdn?: string;
+}
+export const parseCommandResult = strictObject({
+  operation_id: opaqueId,
+  status: operationStatus,
+  resource_id: opaqueId,
+  resource_version: integer,
+  status_url: literal('/api/v2/operations/query'),
+  released_fqdn: optional(text(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, 253)),
+});

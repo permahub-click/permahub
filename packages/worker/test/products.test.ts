@@ -2,7 +2,7 @@ import { env, fetchMock, createExecutionContext, waitOnExecutionContext, runInDu
 import { Hono } from 'hono';
 import { describe,it,expect,vi } from 'vitest';
 import { privateKey,fromBase64,hex,sha256,canonicalize,type KeyFile } from '@permahub/shared';
-import { signV2Envelope,type CommandResult } from '@permahub/shared/contracts/v2';
+import { parseCommandResult,signV2Envelope,type CommandResult } from '@permahub/shared/contracts/v2';
 import { createProductsRouter,createNativeDevnetReadbackPort,createRuntimeProductPorts,recordTrustedWorkloadObservation,expireProductWorkloads,type ProductPorts,type ProductPortsFactory,type TrustedObservationPort } from '../src/modules/products';
 import { v2Router } from '../src/modules/control-plane/router';
 import { ControlError,authenticateRequest,executeDomainCommand } from '../src/modules/control-plane/commands';
@@ -136,8 +136,50 @@ describe('four products actual D1 persistence',()=>{
 
   await result(await post(app,site.k,`/sites/${site.id}/bindings/main/unbind`,'sites.bindings.unbind',fields(4)));
   const inactive=await db.prepare("SELECT fqdn,route_state,version FROM site_channels WHERE site_id=? AND branch='main'").bind(site.id).first();
-  expect(inactive).toMatchObject({fqdn:host,route_state:'inactive',version:5});
+  expect(inactive).toMatchObject({fqdn:null,route_state:'inactive',version:5});
   expect((await request()).status).toBe(404);
+ });
+ it.each(['active', 'inactive'])('releases a hostname held by a channel in %s state so another site can bind it', async (routeState) => {
+  const app = makeApp(fixturePorts());
+  const first = await setup('sites', app, '4d');
+  const second = await setup('sites', app, '4e');
+  for (const site of [first, second]) {
+   const generation = await result(await post(app, site.k, `/sites/${site.id}/generations`, 'sites.generations.create', {
+    ...fields(1), network: 'irys-devnet', contents: [content],
+   }));
+   await result(await post(app, site.k, `/generations/${generation.resource_id}/verify`, 'generations.verify', fields(1)));
+   const release = await result(await post(app, site.k, `/sites/${site.id}/releases`, 'sites.releases.create', {
+    ...fields(2), label: 'v1', generation_id: generation.resource_id,
+   }));
+   await result(await post(app, site.k, `/sites/${site.id}/activate`, 'sites.activate', {
+    ...fields(0), branch: 'main', release_id: release.resource_id,
+   }));
+  }
+
+  const fqdn = 'reusable.permahub.click';
+  const bind = (site: typeof first) =>
+   post(app, site.k, `/sites/${site.id}/bindings`, 'sites.bindings.create', { ...fields(1), fqdn });
+  await result(await bind(first));
+  if (routeState === 'inactive') {
+   // Simulate an unbind performed by R3 before it cleared the hostname.
+   await db.prepare("UPDATE site_channels SET route_state='inactive',version=version+1 WHERE site_id=? AND branch='main'")
+    .bind(first.id).run();
+  }
+  expect((await bind(second)).status).toBe(409);
+
+  const expectedVersion = routeState === 'inactive' ? 3 : 2;
+  const unbindPayload = fields(expectedVersion);
+  const unbind = () => post(app, first.k, `/sites/${first.id}/bindings/main/unbind`, 'sites.bindings.unbind', unbindPayload);
+  const released = parseCommandResult(await result(await unbind()));
+  expect(released).toMatchObject({ released_fqdn: fqdn, resource_version: expectedVersion + 1 });
+  const audit = await db.prepare('SELECT redacted_detail FROM audit_events WHERE operation_id=?')
+   .bind(released.operation_id).first<{ redacted_detail: string }>();
+  expect(JSON.parse(audit!.redacted_detail)).toEqual({ released_fqdn: fqdn });
+
+  await result(await bind(second));
+  expect(await db.prepare("SELECT site_id,route_state FROM site_channels WHERE fqdn=?").bind(fqdn).first())
+   .toEqual({ site_id: second.id, route_state: 'active' });
+  expect(await result(await unbind())).toEqual(released);
  });
  it('creates real Free metadata in every domain; strict fields and tenant filters',async()=>{
   const app=makeApp();
