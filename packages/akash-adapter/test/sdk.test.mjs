@@ -3,7 +3,38 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http2';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
-import { createSdkReader, readOnlySdk } from '../src/sdk.mjs';
+import { createSdkReader, readOnlySdk, createSandboxFixtureExecutor } from '../src/sdk.mjs';
+
+test('fixture executor refuses Mainnet, real signer modes and foreign chain before signer/effect calls', async () => {
+  let calls = 0;
+  const options = {
+    network: 'akash-sandbox',
+    chainId: 'fixture-chain',
+    allowedChainIds: ['fixture-chain'],
+    signer: {
+      mode: 'mock',
+      authorize: async () => {
+        calls++;
+      },
+    },
+    sdk: { mode: 'mock', getChainId: async () => 'akashnet-2' },
+  };
+  assert.throws(
+    () => createSandboxFixtureExecutor({ ...options, network: 'akash-mainnet' }),
+    (e) => e.code === 'NETWORK_DISABLED',
+  );
+  assert.throws(
+    () => createSandboxFixtureExecutor({ ...options, signer: { mode: 'real' } }),
+    (e) => e.code === 'POLICY_UNCONFIGURED',
+  );
+  const executor = createSandboxFixtureExecutor(options);
+  await assert.rejects(executor.execute({ network: 'akash-mainnet' }, {}), (e) => e.code === 'NETWORK_DISABLED');
+  await assert.rejects(
+    executor.execute({ network: 'akash-sandbox', chain_id: 'fixture-chain' }, {}),
+    (e) => e.code === 'NETWORK_DISABLED',
+  );
+  assert.equal(calls, 0);
+});
 
 const require = createRequire(import.meta.url);
 const { createChainNodeSDK } = require('@akashnetwork/chain-sdk');
