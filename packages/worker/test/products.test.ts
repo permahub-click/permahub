@@ -264,11 +264,33 @@ describe('four products actual D1 persistence',()=>{
   await assertConflict(customName);
   expect(await readLegacy()).toEqual(legacyBefore);
 
-  // This test's isolated D1 has a binding, but its hostname table cannot be read.
-  await db.prepare('DROP TABLE site_channels').run();
-  const unavailable = await register('lookup-error.permahub.click');
-  expect(unavailable.status, await unavailable.clone().text()).toBe(503);
-  expect(await unavailable.json()).toEqual({ error: 'Unable to check site hostname availability' });
+  // Inject a failed D1 read without destroying the fixture schema.
+  await runInDurableObject(env.OBJECTS.get(env.OBJECTS.idFromName('catalog-v1')), async (instance) => {
+   const bindings = (instance as unknown as { env: Env }).env;
+   const original = bindings.CONTROL_DB!;
+   const realSession = original.withSession.bind(original);
+   bindings.CONTROL_DB = new Proxy(original, { get(target, property) {
+    if (property === 'withSession') return (...args: Parameters<typeof realSession>) => {
+     const session = realSession(...args);
+     return new Proxy(session, { get(sessionTarget, key) {
+      if (key === 'prepare') return (sql: string) => {
+       if (sql.includes('FROM site_channels')) throw new Error('injected hostname read failure');
+       return sessionTarget.prepare(sql);
+      };
+      const value = Reflect.get(sessionTarget, key);
+      return typeof value === 'function' ? value.bind(sessionTarget) : value;
+     } });
+    };
+    const value = Reflect.get(target, property);
+    return typeof value === 'function' ? value.bind(target) : value;
+   } });
+   try {
+    const unavailable = await register('lookup-error.permahub.click');
+    expect(unavailable.status, await unavailable.clone().text()).toBe(503);
+    expect(await unavailable.json()).toEqual({ error: 'Unable to check site hostname availability' });
+   } finally { bindings.CONTROL_DB = original; }
+  });
+  expect(await count('site_channels')).toBe(1);
   expect(await readLegacy()).toEqual(legacyBefore);
  });
  it('creates real Free metadata in every domain; strict fields and tenant filters',async()=>{
