@@ -1,7 +1,13 @@
 import { Hono } from 'hono';
 import { ContractError, queryPayload, type CommandResult, type QueryPayload } from '@permahub/shared/contracts/v2';
 import type { Env } from '../../core';
-import { authenticateRequest, ControlError, executePrivateQuery, type ControlContext } from './commands';
+import {
+  authenticateRequest,
+  ControlError,
+  executePrivateQuery,
+  legacyAliasWrite,
+  type ControlContext,
+} from './commands';
 import { claimAccount, changeKey, createProject, createWorkspace, revokeKey } from './identity';
 export const v2Router = new Hono<{ Bindings: Env }>();
 v2Router.use('*', async (c, next) => {
@@ -62,6 +68,10 @@ function command(
   });
 }
 command('/accounts/claim', 'accounts.claim', claimAccount, true);
+v2Router.post('/legacy-alias/write', async (c) => {
+  const ctx = await authenticateRequest(c.env, await c.req.json(), '/api/v2/legacy-alias/write', 'legacy_alias_write');
+  return c.json(await legacyAliasWrite(c.env, ctx));
+});
 command('/workspaces', 'workspaces.create', createWorkspace);
 command('/projects', 'projects.create', createProject);
 command('/accounts/:id/keys/add', 'keys.add', async (ctx) => {

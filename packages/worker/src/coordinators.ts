@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
-import { verifyEnvelope, OWNER_RE, NAME_RE, TX_RE, SHA1_RE, DIRECT_LIMIT, validRef, previewName, normalizeDomain, availableFlashNamespace, cloudAlias, RESERVED_DOMAINS, systemDomainOwner, type Envelope, type ObjectMapping, type RefUpdate } from '@permahub/shared';
+import { canonicalize, sha256, encoder, verifyEnvelope, OWNER_RE, NAME_RE, TX_RE, SHA1_RE, DIRECT_LIMIT, validRef, previewName, normalizeDomain, availableFlashNamespace, cloudAlias, RESERVED_DOMAINS, systemDomainOwner, type Envelope, type ObjectMapping, type RefUpdate } from '@permahub/shared';
 import { type Env, HttpError, requireValue, verifyObject, pathManifest, rpc, catalog, gateway, DurableKV } from './core';
-import { ControlError } from './modules/control-plane/commands';
+import { ControlError, verifyLegacyAliasOperation } from './modules/control-plane/commands';
 import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
 const ZERO = '0'.repeat(40);
 export interface Domain { fqdn: string; cloud_fqdn?: string; subdomain?: string; ttl: number; owner: string; mode: 'ephemeral' | 'permanent'; expires_at: number | null; manifest_tx_id: string | null; repo?: string; branch?: string }
@@ -21,7 +21,8 @@ export class ObjectCoordinator extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS deployment_lookup ON deployments(owner, project, id);
       CREATE TABLE IF NOT EXISTS active (owner TEXT NOT NULL, project TEXT NOT NULL, branch TEXT NOT NULL, deployment INTEGER NOT NULL, PRIMARY KEY(owner, project, branch));
       CREATE TABLE IF NOT EXISTS domains (name TEXT PRIMARY KEY, owner TEXT NOT NULL, data TEXT NOT NULL, expires INTEGER);
-      CREATE TABLE IF NOT EXISTS domain_aliases (name TEXT PRIMARY KEY, alias TEXT NOT NULL UNIQUE);`);
+       CREATE TABLE IF NOT EXISTS domain_aliases (name TEXT PRIMARY KEY, alias TEXT NOT NULL UNIQUE);
+       CREATE TABLE IF NOT EXISTS alias_deploy_receipts (operation_id TEXT PRIMARY KEY, result TEXT NOT NULL);`);
     ctx.storage.transactionSync(() => {
       for (const row of ctx.storage.sql.exec<{ name: string; data: string; owner: string; expires: number | null }>('SELECT * FROM domains').toArray()) {
         const record = JSON.parse(row.data);
@@ -94,6 +95,39 @@ export class ObjectCoordinator extends DurableObject<Env> {
       const path = new URL(request.url).pathname;
       const body: any = request.method === 'POST' ? await request.json() : {};
       const sql = this.ctx.storage.sql;
+      if (path === '/legacy-alias-write') return await this.ctx.blockConcurrencyWhile(async () => {
+        try {
+        const alias = await verifyLegacyAliasOperation(this.env, body.envelope, body.operation_id);
+        requireValue(alias.action === 'deploy', 'Wrong alias action');
+        const p = alias.payload, owner = alias.legacy_owner;
+        requireValue(Object.keys(p).every(k => ['project','branch','manifest_tx_id','rollback_id'].includes(k)), 'Unknown deploy field');
+        requireValue(p.project === alias.repo && !['api','www'].includes(alias.repo) && typeof p.branch === 'string' && p.branch.length > 0 && p.branch.length <= 128 && !/[\r\n\0]/.test(p.branch), 'Invalid project or branch');
+        const name = p.branch === 'main' ? alias.repo : previewName(p.branch, alias.repo);
+        const prior = sql.exec<{result:string}>('SELECT result FROM alias_deploy_receipts WHERE operation_id=?', body.operation_id).toArray()[0];
+        let result: {id:number;manifest_tx_id:string};
+        if (prior) result = JSON.parse(prior.result);
+        else {
+          let manifest = p.manifest_tx_id;
+          if (p.rollback_id !== undefined) {
+            requireValue(Number.isSafeInteger(p.rollback_id), 'Invalid rollback ID');
+            manifest = sql.exec<{manifest:string}>('SELECT manifest FROM deployments WHERE id=? AND owner=? AND project=? AND branch=?', p.rollback_id as number, owner, alias.repo, p.branch).toArray()[0]?.manifest;
+          }
+          requireValue(typeof manifest === 'string' && TX_RE.test(manifest), 'Invalid manifest transaction ID');
+          await pathManifest(manifest);
+          await verifyLegacyAliasOperation(this.env, body.envelope, body.operation_id);
+          result = this.ctx.storage.transactionSync(() => {
+            const {id} = sql.exec<{id:number}>('INSERT INTO deployments(owner,project,branch,manifest,created) VALUES(?,?,?,?,?) RETURNING id', owner, alias.repo, p.branch as string, manifest as string, Math.floor(Date.now()/1000)).one();
+            sql.exec('INSERT INTO active VALUES (?,?,?,?) ON CONFLICT(owner,project,branch) DO UPDATE SET deployment=excluded.deployment', owner, alias.repo, p.branch as string, id);
+            this.putDomain({fqdn:normalizeDomain(name),owner,ttl:86400,mode:p.branch==='main'?'permanent':'ephemeral',expires_at:p.branch==='main'?null:Math.floor(Date.now()/1000)+86400,manifest_tx_id:manifest as string});
+            const receipt = {id,manifest_tx_id:manifest as string};
+            sql.exec('INSERT INTO alias_deploy_receipts VALUES(?,?)',body.operation_id,JSON.stringify(receipt));
+            return receipt;
+          });
+        }
+        try { const domain=this.domain(name); if(domain)await this.cacheDomain(domain); return Response.json({...result,status:'committed'}); }
+        catch { return Response.json({...result,status:'committed_projection_pending'}); }
+        } catch(error) { return errorResponse(error); }
+      });
       if (path === '/object') { const row = sql.exec<{ data: string }>('SELECT data FROM objects WHERE sha = ?', body.sha).toArray()[0]; return Response.json(row ? JSON.parse(row.data) : null); }
       if (path === '/ancestor') {
         requireValue(SHA1_RE.test(body.ancestor) && SHA1_RE.test(body.descendant), 'Invalid ancestry query');
@@ -217,12 +251,29 @@ export class RepoCoordinator extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.cache = new DurableKV(ctx, env);
-    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS refs (name TEXT PRIMARY KEY, sha TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS refs (name TEXT PRIMARY KEY, sha TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS command_receipts(operation_id TEXT NOT NULL,ref_name TEXT NOT NULL,committed_sha TEXT NOT NULL,committed_at INTEGER NOT NULL,PRIMARY KEY(operation_id,ref_name));
+      CREATE TABLE IF NOT EXISTS ref_commands(operation_id TEXT PRIMARY KEY,owner TEXT NOT NULL,repo TEXT NOT NULL,request_hash TEXT NOT NULL,snapshot TEXT NOT NULL);`);
   }
   private snapshot(): { refs: Record<string, string>; head: string } {
     const refs = Object.fromEntries(this.ctx.storage.sql.exec<{ name: string; sha: string }>('SELECT name, sha FROM refs ORDER BY name').toArray().map(r => [r.name, r.sha]));
     const head = this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM settings WHERE key='head'").toArray()[0]?.value ?? 'refs/heads/main';
     return { refs, head };
+  }
+  private async receipt(operationId:string,owner:string,repo:string,requestHash:string):Promise<Response|null> {
+    const sql=this.ctx.storage.sql;
+    const prior=sql.exec<{owner:string;repo:string;request_hash:string;snapshot:string}>('SELECT * FROM ref_commands WHERE operation_id=?',operationId).toArray()[0];
+    if(!prior)return null;
+    requireValue(prior.owner===owner && prior.repo===repo && prior.request_hash===requestHash,'Operation ID has different ref intent',409);
+    const receipts=sql.exec<{operation_id:string;ref_name:string;committed_sha:string;committed_at:number}>('SELECT * FROM command_receipts WHERE operation_id=? ORDER BY ref_name',operationId).toArray();
+    let status='committed';
+    try {
+      // Rebuild from current authority, never overwrite projection with an old receipt snapshot.
+      const current=this.snapshot();
+      await this.cache.put(`refs:${owner}/${repo}`,JSON.stringify(current));
+      await rpc(catalog(this.env),'/repo-record',{owner,repo,branches:Object.keys(current.refs).filter(n=>n.startsWith('refs/heads/')).map(n=>n.slice(11))});
+    } catch { status='committed_projection_pending'; }
+    return Response.json({...JSON.parse(prior.snapshot),operation_id:operationId,receipts,status});
   }
   async fetch(request: Request): Promise<Response> {
     try {
@@ -231,8 +282,21 @@ export class RepoCoordinator extends DurableObject<Env> {
         return new Response(await gateway(id), { headers: { 'Content-Type': 'application/octet-stream' } });
       }
       if (request.method === 'GET') return Response.json(this.snapshot());
-      const { owner, repo, payload: p }: { owner: string; repo: string; payload: { updates: RefUpdate[]; head?: string } } = await request.json();
+      const body:any = await request.json();
+      const compatibility = new URL(request.url).pathname === '/legacy-alias-write';
+      const alias = compatibility ? await verifyLegacyAliasOperation(this.env,body.envelope,body.operation_id) : null;
+      if(alias)requireValue(alias.action==='refs/update','Wrong alias action');
+      const owner:string=alias?.legacy_owner??body.owner,repo:string=alias?.repo??body.repo;
+      const p:{updates:RefUpdate[];head?:string;operation_id?:string}= (alias?.payload??body.payload) as any;
+      const operationId:string=body.operation_id;
+      requireValue(typeof operationId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(operationId),'Invalid operation ID');
+      const requestHash=await sha256(encoder.encode(canonicalize({owner,repo,payload:p})));
       requireValue(OWNER_RE.test(owner) && NAME_RE.test(repo), 'Invalid repository');
+      const authorize=async()=>{if(compatibility)await verifyLegacyAliasOperation(this.env,body.envelope,operationId);else await assertLegacyOwnerAuthorized(this.env,owner);};
+      await authorize();
+      const prior=await this.ctx.blockConcurrencyWhile(async()=>{try{return await this.receipt(operationId,owner,repo,requestHash);}catch(error){return errorResponse(error);}});
+      if(prior)return prior;
+      if(new URL(request.url).pathname==='/receipt')return Response.json(null);
       requireValue(Array.isArray(p.updates) && p.updates.length > 0 && p.updates.length <= 128 && new Set(p.updates.map(u => u.name)).size === p.updates.length, 'Expected distinct ref updates');
       for (const u of p.updates) {
         requireValue(validRef(u.name) && SHA1_RE.test(u.old) && SHA1_RE.test(u.new) && typeof u.force === 'boolean', 'Invalid ref update');
@@ -248,7 +312,8 @@ export class RepoCoordinator extends DurableObject<Env> {
       if (p.head !== undefined) requireValue(validRef(p.head) && p.head.startsWith('refs/heads/'), 'Invalid symbolic HEAD');
       return await this.ctx.blockConcurrencyWhile(async () => {
         try {
-        await assertLegacyOwnerAuthorized(this.env, owner);
+        await authorize();
+        const raced=await this.receipt(operationId,owner,repo,requestHash);if(raced)return raced;
         this.ctx.storage.transactionSync(() => {
           const sql = this.ctx.storage.sql;
           for (const u of p.updates) { const current = sql.exec<{ sha: string }>('SELECT sha FROM refs WHERE name=?', u.name).toArray()[0]?.sha ?? ZERO; requireValue(current === u.old, `Ref conflict: ${u.name}`, 409); }
@@ -256,11 +321,11 @@ export class RepoCoordinator extends DurableObject<Env> {
           const snapshot = this.snapshot();
           if (p.head && snapshot.refs[p.head]) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", p.head);
           else if (!snapshot.refs[snapshot.head]) { const head = snapshot.refs['refs/heads/main'] ? 'refs/heads/main' : Object.keys(snapshot.refs).find(r => r.startsWith('refs/heads/')); if (head) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", head); }
+          const committedAt=Math.floor(Date.now()/1000);
+          for(const u of p.updates)sql.exec('INSERT INTO command_receipts VALUES(?,?,?,?)',operationId,u.name,u.new,committedAt);
+          sql.exec('INSERT INTO ref_commands VALUES(?,?,?,?,?)',operationId,owner,repo,requestHash,JSON.stringify(this.snapshot()));
         });
-        const snapshot = this.snapshot();
-        await this.cache.put(`refs:${owner}/${repo}`, JSON.stringify(snapshot));
-        await rpc(catalog(this.env), '/repo-record', { owner, repo, branches: p.updates.filter(u => u.name.startsWith('refs/heads/') && u.new !== ZERO).map(u => u.name.slice(11)) });
-        return Response.json(snapshot);
+        return (await this.receipt(operationId,owner,repo,requestHash))!;
         } catch (e) { return errorResponse(e); }
       });
     } catch (e) { return errorResponse(e); }

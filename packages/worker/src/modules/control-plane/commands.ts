@@ -8,6 +8,72 @@ import {
   type CreditKind,
 } from '@permahub/shared/contracts/v2';
 import type { Env } from '../../core';
+import { catalog, repoStub, rpc } from '../../core';
+import { OWNER_RE, NAME_RE } from '@permahub/shared';
+import { strictObject, text, enumeration, opaqueId } from '@permahub/shared/contracts/v2';
+
+const legacyAliasPayload = strictObject({
+  idempotency_key: opaqueId,
+  legacy_owner: text(OWNER_RE, 72),
+  action: enumeration(['refs/update', 'deploy'] as const),
+  repo: text(NAME_RE, 63),
+  payload: (value: unknown): Record<string, unknown> => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ContractError('payload.payload');
+    return value as Record<string, unknown>;
+  },
+});
+
+export async function authorizeLegacyAlias(ctx: ControlContext) {
+  const payload = legacyAliasPayload(ctx.envelope.payload);
+  await currentPrincipal(ctx.db, ctx.envelope);
+  const alias = await ctx.db
+    .prepare('SELECT account_id FROM legacy_owners WHERE owner=?')
+    .bind(payload.legacy_owner)
+    .first<{ account_id: string }>();
+  if (!alias || alias.account_id !== ctx.envelope.account_id)
+    throw new ControlError('FORBIDDEN', 403, 'Legacy alias does not belong to this account');
+  return payload;
+}
+
+// The original v2 signature, not a synthesized old-owner signature, crosses the DO boundary.
+export async function verifyLegacyAliasOperation(env: Env, envelope: unknown, operationId: string) {
+  const ctx = await authenticateRequest(env, envelope, '/api/v2/legacy-alias/write', 'legacy_alias_write');
+  const payload = await authorizeLegacyAlias(ctx);
+  const command = await ctx.db
+    .prepare('SELECT request_hash FROM commands WHERE id=? AND account_id=? AND type=?')
+    .bind(operationId, ctx.envelope.account_id, 'legacy_alias_write')
+    .first<{ request_hash: string }>();
+  if (!command || command.request_hash !== (await semanticRequestHash(ctx.envelope)))
+    throw new ControlError('FORBIDDEN', 403, 'Alias operation is not admitted or does not match');
+  return payload;
+}
+
+export async function legacyAliasWrite(env: Env, ctx: ControlContext) {
+  const payload = await authorizeLegacyAlias(ctx);
+  if (payload.action === 'deploy' && payload.payload.project !== payload.repo)
+    throw new ContractError('payload.repo', 'Deployment project must match repo');
+  const admission = await executeDomainCommand(ctx, payload, () => ({
+    resourceId: payload.legacy_owner,
+    resourceVersion: 1,
+    status: 'accepted',
+    guards: [
+      {
+        name: 'legacy-alias',
+        predicate: 'EXISTS(SELECT 1 FROM legacy_owners WHERE owner=? AND account_id=?)',
+        values: [payload.legacy_owner, ctx.envelope.account_id],
+        code: 'FORBIDDEN',
+        status: 403,
+        message: 'Legacy alias ownership changed',
+      },
+    ],
+  }));
+  const stub = payload.action === 'refs/update' ? repoStub(env, payload.legacy_owner, payload.repo) : catalog(env);
+  const receipt = await rpc(stub, '/legacy-alias-write', {
+    envelope: ctx.envelope,
+    operation_id: admission.operation_id,
+  });
+  return { ...admission, receipt };
+}
 export class ControlError extends Error {
   constructor(
     public readonly code: ErrorCode,

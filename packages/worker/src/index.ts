@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
-import { OWNER_RE, NAME_RE, SHA1_RE, base64url, parseTree, decoder, normalizeDomain, type Envelope } from '@permahub/shared';
+import { verifyEnvelope, OWNER_RE, NAME_RE, SHA1_RE, base64url, parseTree, decoder, normalizeDomain, type Envelope } from '@permahub/shared';
+import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
 import { catalog, repoStub, rpc, object, pathManifest, storedContent, repoAsset, verifyObject, HttpError, requireValue, type Env } from './core';
 import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
@@ -97,8 +98,15 @@ app.get('/api/v1/bucket/:owner/:repo/refs', async c => {
 app.post('/api/v1/bucket/:owner/:repo/refs', async c => {
   const o = owner(c.req.param('owner')), r = repo(c.req.param('repo')), e = await c.req.json<Envelope>();
   requireValue(e.owner === o && e.target === `/api/v1/bucket/${o}/${r}/refs`, 'Envelope owner or target mismatch', 403);
+  try { await verifyEnvelope(e,'refs',e.target); } catch { throw new HttpError(401,'Invalid or expired request signature'); }
+  try { await assertLegacyOwnerAuthorized(c.env,o); } catch(error) { throw new HttpError((error as {status:number}).status,(error as Error).message); }
+  const operation_id=(e.payload as {operation_id?:string}).operation_id??e.nonce;
+  requireValue(typeof operation_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(operation_id),'Invalid operation ID');
+  const refCommand={owner:o,repo:r,payload:e.payload,operation_id};
+  const receipt=await rpc(repoStub(c.env,o,r),'/receipt',refCommand);
+  if(receipt)return c.json(receipt);
   await rpc(catalog(c.env), '/authorize', e);
-  return c.json(await rpc(repoStub(c.env, o, r), '/update', { owner: o, repo: r, payload: e.payload }));
+  return c.json(await rpc(repoStub(c.env, o, r), '/update', refCommand));
 });
 app.post('/api/v1/bucket/objects/lookup', async c => c.json(await rpc(catalog(c.env), '/lookup', await c.req.json())));
 app.post('/api/v1/bucket/objects/register', async c => c.json(await rpc(catalog(c.env), '/register', await c.req.json())));

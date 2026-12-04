@@ -278,11 +278,11 @@ describe('Authentication and global object catalog', () => {
   });
 });
 describe('Atomic repositories', () => {
-  it('creates refs, rejects replay and stale CAS, preserves symbolic HEAD, and deletes refs', async () => {
+  it('creates refs, returns committed receipts on retry, rejects stale CAS, preserves symbolic HEAD, and deletes refs', async () => {
     const k = await key(), owner = `ed25519:${k.public_key}`, mapping = await register(k, `tree ${'a'.repeat(40)}\n\ninitial\n`, 'commit'), target = `/api/v1/bucket/${owner}/repository/refs`;
     const e = await signEnvelope(k, 'refs', target, { updates: [{ name: 'refs/heads/feature', old: '0'.repeat(40), new: mapping.git_sha1, force: false }], head: 'refs/heads/feature' });
     expect((await post(target, e)).status).toBe(200);
-    expect((await post(target, e)).status).toBe(409);
+    const retry = await post(target, e); expect(retry.status).toBe(200); expect((await retry.json() as any).receipts[0].committed_sha).toBe(mapping.git_sha1);
     const refs = await SELF.fetch(`https://api.permahub.click${target}`); expect((await refs.json() as any).head).toBe('refs/heads/feature');
     expect((await signed(k, 'refs', target, e.payload)).status).toBe(409);
     const records = await SELF.fetch(`https://api.permahub.click/api/v1/flashns/${owner}`); expect((await records.json() as any).domains[0].subdomain).toBe('feature-repository');
