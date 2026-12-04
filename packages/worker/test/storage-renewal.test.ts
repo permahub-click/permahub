@@ -1,0 +1,40 @@
+import { env } from 'cloudflare:test';
+import { sha256, canonicalize } from '@permahub/shared';
+import { it, expect } from 'vitest';
+import { renewStorageGenerations } from '../src/modules/products/reconciliation';
+const db = env.CONTROL_DB.withSession('first-primary');
+async function seed() {
+  await db.batch([
+    db.prepare("INSERT INTO accounts VALUES('renew-account','active',1,1)"),
+    db.prepare("INSERT INTO workspaces VALUES('renew-workspace','renew-account','Test','active',1,1)"),
+    db.prepare("INSERT INTO projects VALUES('renew-project','renew-account','renew-workspace','test','bucket','active',1,1)"),
+    db.prepare("INSERT INTO product_resources VALUES('renew-resource','renew-account','renew-project','bucket','Test',1,1)"),
+    db.prepare("INSERT INTO meter_policies VALUES('renew-account','storage_bytes','irys-devnet','STORAGE_CREDIT',1,10,'fixture',1)"),
+    db.prepare("INSERT INTO product_generations VALUES('renew-old','renew-account','renew-resource',NULL,'preparing','objects','irys-devnet',?,1,1,NULL,NULL,NULL,NULL)").bind('a'.repeat(64)),
+    db.prepare("INSERT INTO product_generation_contents VALUES('renew-old','file',?,?,2)").bind('x'.repeat(43),'c'.repeat(64)),
+    db.prepare("UPDATE product_generations SET state='verified',version=2,verified_at=1,evidence_ref='old-evidence',prepare_due_at=100,cycle_due_at=200 WHERE id='renew-old'"),
+    db.prepare("INSERT INTO product_active_generations VALUES('renew-resource','renew-account','renew-old',1,NULL)"),
+  ]);
+}
+function port(fail = false) { return { network: 'irys-devnet' as const,
+  prepare: async () => { const contents = [{ path: 'file', locator: 'x'.repeat(43), sha256: 'c'.repeat(64), size: 2 }]; return { contents, manifestSha256: await sha256(new TextEncoder().encode(canonicalize(contents))) }; },
+  writeReceipt: async () => ({ receiptRef: 'fixture-receipt' }),
+  readback: async () => ({ evidenceRef: 'fixture-readback' }),
+  verify: async () => { if (fail) throw new Error('fixture receipt mismatch'); },
+}; }
+it('keeps old active generation on failed verification and never retries ambiguous publication', async () => {
+  await seed();
+  expect(await renewStorageGenerations(db, port(true), { owner: 'scheduler', now: 100 })).toMatchObject({ failed: 1, activated: 0 });
+  expect(await db.prepare('SELECT generation_id FROM product_active_generations').first()).toEqual({ generation_id: 'renew-old' });
+  expect(await renewStorageGenerations(db, port(), { owner: 'retry', now: 200 })).toMatchObject({ claimed: 0 });
+});
+it('runs receipt/readback verification before guarded active pointer switch', async () => {
+  await seed();
+  const p = port(); const calls: string[] = [];
+  for (const method of ['prepare', 'writeReceipt', 'readback', 'verify'] as const) { const original = p[method]; (p as any)[method] = async (...args: any[]) => { calls.push(method); return (original as any)(...args); }; }
+  expect(await renewStorageGenerations(db, p, { owner: 'scheduler', now: 100 })).toMatchObject({ activated: 1 });
+  expect(calls).toEqual(['prepare', 'writeReceipt', 'readback', 'verify']);
+  const pointer = await db.prepare('SELECT generation_id,version FROM product_active_generations').first<any>();
+  expect(pointer.version).toBe(2); expect(pointer.generation_id).not.toBe('renew-old');
+  expect(await renewStorageGenerations(db, p, { owner: 'scheduler', now: 101 })).toMatchObject({ claimed: 0 });
+});
