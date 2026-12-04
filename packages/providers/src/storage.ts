@@ -68,7 +68,9 @@ export type PreparedWrite = {
 };
 export interface WriteJournal {
   /** Must atomically claim the operation, persist signed bytes before I/O, and reject conflicting replays. */
-  claim(operation: string, prepared: PreparedWrite): Promise<void>;
+  claim(operation: string, prepared: PreparedWrite): Promise<void | VerifiedWrite>;
+  /** Return durable verified evidence before any SDK effect. */
+  verified?(operation: string, requestHash: string): Promise<VerifiedWrite | undefined>;
   complete(operation: string, result: VerifiedWrite): Promise<void>;
 }
 export type NativePolicy = {
@@ -162,6 +164,11 @@ export class NativeIrysStorage {
     })
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, value]) => ({ name, value }));
+    const requestHash = await sha256(
+      Buffer.from(JSON.stringify({ expectedDigest, tags: normalized, policy: this.policy.policy_version })),
+    );
+    const verified = await this.journal.verified?.(operation, requestHash);
+    if (verified) return verified;
     const transaction = this.sdk.createTransaction(Buffer.from(data), { tags: normalized });
     await transaction.sign();
     const locator = parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: transaction.id });
@@ -173,16 +180,14 @@ export class NativeIrysStorage {
         'FUNDING_REQUIRED',
         'Existing Devnet upload balance is insufficient; automatic funding is disabled',
       );
-    const requestHash = await sha256(
-      Buffer.from(JSON.stringify({ expectedDigest, tags: normalized, policy: this.policy.policy_version })),
-    );
-    await this.journal.claim(operation, {
+    const completed = await this.journal.claim(operation, {
       request_sha256: requestHash,
       tx_id: locator.tx_id,
       signed_transaction_base64: Buffer.from(transaction.getRaw()).toString('base64'),
       content_sha256: expectedDigest,
       size: data.length,
     });
+    if (completed) return completed;
     try {
       const proof = receipt(await transaction.upload());
       if (

@@ -116,7 +116,32 @@ export class FileWriteJournal implements WriteJournal {
   private path(operation: string, suffix: string): string {
     return join(this.directory, createHash('sha256').update(operation).digest('hex') + suffix);
   }
-  async claim(operation: string, prepared: PreparedWrite): Promise<void> {
+  async verified(operation: string, requestHash: string): Promise<VerifiedWrite | undefined> {
+    let prepared: PreparedWrite;
+    try {
+      prepared = await readPrivateJson(this.path(operation, '.prepared.json')) as PreparedWrite;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+    if (prepared.request_sha256 !== requestHash)
+      throw new ProviderError('IDEMPOTENCY_CONFLICT', 'Operation content or policy differs');
+    let result: VerifiedWrite;
+    try {
+      result = await readPrivateJson(this.path(operation, '.verified.json')) as VerifiedWrite;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+    if (result.schema_version !== 1 || result.verification !== 'receipt_signature_and_readback' ||
+        result.locator.backend !== 'irys' || result.locator.network !== 'irys-devnet' ||
+        result.locator.tx_id !== prepared.tx_id || result.receipt.id !== prepared.tx_id ||
+        result.content_sha256 !== prepared.content_sha256 || result.size !== prepared.size ||
+        result.receipt_sha256 !== await sha256(Buffer.from(JSON.stringify(result.receipt))))
+      throw new ProviderError('INTEGRITY_MISMATCH', 'Journal verification does not match prepared write');
+    return result;
+  }
+  async claim(operation: string, prepared: PreparedWrite): Promise<void | VerifiedWrite> {
     try {
       await exclusiveJson(this.path(operation, '.prepared.json'), prepared);
     } catch (error) {
@@ -124,6 +149,8 @@ export class FileWriteJournal implements WriteJournal {
       const previous = JSON.parse(await readFile(this.path(operation, '.prepared.json'), 'utf8')) as PreparedWrite;
       if (previous.request_sha256 !== prepared.request_sha256)
         throw new ProviderError('IDEMPOTENCY_CONFLICT', 'Operation content or policy differs');
+      const verified = await this.verified(operation, prepared.request_sha256);
+      if (verified) return verified;
       throw new ProviderError(
         'OUTCOME_UNKNOWN',
         'Existing signed upload requires reconciliation',
