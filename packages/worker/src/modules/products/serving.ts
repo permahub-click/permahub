@@ -23,6 +23,8 @@ export interface SiteHostRoute {
 export async function resolveSiteByHost(env: Env, hostname: string): Promise<SiteHostRoute | null> {
   if (!env.CONTROL_DB) return null;
   const fqdn = hostname.toLowerCase().replace(/\.$/, '');
+  if (['permahub.click', 'www.permahub.click', 'api.permahub.click', 'dashboard.permahub.click'].includes(fqdn))
+    return null;
   return env.CONTROL_DB.withSession('first-primary')
     .prepare(
       "SELECT site_id,account_id,active_release_id FROM site_channels WHERE fqdn=? AND route_state='active' LIMIT 1",

@@ -7,6 +7,7 @@ import { createProductsRouter,createNativeDevnetReadbackPort,createRuntimeProduc
 import { v2Router } from '../src/modules/control-plane/router';
 import { ControlError,authenticateRequest,executeDomainCommand } from '../src/modules/control-plane/commands';
 import { createRepo } from '../src/modules/products/domain';
+import { resolveSiteByHost } from '../src/modules/products/serving';
 import worker from '../src/index';
 import type { Env } from '../src/core';
 const runtime={...env,CONTROL_ENVIRONMENT:'local' as const} as Env & {CONTROL_DB:D1Database};
@@ -47,7 +48,7 @@ describe('four products actual D1 persistence',()=>{
   const nativeGateway='https://site-assets.fixture';fetchMock.activate();fetchMock.disableNetConnect();
   const host=`site-${crypto.randomUUID().slice(0,8)}.permahub.click`,app=makeApp(fixturePorts()),f=await setup('sites',app,'4c');
   const siteRuntime={...env,CONTROL_ENVIRONMENT:'local' as const,IRYS_DEVNET_GATEWAY:nativeGateway} as Env;
-  const request=async()=>worker.fetch(new Request(`https://${host}/`),siteRuntime,createExecutionContext());
+  const request=async(url=`https://${host}/`)=>worker.fetch(new Request(url),siteRuntime,createExecutionContext());
   const publish=async(locator:string,label:string,resourceVersion:number)=>{
    const body=`<h1>${label}</h1>`,bytes=new TextEncoder().encode(body),content={path:'index.html',locator,sha256:await sha256(bytes),size:bytes.length};
    fetchMock.get(nativeGateway).intercept({path:`/${locator}`}).reply(200,body).persist();
@@ -59,7 +60,9 @@ describe('four products actual D1 persistence',()=>{
   const first=await publish('A'.repeat(43),'v1',1);
   await result(await post(app,f.k,`/sites/${f.id}/activate`,'sites.activate',{...fields(0),branch:'main',release_id:first.release}));
   await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(host,f.id,'main').run();
-  expect(await(await request()).text()).toBe(first.body);
+  const initial=await request();expect(await initial.text()).toBe(first.body);expect(initial.headers.get('Content-Security-Policy')).toBeNull();
+  const resolver=await request(`https://api.permahub.click/api/v1/flashns/resolve/${host}/`);
+  expect(await resolver.text()).toBe(first.body);expect(resolver.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts; worker-src \'none\'');
 
   const second=await publish('B'.repeat(43),'v2',3);
   await result(await post(app,f.k,`/sites/${f.id}/activate`,'sites.activate',{...fields(1),branch:'main',release_id:second.release}));
@@ -71,6 +74,18 @@ describe('four products actual D1 persistence',()=>{
   expect(pending.status).toBe(201);
   expect((await db.prepare('SELECT state FROM product_generations WHERE id=?').bind((await pending.json() as CommandResult).resource_id).first<{state:string}>())?.state).toBe('preparing');
   expect(await(await request()).text()).toBe(first.body);
+
+  await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind('permahub.click',f.id,'main').run();
+  expect(await resolveSiteByHost(runtime,'permahub.click')).toBeNull();
+  const apex=await request('https://permahub.click/');
+  expect(apex.status).toBe(200);
+  expect(await apex.text()).not.toBe(first.body);
+  expect(apex.headers.get('Content-Security-Policy')).toBeNull();
+  for(const reserved of ['www.permahub.click','api.permahub.click','dashboard.permahub.click']){
+   await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(reserved,f.id,'main').run();
+   expect(await resolveSiteByHost(runtime,reserved)).toBeNull();
+  }
+  await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(host,f.id,'main').run();
  });
  it('creates real Free metadata in every domain; strict fields and tenant filters',async()=>{
   const app=makeApp();

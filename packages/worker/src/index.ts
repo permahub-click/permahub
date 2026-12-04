@@ -100,6 +100,7 @@ app.use('*', async (c, next) => {
           'Referrer-Policy': 'strict-origin-when-cross-origin',
         },
       });
+      if (gateway) response.headers.set('Content-Security-Policy', "sandbox allow-scripts; worker-src 'none'");
       c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
       if (c.req.header('If-None-Match') === `"${asset.locator}"`)
         return new Response(null, { status: 304, headers: response.headers });
