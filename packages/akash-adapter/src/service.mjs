@@ -176,6 +176,10 @@ export function createAdapter({ config, journal, reader, executor, authorize, no
         )
           return Response.json(existing.result.body, { status: existing.result.status });
         if (!isQuery) {
+          // A restart without its former fixture capability must not erase a
+          // may-have-dispatched marker or turn uncertainty into a safe block.
+          if (['dispatching', 'reconciling', 'outcome_unknown'].includes(existing?.state))
+            return errorResponse(new AdapterError('OUTCOME_UNKNOWN', 503, 'Prior dispatch requires observation reconciliation.', true), requestId, operationId);
           if (timestamp(command.expires_at) <= now())
             throw new AdapterError('POLICY_REJECTED', 422, 'Command authorization expired.');
           if (executor?.mode === 'sandbox-fixture') {

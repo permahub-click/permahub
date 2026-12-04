@@ -127,6 +127,15 @@ test('ambiguous fixture dispatch survives restart without resubmitting', async (
   assert.equal(context.journal.get(command.operation_id).state, 'outcome_unknown');
   assert.equal(calls, 1);
 });
+test('restart without fixture executor preserves ambiguous dispatch state and unknown receipt', async (t) => {
+  const context = setup(t, { executor: { mode: 'sandbox-fixture', execute: async () => { throw new Error('lost receipt'); } } });
+  assert.equal((await context.handler()(request(command, { path: COMMAND_PATH }))).status, 503);
+  context.reopen();
+  const handler = createAdapter({ config, journal: context.journal, authorize: async () => binding, now: () => clock });
+  const result = await handler(request(command, { path: COMMAND_PATH, id: 'restart_without_executor' }));
+  assert.equal((await result.json()).error.outcome_unknown, true);
+  assert.equal(context.journal.get(command.operation_id).state, 'outcome_unknown');
+});
 function request(body = query, { path = OBSERVATION_PATH, id = 'request_fixture', claims = {}, mutate } = {}) {
   const credential = {
     key_id: 'worker',
