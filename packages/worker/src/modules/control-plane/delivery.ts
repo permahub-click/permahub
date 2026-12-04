@@ -8,6 +8,7 @@ export interface OutboxEvent {
   version: number;
   lease_owner: string;
   lease_until: number;
+  attempts: number;
 }
 export interface ReconcileJob {
   id: string;
@@ -197,7 +198,7 @@ export async function dispatchOutbox(db: D1DatabaseSession, options: OutboxDispa
     } catch {
       const retry = await db.prepare(
         'UPDATE outbox SET lease_owner=NULL,lease_until=?,version=version+1 WHERE event_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL',
-      ).bind(now + Math.min(3600, 2 ** Math.min(12, (event as OutboxEvent & { attempts: number }).attempts)), event.event_id, event.version, event.lease_owner, now).run();
+      ).bind(now + Math.min(3600, 2 ** Math.min(12, event.attempts)), event.event_id, event.version, event.lease_owner, now).run();
       if (retry.meta.changes === 1) result.retried++; else result.stale++;
       continue;
     }
