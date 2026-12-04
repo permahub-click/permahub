@@ -58,6 +58,18 @@ async function setupActiveSite(app: App, seed: string) {
 async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
 
 describe('four products actual D1 persistence',()=>{
+ it('N3 records the released hostname on rebind and replays its exact result', async () => {
+  const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
+  const bind = (fqdn: string, version: number, payload = { ...fields(version), fqdn }) => post(app, site.k, `/sites/${site.id}/bindings`, 'sites.bindings.create', payload);
+  const first = await result(await bind('before.permahub.click', 1));
+  expect(first.released_fqdn).toBeUndefined();
+  const payload = { ...fields(2), fqdn: 'after.permahub.click' };
+  const rebound = await result(await bind(payload.fqdn, 2, payload));
+  expect(rebound.released_fqdn).toBe('before.permahub.click');
+  const audit = await db.prepare('SELECT redacted_detail FROM audit_events WHERE operation_id=?').bind(rebound.operation_id).first<{ redacted_detail: string }>();
+  expect(JSON.parse(audit!.redacted_detail)).toEqual({ released_fqdn: 'before.permahub.click' });
+  expect(await result(await bind(payload.fqdn, 2, payload))).toEqual(rebound);
+ });
  it('N2 records healthy repo previews after a conflicting preview', async () => {
   const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
   await result(await post(app, site.k, `/sites/${site.id}/bindings`, 'sites.bindings.create', { ...fields(1), fqdn: 'blocked-example.permahub.click' }));

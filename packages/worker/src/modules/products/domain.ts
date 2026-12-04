@@ -490,26 +490,25 @@ export async function createSiteBinding(ctx: ControlContext, id: string, env: En
   return executeDomainCommand(
     ctx,
     p,
-    (commandId) => ({
-      resourceId: id,
-      resourceVersion: p.expected_version + 1,
-      guards: [
-        ownerGuard(ctx, id, 'site'),
-        guard(
-          'site-binding-version',
-          'EXISTS(SELECT 1 FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=?)',
-          [id, ctx.envelope.account_id, branch, p.expected_version],
-        ),
-      ],
-      statements: [
-        ctx.db
-          .prepare(
-            "UPDATE site_channels SET fqdn=?,route_state='active',version=version+1 WHERE site_id=? AND account_id=? AND branch=? AND version=?",
-          )
-          .bind(p.fqdn, id, ctx.envelope.account_id, branch, p.expected_version),
-        changedOne(ctx, commandId, 'site-binding-cas'),
-      ],
-    }),
+    async (commandId) => {
+      const channel = await ctx.db.prepare('SELECT fqdn FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=?')
+        .bind(id, ctx.envelope.account_id, branch, p.expected_version).first<{ fqdn: string | null }>();
+      const previous = channel?.fqdn ?? null;
+      const detail = previous !== null && previous !== p.fqdn ? { released_fqdn: previous } : undefined;
+      const where = 'site_id=? AND account_id=? AND branch=? AND version=? AND fqdn IS ?';
+      const values = [id, ctx.envelope.account_id, branch, p.expected_version, previous];
+      return {
+        resourceId: id,
+        resourceVersion: p.expected_version + 1,
+        resultDetails: detail,
+        auditDetail: detail,
+        guards: [ownerGuard(ctx, id, 'site'), guard('site-binding-version', `EXISTS(SELECT 1 FROM site_channels WHERE ${where})`, values)],
+        statements: [
+          ctx.db.prepare(`UPDATE site_channels SET fqdn=?,route_state='active',version=version+1 WHERE ${where}`).bind(p.fqdn, ...values),
+          changedOne(ctx, commandId, 'site-binding-cas'),
+        ],
+      };
+    },
     async () => {
       await resource(ctx, id, 'site');
       const channel = await ctx.db
