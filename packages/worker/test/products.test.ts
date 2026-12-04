@@ -1,7 +1,7 @@
 import { env, fetchMock, createExecutionContext, waitOnExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { describe,it,expect,vi } from 'vitest';
-import { privateKey,fromBase64,hex,sha256,canonicalize,type KeyFile } from '@permahub/shared';
+import { cloudAlias,privateKey,fromBase64,hex,sha256,canonicalize,signEnvelope,type KeyFile } from '@permahub/shared';
 import { parseCommandResult,signV2Envelope,type CommandResult } from '@permahub/shared/contracts/v2';
 import { createProductsRouter,createNativeDevnetReadbackPort,createRuntimeProductPorts,recordTrustedWorkloadObservation,expireProductWorkloads,type ProductPorts,type ProductPortsFactory,type TrustedObservationPort } from '../src/modules/products';
 import { v2Router } from '../src/modules/control-plane/router';
@@ -41,6 +41,20 @@ function fixturePorts(options:{badDigest?:boolean;missingLocator?:string}={}):Pr
  verifyForge:async input=>({manifestSha256:await sha256(new TextEncoder().encode(canonicalize(input.manifest))),evidenceRef:'fixture-reference-evidence',verifiedAt:Math.floor(Date.now()/1000)}),
  admitPreview:async(ctx,intent)=>({network:'akash-sandbox',chainId:'isolated-fixture-chain',policyVersion:'fixture-policy-1',artifactEvidenceRef:'fixture-oci-pull-evidence',guards:[{name:'fixture-policy',predicate:"EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='preview' AND window='sandbox' AND version=1 AND approved_by='test-fixture')",values:[ctx.envelope.account_id],code:'POLICY_UNCONFIGURED',status:503,message:'Fixture policy absent'}],reservations:[{meter:'preview',window:'sandbox',amount:1,creditKind:'COMPUTE_CREDIT',expiresAt:intent.expiresAt}]}),
 };}
+async function setupActiveSite(app: App, seed: string) {
+ const site = await setup('sites', app, seed);
+ const generation = await result(await post(app, site.k, `/sites/${site.id}/generations`, 'sites.generations.create', {
+  ...fields(1), network: 'irys-devnet', contents: [content],
+ }));
+ await result(await post(app, site.k, `/generations/${generation.resource_id}/verify`, 'generations.verify', fields(1)));
+ const release = await result(await post(app, site.k, `/sites/${site.id}/releases`, 'sites.releases.create', {
+  ...fields(2), label: 'v1', generation_id: generation.resource_id,
+ }));
+ await result(await post(app, site.k, `/sites/${site.id}/activate`, 'sites.activate', {
+  ...fields(0), branch: 'main', release_id: release.resource_id,
+ }));
+ return site;
+}
 async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
 
 describe('four products actual D1 persistence',()=>{
@@ -141,20 +155,8 @@ describe('four products actual D1 persistence',()=>{
  });
  it.each(['active', 'inactive'])('releases a hostname held by a channel in %s state so another site can bind it', async (routeState) => {
   const app = makeApp(fixturePorts());
-  const first = await setup('sites', app, '4d');
-  const second = await setup('sites', app, '4e');
-  for (const site of [first, second]) {
-   const generation = await result(await post(app, site.k, `/sites/${site.id}/generations`, 'sites.generations.create', {
-    ...fields(1), network: 'irys-devnet', contents: [content],
-   }));
-   await result(await post(app, site.k, `/generations/${generation.resource_id}/verify`, 'generations.verify', fields(1)));
-   const release = await result(await post(app, site.k, `/sites/${site.id}/releases`, 'sites.releases.create', {
-    ...fields(2), label: 'v1', generation_id: generation.resource_id,
-   }));
-   await result(await post(app, site.k, `/sites/${site.id}/activate`, 'sites.activate', {
-    ...fields(0), branch: 'main', release_id: release.resource_id,
-   }));
-  }
+  const first = await setupActiveSite(app, '4d');
+  const second = await setupActiveSite(app, '4e');
 
   const fqdn = 'reusable.permahub.click';
   const bind = (site: typeof first) =>
@@ -180,6 +182,62 @@ describe('four products actual D1 persistence',()=>{
   expect(await db.prepare("SELECT site_id,route_state FROM site_channels WHERE fqdn=?").bind(fqdn).first())
    .toEqual({ site_id: second.id, route_state: 'active' });
   expect(await result(await unbind())).toEqual(released);
+ });
+ it('rejects legacy writes to v2 hostname slots and preserves legacy reads', async () => {
+  fetchMock.activate();
+  fetchMock.disableNetConnect();
+  const manifestId = 'M'.repeat(43);
+  fetchMock.get('https://turbo-gateway.com').intercept({ path: `/${manifestId}` }).reply(200, JSON.stringify({
+   manifest: 'irys/paths', version: '0.1.0', index: { path: 'index.html' },
+   paths: { 'index.html': { id: 'A'.repeat(43), chunked: false } },
+  })).persist();
+  fetchMock.get('https://1.1.1.1').intercept({ path: '/dns-query?name=bernie.&type=NS' }).reply(200, JSON.stringify({
+   Status: 3, AD: true, Authority: [{ name: '.', type: 6 }],
+  }));
+
+  const app = makeApp(fixturePorts());
+  const site = await setupActiveSite(app, '4d');
+  const legacyOwner = await key('4e');
+  const legacyPath = '/api/v1/flashns';
+  const legacyURL = `https://api.permahub.click${legacyPath}`;
+  const register = async (fqdn: string) => {
+   const envelope = await signEnvelope(legacyOwner, 'flashns', legacyPath, {
+    fqdn, mode: 'permanent', manifest_tx_id: manifestId,
+   });
+   return worker.fetch(new Request(legacyURL, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(envelope),
+   }), runtime, createExecutionContext());
+  };
+  const readLegacy = async () => {
+   const response = await worker.fetch(new Request(`${legacyURL}/ed25519:${legacyOwner.public_key}`), runtime, createExecutionContext());
+   expect(response.status).toBe(200);
+   return response.json();
+  };
+  const bind = async (fqdn: string, version: number) =>
+   result(await post(app, site.k, `/sites/${site.id}/bindings`, 'sites.bindings.create', { ...fields(version), fqdn }));
+
+  expect((await register('existing-legacy.permahub.click')).status).toBe(200);
+  const legacyBefore = await readLegacy();
+  expect(legacyBefore).toMatchObject({ domains: [{ fqdn: 'existing-legacy.permahub.click' }] });
+
+  const assertConflict = async (fqdn: string) => {
+   const response = await register(fqdn);
+   expect(response.status, await response.clone().text()).toBe(409);
+   expect(await response.json()).toEqual({ error: 'Hostname or cloud alias is already assigned to a site' });
+  };
+  await bind('reserved-by-site.permahub.click', 1);
+  await assertConflict('RESERVED-BY-SITE.PERMAHUB.CLICK');
+  const customName = 'alias-by-site.bernie';
+  await bind(cloudAlias(customName), 2);
+  await assertConflict(customName);
+  expect(await readLegacy()).toEqual(legacyBefore);
+
+  // This test's isolated D1 has a binding, but its hostname table cannot be read.
+  await db.prepare('DROP TABLE site_channels').run();
+  const unavailable = await register('lookup-error.permahub.click');
+  expect(unavailable.status, await unavailable.clone().text()).toBe(503);
+  expect(await unavailable.json()).toEqual({ error: 'Unable to check site hostname availability' });
+  expect(await readLegacy()).toEqual(legacyBefore);
  });
  it('creates real Free metadata in every domain; strict fields and tenant filters',async()=>{
   const app=makeApp();

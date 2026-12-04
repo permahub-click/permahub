@@ -59,6 +59,21 @@ export class ObjectCoordinator extends DurableObject<Env> {
     const row = this.ctx.storage.sql.exec<{ name: string }>('SELECT name FROM domain_aliases WHERE alias=?', normalizeDomain(alias)).toArray()[0];
     return row ? this.domainRecord(row.name) : null;
   }
+  // This admission check spans a D1 read and a separate DO write. A v2 bind
+  // can race with it; the DO transaction cannot make both stores atomic.
+  private async assertSiteHostnameVacant(fqdn: string, alias = cloudAlias(fqdn)): Promise<void> {
+    if (!this.env.CONTROL_DB) return;
+    let claimed: { fqdn: string } | null;
+    try {
+      claimed = await this.env.CONTROL_DB.withSession('first-primary')
+        .prepare('SELECT fqdn FROM site_channels WHERE fqdn IN (?,?) LIMIT 1')
+        .bind(fqdn, alias)
+        .first<{ fqdn: string }>();
+    } catch {
+      throw new HttpError(503, 'Unable to check site hostname availability');
+    }
+    requireValue(!claimed, 'Hostname or cloud alias is already assigned to a site', 409);
+  }
   private putDomain(record: Domain): void {
     const existing = this.domain(record.fqdn);
     const ownerLocked = ['permahub.click', 'www.permahub.click'].includes(record.fqdn);
@@ -114,11 +129,13 @@ export class ObjectCoordinator extends DurableObject<Env> {
           }
           requireValue(typeof manifest === 'string' && TX_RE.test(manifest), 'Invalid manifest transaction ID');
           await pathManifest(manifest);
+          const fqdn = normalizeDomain(name);
+          await this.assertSiteHostnameVacant(fqdn);
           await verifyLegacyAliasOperation(this.env, body.envelope, body.operation_id);
           result = this.ctx.storage.transactionSync(() => {
             const {id} = sql.exec<{id:number}>('INSERT INTO deployments(owner,project,branch,manifest,created) VALUES(?,?,?,?,?) RETURNING id', owner, alias.repo, p.branch as string, manifest as string, Math.floor(Date.now()/1000)).one();
             sql.exec('INSERT INTO active VALUES (?,?,?,?) ON CONFLICT(owner,project,branch) DO UPDATE SET deployment=excluded.deployment', owner, alias.repo, p.branch as string, id);
-            this.putDomain({fqdn:normalizeDomain(name),owner,ttl:86400,mode:p.branch==='main'?'permanent':'ephemeral',expires_at:p.branch==='main'?null:Math.floor(Date.now()/1000)+86400,manifest_tx_id:manifest as string});
+            this.putDomain({fqdn,owner,ttl:86400,mode:p.branch==='main'?'permanent':'ephemeral',expires_at:p.branch==='main'?null:Math.floor(Date.now()/1000)+86400,manifest_tx_id:manifest as string});
             const receipt = {id,manifest_tx_id:manifest as string};
             sql.exec('INSERT INTO alias_deploy_receipts VALUES(?,?)',body.operation_id,JSON.stringify(receipt));
             return receipt;
@@ -161,12 +178,19 @@ export class ObjectCoordinator extends DurableObject<Env> {
         return Response.json({ projects });
       }
       if (path === '/repo-record') {
-        sql.exec('INSERT OR IGNORE INTO repos VALUES (?, ?)', body.owner, body.repo);
+        const previews: Domain[] = [];
         for (const branch of body.branches as string[]) {
           if (branch === 'main') continue;
           let name: string; try { name = previewName(branch, body.repo); } catch { continue; }
           const existing = this.domain(name); if (existing && existing.owner !== body.owner) continue;
-          const record: Domain = { fqdn: normalizeDomain(name), subdomain: name, ttl: 86400, owner: body.owner, mode: 'ephemeral', expires_at: Math.floor(Date.now() / 1000) + 86400, manifest_tx_id: null, repo: body.repo, branch };
+          const fqdn = normalizeDomain(name);
+          await this.assertSiteHostnameVacant(fqdn);
+          previews.push({ fqdn, subdomain: name, ttl: 86400, owner: body.owner, mode: 'ephemeral', expires_at: Math.floor(Date.now() / 1000) + 86400, manifest_tx_id: null, repo: body.repo, branch });
+        }
+        sql.exec('INSERT OR IGNORE INTO repos VALUES (?, ?)', body.owner, body.repo);
+        for (const record of previews) {
+          const existing = this.domain(record.fqdn);
+          if (existing && existing.owner !== body.owner) continue;
           this.putDomain(record); await this.cacheDomain(record);
         }
         return Response.json({ ok: true });
@@ -220,26 +244,30 @@ export class ObjectCoordinator extends DurableObject<Env> {
         requireValue(typeof manifest === 'string' && TX_RE.test(manifest), 'Invalid manifest transaction ID');
         await pathManifest(manifest);
         let id = 0;
+        const name = p.branch === 'main' ? p.project : previewName(p.branch, p.project);
+        const fqdn = normalizeDomain(name);
+        await this.assertSiteHostnameVacant(fqdn);
         await assertLegacyOwnerAuthorized(this.env, e.owner);
         this.ctx.storage.transactionSync(() => {
           this.consume(e);
           const row = sql.exec<{ id: number }>('INSERT INTO deployments(owner,project,branch,manifest,created) VALUES(?,?,?,?,?) RETURNING id', e.owner, p.project, p.branch, manifest, Math.floor(Date.now() / 1000)).one(); id = row.id;
           sql.exec('INSERT INTO active VALUES (?,?,?,?) ON CONFLICT(owner,project,branch) DO UPDATE SET deployment=excluded.deployment', e.owner, p.project, p.branch, id);
-          const domain = p.branch === 'main' ? p.project : previewName(p.branch, p.project);
-          this.putDomain({ fqdn: normalizeDomain(domain), subdomain: domain, ttl: 86400, owner: e.owner, mode: p.branch === 'main' ? 'permanent' : 'ephemeral', expires_at: p.branch === 'main' ? null : Math.floor(Date.now() / 1000) + 86400, manifest_tx_id: manifest });
+          this.putDomain({ fqdn, subdomain: name, ttl: 86400, owner: e.owner, mode: p.branch === 'main' ? 'permanent' : 'ephemeral', expires_at: p.branch === 'main' ? null : Math.floor(Date.now() / 1000) + 86400, manifest_tx_id: manifest });
         });
-        const domain = this.domain(p.branch === 'main' ? p.project : previewName(p.branch, p.project))!; await this.cacheDomain(domain);
+        const domain = this.domain(fqdn)!; await this.cacheDomain(domain);
         return Response.json({ id, manifest_tx_id: manifest });
       }
       requireValue(typeof (p.fqdn ?? p.subdomain) === 'string' && TX_RE.test(p.manifest_tx_id) && ['ephemeral', 'permanent'].includes(p.mode), 'Invalid domain mapping');
       let fqdn: string;
       try { fqdn = normalizeDomain(p.fqdn ?? p.subdomain); } catch { throw new HttpError(400, 'Invalid domain name'); }
       requireValue(await availableFlashNamespace(fqdn), 'Domain is outside an available FlashNS namespace; public DNS ownership verification is not supported', 403);
-      try { cloudAlias(fqdn); } catch { throw new HttpError(400, 'Domain cannot be represented by a valid cloud HTTPS alias'); }
+      let alias: string;
+      try { alias = cloudAlias(fqdn); } catch { throw new HttpError(400, 'Domain cannot be represented by a valid cloud HTTPS alias'); }
       const ttl = p.ttl ?? 86400;
       requireValue(Number.isSafeInteger(ttl) && ttl >= 60 && ttl <= 31_536_000, 'TTL must be 60–31536000 seconds');
       await pathManifest(p.manifest_tx_id);
       const record: Domain = { fqdn, ttl, owner: e.owner, mode: p.mode, expires_at: p.mode === 'permanent' ? null : Math.floor(Date.now() / 1000) + ttl, manifest_tx_id: p.manifest_tx_id };
+      await this.assertSiteHostnameVacant(fqdn, alias);
       await assertLegacyOwnerAuthorized(this.env, e.owner);
       this.ctx.storage.transactionSync(() => { this.consume(e); this.putDomain(record); }); await this.cacheDomain(record);
       return Response.json(record);

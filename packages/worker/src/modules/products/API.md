@@ -70,6 +70,8 @@ Workload query includes independent desired/observed generations and chain/lease
 
 Assigned site bindings apply only to the `main` channel and accept non-reserved, single-label fully qualified subdomains of `permahub.click`. Use `main` as `:binding`. Binding checks the legacy catalog's direct-name and alias records before an atomic D1 channel-version CAS. Catalog unavailability fails closed. Unbind marks the route inactive, clears the FQDN so another site can bind it, and records the previous value as `released_fqdn` in the command result and audit detail.
 
+Legacy hostname writes check both the direct name and its cloud HTTPS alias against existing site bindings when `CONTROL_DB` is present. A lookup failure blocks the write. The D1 read and Durable Object write are separate operations, so a concurrent v2 bind can still race with legacy admission.
+
 Repository query includes the immutable `legacy_owner` alias for existing Git remotes and `visibility_enforcement:metadata-only`. The requested visibility is metadata intent; existing v1 Git reads remain public. Do not present this as an implemented private Git transport. Repository names are unique across the account because legacy refs are keyed by owner/name, irrespective of Bucket grouping.
 
 Missing approved storage/compute policy returns `503 POLICY_UNCONFIGURED`. Configured policy without a validated writer/provider returns `503 DEPENDENCY_UNAVAILABLE`; no native upload, fake verification, chain transaction, or wallet is attempted. Verification/activation without a trusted verifier returns `DEPENDENCY_UNAVAILABLE`. Stale expected version returns 409, cross-tenant writes return 404, unknown fields return 400. Metadata operations remain available in Free.
