@@ -53,6 +53,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
   const picker = find<HTMLSelectElement>('[data-resource-select]'),
     feedback = find('[data-product-feedback]');
   let resources: Row[] = [],
+    mainChannel: Row | undefined,
     read = new AbortController(),
     turn = 0,
     pending = false;
@@ -68,6 +69,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     });
   }
   function clear(): void {
+    mainChannel = undefined;
     read.abort();
     read = new AbortController();
     turn++;
@@ -132,6 +134,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     }
   }
   async function history(context: WorkspaceScope, revision: number): Promise<void> {
+    mainChannel = undefined;
     const resource = active();
     if (!resource) return;
     const resourceId = resource.id,
@@ -158,6 +161,13 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
       if (result.status === 'rejected') section.append(make('p', `History unavailable: ${reason(result.reason)}`));
       else {
         const { page } = result.value;
+        if (result.value.query === 'sites/channels') {
+          mainChannel = page.items.find(row => row.branch === 'main');
+          const status = root.querySelector('[data-binding-state]');
+          if (status) status.textContent = mainChannel
+            ? `Main channel v${mainChannel.version} · ${mainChannel.fqdn || 'No assigned hostname'} · ${mainChannel.route_state}`
+            : 'Activate a verified release on main before binding a hostname.';
+        }
         section.append(make('p', `Observed ${new Date(page.observed_at * 1000).toLocaleString()}`, 'muted'));
         if (!page.items.length) section.append(make('p', 'No records returned. No external success is inferred.'));
         const visible = (row: Row) => result.value.query !== 'workloads' || row.service_id === resourceId;
@@ -264,6 +274,12 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
             path += `/${resourceId}`;
             payload = { expected_version: resource.version };
             switch (command) {
+              case 'site-binding':
+                if (!mainChannel) throw new Error('Activate a verified main channel before binding.');
+                path += '/bindings';
+                action = 'sites.bindings.create';
+                payload = { expected_version: integer(mainChannel.version), fqdn: `${string('subdomain').trim().toLowerCase()}.permahub.click` };
+                break;
               case 'repository':
                 path += '/repos';
                 action = 'bucket.repos.create';

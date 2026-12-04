@@ -87,6 +87,25 @@ async function captureProduct(page: Page, root: Locator, name: string, mobile = 
   await root.evaluate((item) => item.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: `/tmp/opencode/permahub-${name}-${mobile ? 'mobile' : 'desktop'}.png` });
 }
+test('assigned Site binding uses selected resource and channel version', async ({ page }) => {
+  await claim(page);
+  await project(page, 'sites');
+  await page.route('**/api/v2/sites/channels/query', route => route.fulfill({ json: { items: [{branch:'main',version:7,fqdn:null,route_state:'inactive'}], next_cursor:null, observed_at:Math.floor(Date.now()/1000) } }));
+  await page.locator('.sidebar [data-route=sites]').click();
+  const site = page.locator('[data-product=sites]');
+  await resource(site, 'Bound site');
+  await site.getByText('Assigned Site hostname', { exact:true }).click();
+  const form = site.locator('[data-product-command=site-binding]');
+  await form.locator('[name=subdomain]').fill('fixture-demo');
+  const request = page.waitForRequest('**/api/v2/sites/*/bindings');
+  await page.route('**/api/v2/sites/*/bindings', route => route.fulfill({ json: { operation_id:'fixture_binding',status:'succeeded',resource_id:'site_fixture',resource_version:8,status_url:'/api/v2/operations/query' } }));
+  await form.locator('button').click();
+  const envelope = (await request).postDataJSON();
+  expect(envelope.action).toBe('sites.bindings.create');
+  expect(envelope.payload.fqdn).toBe('fixture-demo.permahub.click');
+  expect(envelope.payload.expected_version).toBe(7);
+  await expect(site.locator('[data-product-feedback]')).toContainText('Metadata command completed');
+});
 test('signed account connect, workspace creation and explicit key forgetting', async ({ page }) => {
   const key = await claim(page);
   await page.locator('#project-create-form').locator('..').locator('summary').click();
