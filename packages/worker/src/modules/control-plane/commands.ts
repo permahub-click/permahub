@@ -150,7 +150,7 @@ export interface DomainCommandPlan {
   resourceVersion: number;
   status?: 'accepted' | 'succeeded';
   resultDetails?: Pick<CommandResult, 'released_fqdn'>;
-  auditDetail?: Record<string, unknown>;
+  auditDetail?: Pick<CommandResult, released_fqdn>;
   guards?: SqlGuard[];
   // Bootstrap is only used by account claim. All normal domain writes follow the auth guard.
   bootstrap?: D1PreparedStatement[];
