@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync } from 'node:fs';
 import { AdapterError, finite, hash } from './protocol.mjs';
 
-// One local durable volume; SQLite serializes admission across processes. No effect runner exists.
+// One local durable volume; SQLite serializes admission and dispatch across processes.
 export class SqliteJournal {
   constructor(path, { maxOperations, maxInbox }) {
     finite(maxOperations);
@@ -74,6 +74,13 @@ export class SqliteJournal {
     this.db
       .prepare('UPDATE operations SET state=?,result=?,updated_at=? WHERE operation_id=?')
       .run(state, JSON.stringify(result), now, id);
+  }
+  claimDispatch(id, now) {
+    return (
+      this.db
+        .prepare("UPDATE operations SET state='dispatching',updated_at=? WHERE operation_id=? AND state='accepted'")
+        .run(now, id).changes === 1
+    );
   }
   close() {
     this.db.close();

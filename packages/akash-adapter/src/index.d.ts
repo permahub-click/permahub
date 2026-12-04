@@ -16,7 +16,7 @@ export interface JournalOperation {
   workload_id: string;
   request_hash: string;
   command: unknown;
-  state: 'accepted' | 'blocked' | 'reconciling' | 'outcome_unknown' | 'observed';
+  state: 'accepted' | 'blocked' | 'dispatching' | 'reconciling' | 'outcome_unknown' | 'observed';
   result: { status: number; body: unknown } | null;
   updated_at: string;
 }
@@ -30,6 +30,7 @@ export class SqliteJournal {
     storageId?: string,
   ): { operation: JournalOperation | null; replay: boolean };
   record(id: string, state: JournalOperation['state'], result: JournalOperation['result'], now: string): void;
+  claimDispatch(id: string, now: string): boolean;
   close(): void;
 }
 export interface SdkReader {
@@ -50,6 +51,7 @@ export function createAdapter(options: {
   config: AdapterConfig;
   journal: SqliteJournal;
   reader?: SdkReader;
+  executor?: SandboxFixtureExecutor;
   authorize(input: {
     command: AdapterCommand | ObservationQuery;
     credential: ServiceCredential;
@@ -57,6 +59,33 @@ export function createAdapter(options: {
   }): Promise<OwnedBinding | null>;
   now?: () => number;
 }): (request: Request) => Promise<Response>;
+export interface SandboxFixtureExecutor {
+  mode: 'sandbox-fixture';
+  execute(
+    command: AdapterCommand,
+    binding: OwnedBinding,
+  ): Promise<{
+    deployment: { owner: string; dseq: string };
+    observation: { chain: 'confirmed'; lease: 'unknown'; runtime: 'unknown' };
+  }>;
+}
+export function createSandboxFixtureExecutor(options: {
+  network: 'akash-sandbox';
+  chainId: string;
+  allowedChainIds: string[];
+  signer: { mode: 'mock'; authorize(command: AdapterCommand, binding: OwnedBinding): Promise<unknown> };
+  sdk: {
+    mode: 'mock';
+    getChainId(): Promise<string>;
+    create(input: unknown): Promise<{ owner: string; dseq: string }>;
+    update(input: unknown): Promise<{ owner: string; dseq: string }>;
+    stop(input: unknown): Promise<{ owner: string; dseq: string }>;
+    observe(deployment: {
+      owner: string;
+      dseq: string;
+    }): Promise<{ chain: 'confirmed'; lease: 'unknown'; runtime: 'unknown' }>;
+  };
+}): SandboxFixtureExecutor;
 export interface AdapterServer {
   listen(port: number, host?: string): this;
   close(callback?: (error?: Error) => void): this;

@@ -54,6 +54,79 @@ const config = {
   maxInflight: 2,
   callerPublicKeys: { worker: pair.publicKey.export({ type: 'spki', format: 'pem' }) },
 };
+test('Sandbox fixture lifecycle dispatch is durable and deduplicated', async (t) => {
+  const { createSandboxFixtureExecutor } = await import('../src/sdk.mjs');
+  const calls = [];
+  let context;
+  const executor = createSandboxFixtureExecutor({
+    network: 'akash-sandbox',
+    chainId: query.chain_id,
+    allowedChainIds: config.allowedChainIds,
+    signer: {
+      mode: 'mock',
+      authorize: async (c) => {
+        calls.push(c.kind);
+        return { fixture: true };
+      },
+    },
+    sdk: {
+      mode: 'mock',
+      getChainId: async () => query.chain_id,
+      create: async () => {
+        assert.equal(context.journal.get(command.operation_id).state, 'dispatching');
+        calls.push('create');
+        return binding.deployment;
+      },
+      update: async () => {
+        calls.push('update');
+        return binding.deployment;
+      },
+      stop: async () => {
+        calls.push('stop');
+        return binding.deployment;
+      },
+      observe: async () => ({ chain: 'confirmed', lease: 'unknown', runtime: 'unknown' }),
+    },
+  });
+  context = setup(t, { executor });
+  const first = await context.handler()(request(command, { path: COMMAND_PATH }));
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).state, 'observed');
+  context.reopen();
+  assert.equal((await context.handler()(request(command, { path: COMMAND_PATH }))).status, 200);
+  assert.deepEqual(calls, ['create_preview', 'create']);
+  for (const kind of ['update_preview', 'stop_preview']) {
+    const c =
+      kind === 'stop_preview'
+        ? Object.fromEntries(
+            Object.entries({ ...command, kind, deployment_ref: 'deployment_fixture', reason: 'user' }).filter(
+              ([k]) => !['image', 'spec_ref', 'spec_sha256', 'reservation_id'].includes(k),
+            ),
+          )
+        : { ...command, kind, deployment_ref: 'deployment_fixture' };
+    c.operation_id = kind;
+    assert.equal((await context.handler()(request(c, { path: COMMAND_PATH, id: kind }))).status, 200);
+  }
+  assert.ok(calls.includes('update'));
+  assert.ok(calls.includes('stop'));
+});
+test('ambiguous fixture dispatch survives restart without resubmitting', async (t) => {
+  let calls = 0;
+  const context = setup(t, {
+    executor: {
+      mode: 'sandbox-fixture',
+      execute: async () => {
+        calls++;
+        throw new Error('lost receipt');
+      },
+    },
+  });
+  assert.equal((await context.handler()(request(command, { path: COMMAND_PATH }))).status, 503);
+  context.reopen();
+  assert.equal((await context.handler()(request(command, { path: COMMAND_PATH, id: 'retry' }))).status, 503);
+  assert.equal(context.journal.get(command.operation_id).state, 'outcome_unknown');
+  assert.equal(calls, 1);
+});
 function request(body = query, { path = OBSERVATION_PATH, id = 'request_fixture', claims = {}, mutate } = {}) {
   const credential = {
     key_id: 'worker',

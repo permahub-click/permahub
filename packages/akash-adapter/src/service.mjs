@@ -33,7 +33,7 @@ function errorResponse(error, requestId, operationId) {
     { status: e.status },
   );
 }
-export function createAdapter({ config, journal, reader, authorize, now = Date.now }) {
+export function createAdapter({ config, journal, reader, executor, authorize, now = Date.now }) {
   for (const k of ['maxRequestBytes', 'maxCredentialTtlMs', 'maxClockSkewMs', 'maxInflight']) finite(config[k]);
   if (!Array.isArray(config.allowedChainIds) || !config.allowedChainIds.length || typeof authorize !== 'function')
     throw new AdapterError(
@@ -178,6 +178,51 @@ export function createAdapter({ config, journal, reader, authorize, now = Date.n
         if (!isQuery) {
           if (timestamp(command.expires_at) <= now())
             throw new AdapterError('POLICY_REJECTED', 422, 'Command authorization expired.');
+          if (executor?.mode === 'sandbox-fixture') {
+            // Persist before crossing the mock effect boundary. Crash/unknown replay must never resubmit.
+            if (!journal.claimDispatch(storageId, new Date(now()).toISOString()))
+              return errorResponse(
+                new AdapterError(
+                  'OUTCOME_UNKNOWN',
+                  503,
+                  'Dispatch may already have occurred; reconcile by observation.',
+                  true,
+                ),
+                requestId,
+                operationId,
+              );
+            try {
+              const result = await executor.execute(command, binding);
+              const body = {
+                schema_version: 1,
+                operation_id: operationId,
+                state: 'observed',
+                fixture: true,
+                ...result,
+              };
+              journal.record(storageId, 'observed', { status: 200, body }, new Date(now()).toISOString());
+              return Response.json(body);
+            } catch {
+              const response = errorResponse(
+                new AdapterError(
+                  'OUTCOME_UNKNOWN',
+                  503,
+                  'Fixture dispatch outcome unknown; reconcile by observation.',
+                  true,
+                ),
+                requestId,
+                operationId,
+              );
+              const body = await response.json();
+              journal.record(
+                storageId,
+                'outcome_unknown',
+                { status: response.status, body },
+                new Date(now()).toISOString(),
+              );
+              return Response.json(body, { status: response.status });
+            }
+          }
           const response = errorResponse(
             new AdapterError(
               'POLICY_UNCONFIGURED',
