@@ -61,8 +61,11 @@ export class ObjectCoordinator extends DurableObject<Env> {
   }
   // This admission check spans a D1 read and a separate DO write. A v2 bind
   // can race with it; the DO transaction cannot make both stores atomic.
-  private async assertSiteHostnameVacant(fqdn: string, alias = cloudAlias(fqdn)): Promise<void> {
+  private async assertSiteHostnameVacant(fqdn: string, alias?: string): Promise<void> {
     if (!this.env.CONTROL_DB) return;
+    if (alias === undefined) {
+      try { alias = cloudAlias(fqdn); } catch { alias = fqdn; }
+    }
     let claimed: { fqdn: string } | null;
     try {
       claimed = await this.env.CONTROL_DB.withSession('first-primary')

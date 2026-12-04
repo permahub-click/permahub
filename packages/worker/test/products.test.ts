@@ -58,6 +58,17 @@ async function setupActiveSite(app: App, seed: string) {
 async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
 
 describe('four products actual D1 persistence',()=>{
+ it('N1 checks the direct hostname when a cloud alias cannot be represented', async () => {
+  const fqdn = `${'a'.repeat(63)}.bernie`;
+  expect(() => cloudAlias(fqdn)).toThrow();
+  const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
+  await runInDurableObject(env.OBJECTS.get(env.OBJECTS.idFromName('catalog-v1')), async (instance) => {
+   const check = (instance as unknown as { assertSiteHostnameVacant(name: string): Promise<void> }).assertSiteHostnameVacant.bind(instance);
+   await expect(check(fqdn)).resolves.toBeUndefined();
+   await db.prepare("UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch='main'").bind(fqdn, site.id).run();
+   await expect(check(fqdn)).rejects.toMatchObject({ status: 409 });
+  });
+ });
  it('serves active site generations by hostname, rolls back, and ignores unverified generations',async()=>{
   const nativeGateway='https://site-assets.fixture';fetchMock.activate();fetchMock.disableNetConnect();
   const host=`site-${crypto.randomUUID().slice(0,8)}.permahub.click`,app=makeApp(fixturePorts()),f=await setup('sites',app,'4c');
