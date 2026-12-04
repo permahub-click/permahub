@@ -230,16 +230,50 @@ describe('Worker owned source/build integration with D1 and signed commands', ()
     await expect(applyTrustedBuildObservation(session(), f.build.resource_id, 1, completed.response, f.pipeline)).rejects.toMatchObject({ code: 'POLICY_UNCONFIGURED' });
   });
   it('authenticates private bounded build logs, checks digests, hides other tenants and stops revoked reads', async () => {
-    const f = await admitted(); const other = await setup(f.app, '63');
+    const f = await admitted();
+    const other = await setup(f.app, '63');
     const path = `/builds/${f.build.resource_id}/logs/query`;
-    expect((await post(f.app, other.k, path, 'builds.logs.query', { cursor: null })).status).toBe(404); expect(f.actions).toEqual([]);
-    f.setHandler(async (_action, r) => json({ schema_version: 1, build_id: r.build_id, operation_id: r.operation_id, request_sha256: await hashJSON(r), kind: 'build', observed_at: new Date().toISOString(), retention_until: new Date(Date.now() + 1000).toISOString(), state: 'available', cursor: null, next_cursor: null, truncated: false, gapped: false, chunks: [{ sequence: 0, timestamp: new Date().toISOString(), text: 'line\n', sha256: await sha256(encode('line\n')) }] }));
-    const response = await post(f.app, f.k, path, 'builds.logs.query', { cursor: null }); expect(response.status, await response.clone().text()).toBe(200); expect(response.headers.get('Cache-Control')).toBe('no-store'); expect(await response.json()).toMatchObject({ kind: 'build', chunks: [{ text: 'line\n' }] });
-    const validHandler = async (_action: string, r: BuildRequest) => json({ schema_version: 1, build_id: r.build_id, operation_id: r.operation_id, request_sha256: await hashJSON(r), kind: 'build', observed_at: new Date().toISOString(), retention_until: new Date(Date.now() + 1000).toISOString(), state: 'available', cursor: null, next_cursor: null, truncated: false, gapped: false, chunks: [{ sequence: 0, timestamp: new Date().toISOString(), text: 'changed', sha256: await sha256(encode('line\n')) }] });
-    f.setHandler(validHandler);
-    expect((await post(f.app, f.k, path, 'builds.logs.query', { cursor: null })).status).toBe(422);
-    expect((await post(makeApp(), f.k, path, 'builds.logs.query', { cursor: null })).status).toBe(503);
-    f.setHandler(async () => { await db.prepare('UPDATE accounts SET auth_version=auth_version+1 WHERE id=?').bind(account(f.k)).run(); return json({ schema_version: 1, build_id: f.request.build_id, operation_id: f.request.operation_id, request_sha256: await hashJSON(f.request), kind: 'build', observed_at: new Date().toISOString(), retention_until: new Date(Date.now() + 1000).toISOString(), state: 'unavailable', cursor: null, next_cursor: null, truncated: false, gapped: false, chunks: [] }); });
-    expect((await post(f.app, f.k, path, 'builds.logs.query', { cursor: null })).status).toBe(403);
+    const readLogs = (app = f.app, k = f.k) => post(app, k, path, 'builds.logs.query', { cursor: null });
+    expect((await readLogs(f.app, other.k)).status).toBe(404);
+    expect(f.actions).toEqual([]);
+
+    const lineDigest = await sha256(encode('line\n'));
+    const logPage = async (request: BuildRequest, text?: string) => {
+      // The chunk must be visible at the page's observation time.
+      const observedAt = request.created_at;
+      return json({
+        schema_version: 1,
+        build_id: request.build_id,
+        operation_id: request.operation_id,
+        request_sha256: await hashJSON(request),
+        kind: 'build',
+        observed_at: observedAt,
+        retention_until: new Date(Date.parse(observedAt) + 60_000).toISOString(),
+        state: text === undefined ? 'unavailable' : 'available',
+        cursor: null,
+        next_cursor: null,
+        truncated: false,
+        gapped: false,
+        chunks: text === undefined ? [] : [{ sequence: 0, timestamp: observedAt, text, sha256: lineDigest }],
+      });
+    };
+
+    f.setHandler((_action, request) => logPage(request, 'line\n'));
+    const response = await readLogs();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({ kind: 'build', chunks: [{ text: 'line\n' }] });
+
+    f.setHandler((_action, request) => logPage(request, 'changed'));
+    const corrupt = await readLogs();
+    expect(corrupt.status, await corrupt.clone().text()).toBe(422);
+    expect(await corrupt.json()).toMatchObject({ error: { code: 'INTEGRITY_MISMATCH', message: 'Log content mismatch' } });
+    expect((await readLogs(makeApp())).status).toBe(503);
+
+    f.setHandler(async (_action, request) => {
+      await db.prepare('UPDATE accounts SET auth_version=auth_version+1 WHERE id=?').bind(account(f.k)).run();
+      return logPage(request);
+    });
+    expect((await readLogs()).status).toBe(403);
   });
 });
