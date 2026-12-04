@@ -537,12 +537,15 @@ export async function unbindSiteBinding(ctx: ControlContext, id: string, binding
     throw new ContractError('path.binding', 'Invalid site binding identifier');
   const branch = 'main';
   return executeDomainCommand(ctx, p, async (commandId) => {
+    await resource(ctx, id, 'site');
     const channelValues = [id, ctx.envelope.account_id, branch, p.expected_version];
     const channelWhere = 'site_id=? AND account_id=? AND branch=? AND version=?';
     const channel = await ctx.db
       .prepare(`SELECT fqdn FROM site_channels WHERE ${channelWhere} AND (?='main' OR fqdn=?)`)
       .bind(...channelValues, binding, binding)
       .first<{ fqdn: string | null }>();
+    if (!channel) throw new ControlError('VERSION_CONFLICT', 409, 'Site binding version or hostname changed');
+    if (channel.fqdn === null) throw new ControlError('CONFLICT', 409, 'Site channel has no assigned hostname');
     const fqdn = channel?.fqdn ?? null;
     const detail = fqdn === null ? undefined : { released_fqdn: fqdn };
     // Recheck the hostname snapshot in the batch so the audit records the exact slot released.

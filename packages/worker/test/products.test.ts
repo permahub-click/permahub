@@ -58,6 +58,15 @@ async function setupActiveSite(app: App, seed: string) {
 async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
 
 describe('four products actual D1 persistence',()=>{
+ it('N7 explicitly rejects unbind for a channel without an assigned hostname', async () => {
+  const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
+  const before = await count('commands');
+  const response = await post(app, site.k, `/sites/${site.id}/bindings/main/unbind`, 'sites.bindings.unbind', fields(1));
+  expect(response.status).toBe(409);
+  expect(await response.text()).toContain('Site channel has no assigned hostname');
+  expect(await count('commands')).toBe(before);
+  expect(await db.prepare("SELECT fqdn,version FROM site_channels WHERE site_id=? AND branch='main'").bind(site.id).first()).toEqual({ fqdn: null, version: 1 });
+ });
  it('N3 records the released hostname on rebind and replays its exact result', async () => {
   const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
   const bind = (fqdn: string, version: number, payload = { ...fields(version), fqdn }) => post(app, site.k, `/sites/${site.id}/bindings`, 'sites.bindings.create', payload);
