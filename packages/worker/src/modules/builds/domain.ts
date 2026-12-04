@@ -494,7 +494,17 @@ export async function cancelBuild(ctx: ControlContext, buildId: string) {
       .first<BuildRow>();
     if (!row) throw notFound();
     if (['ready', 'failed', 'cancelled', 'expired'].includes(row.state))
-      throw new ControlError('CONFLICT', 409, 'Build is already terminal');
+      return {
+        resourceId: buildId,
+        resourceVersion: row.version,
+        status: 'succeeded' as const,
+        resultDetails: { build_state: row.state as 'ready' | 'failed' | 'cancelled' | 'expired' },
+        guards: [guard(
+          'build-terminal-version',
+          'EXISTS(SELECT 1 FROM source_builds WHERE id=? AND account_id=? AND version=? AND state=?)',
+          [buildId, ctx.envelope.account_id, p.expected_version, row.state],
+        )],
+      };
     return {
       resourceId: buildId,
       resourceVersion: p.expected_version + 1,

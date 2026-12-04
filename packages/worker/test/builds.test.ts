@@ -213,6 +213,17 @@ describe('Worker owned source/build integration with D1 and signed commands', ()
     expect(await count('reservations')).toBe(1);
     await expect(db.prepare('UPDATE source_builds SET cancel_requested=0 WHERE id=?').bind(f.build.resource_id).run()).rejects.toThrow();
   });
+  it.each(['failed', 'expired'] as const)('PH-22 cancel returns %s terminal builds without dispatching', async (state) => {
+      const f = await admitted();
+      await applyTrustedBuildObservation(session(), f.build.resource_id, 1, await f.observation(f.request, state), f.pipeline);
+      const before = await db.prepare('SELECT version,cancel_requested FROM source_builds WHERE id=?').bind(f.build.resource_id).first<{ version: number; cancel_requested: number }>();
+      const response = await post(f.app, f.k, `/builds/${f.build.resource_id}/cancel`, 'builds.cancel', fields(before!.version));
+      expect(response.status, await response.clone().text()).toBe(201);
+      expect(await response.json()).toMatchObject({ status: 'succeeded', build_state: state, resource_version: before!.version });
+      expect(await db.prepare('SELECT version,cancel_requested FROM source_builds WHERE id=?').bind(f.build.resource_id).first()).toEqual(before);
+      expect(await db.prepare("SELECT 1 FROM operation_steps WHERE command_id IN (SELECT id FROM commands WHERE resource_id=?) AND step='cancel'").bind(f.build.resource_id).first()).toBeNull();
+      expect(f.actions).toEqual([]);
+  });
   it('PH-21 retries a proven pre-submit verification failure by submitting once', async () => {
     const f = await admitted(); const claimed = await event(f.build.resource_id);
     const verify = f.pipeline.verifySource;

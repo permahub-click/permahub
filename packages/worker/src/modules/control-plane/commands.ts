@@ -149,7 +149,7 @@ export interface DomainCommandPlan {
   resourceId: string;
   resourceVersion: number;
   status?: 'accepted' | 'succeeded';
-  resultDetails?: Pick<CommandResult, 'released_fqdn'>;
+  resultDetails?: Pick<CommandResult, 'released_fqdn' | 'build_state'>;
   auditDetail?: Pick<CommandResult, 'released_fqdn'>;
   guards?: SqlGuard[];
   // Bootstrap is only used by account claim. All normal domain writes follow the auth guard.
@@ -477,4 +477,3 @@ export async function settleReservation(
     throw error;
   }
 }
-
