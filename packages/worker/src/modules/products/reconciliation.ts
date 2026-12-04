@@ -421,7 +421,15 @@ export async function renewStorageGenerations(db: D1DatabaseSession, port: Stora
       const old = await db.prepare('SELECT path,content_sha256 AS sha256,size FROM product_generation_contents WHERE generation_id=? ORDER BY path').bind(g.id).all<{path:string;sha256:string;size:number}>();
       if (canonicalize(old.results) !== canonicalize(p.contents.map(({path,sha256,size})=>({path,sha256,size})))) throw new ControlError('INTEGRITY_MISMATCH',422,'Renewal must preserve the complete required content set');
       if (!/^[a-f0-9]{64}$/.test(p.manifestSha256) || !p.contents.length || await hash(p.contents) !== p.manifestSha256) throw new ControlError('INTEGRITY_MISMATCH',422,'Renewal manifest mismatch');
-      await db.prepare("UPDATE storage_renewal_jobs SET state='publishing' WHERE source_generation_id=? AND owner=? AND state='prepared'").bind(g.id,options.owner).run();
+      // Recheck authority after preparation, immediately before the first possible
+      // publication. A final activation guard alone cannot prevent revoked spend.
+      const admission = crypto.randomUUID();
+      await db.batch([
+        assertion(db,admission,'renewal-publish-policy',"EXISTS(SELECT 1 FROM meter_policies p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND a.status='active' AND p.meter='storage_bytes' AND p.window='irys-devnet' AND p.credit_kind='STORAGE_CREDIT' AND p.version=? AND p.limit_amount IS NOT NULL AND p.approved_by IS NOT NULL AND p.approved_at IS NOT NULL)",[g.account_id,policy.version]),
+        assertion(db,admission,'renewal-publish-pointer','EXISTS(SELECT 1 FROM product_active_generations WHERE resource_id=? AND account_id=? AND generation_id=? AND version=?)',[g.resource_id,g.account_id,g.id,g.pointer_version]),
+        db.prepare("UPDATE storage_renewal_jobs SET state='publishing' WHERE source_generation_id=? AND generation_id=? AND owner=? AND state='prepared'").bind(g.id,id,options.owner),
+        assertion(db,admission,'renewal-publish-claim','changes()=1',[]),
+      ]);
       publishing = true;
       const receipt = await port.writeReceipt({...p,generationId:id});
       if (!receipt.receiptRef) throw new Error('Missing receipt');

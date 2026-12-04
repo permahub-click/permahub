@@ -22,6 +22,20 @@ function port(fail = false) { return { network: 'irys-devnet' as const,
   readback: async () => ({ evidenceRef: 'fixture-readback' }),
   verify: async () => { if (fail) throw new Error('fixture receipt mismatch'); },
 }; }
+it('fences policy revocation during prepare before attempting publication', async () => {
+  await seed();
+  const p = port(); const prepare = p.prepare; let writes = 0;
+  p.prepare = async () => {
+    const prepared = await prepare();
+    await db.prepare("UPDATE meter_policies SET approved_by=NULL WHERE account_id='renew-account'").run();
+    return prepared;
+  };
+  p.writeReceipt = async () => { writes++; return { receiptRef: 'forbidden-receipt' }; };
+  expect(await renewStorageGenerations(db, p, { owner: 'scheduler', now: 100 })).toMatchObject({ failed: 1, activated: 0 });
+  expect(writes).toBe(0);
+  expect(await db.prepare('SELECT generation_id FROM product_active_generations').first()).toEqual({ generation_id: 'renew-old' });
+  expect(await db.prepare('SELECT state FROM storage_renewal_jobs').first()).toEqual({ state: 'failed' });
+});
 it('keeps old active generation on failed verification and never retries ambiguous publication', async () => {
   await seed();
   expect(await renewStorageGenerations(db, port(true), { owner: 'scheduler', now: 100 })).toMatchObject({ failed: 1, activated: 0 });
