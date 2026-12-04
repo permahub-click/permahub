@@ -91,9 +91,13 @@ test('assigned Site binding uses selected resource and channel version', async (
   await claim(page);
   await project(page, 'sites');
   await page.route('**/api/v2/sites/channels/query', route => route.fulfill({ json: { items: [{branch:'main',version:7,fqdn:null,route_state:'inactive'}], next_cursor:null, observed_at:Math.floor(Date.now()/1000) } }));
+  await page.route('**/api/v2/sites/releases/query', route => route.fulfill({ json: { items: [{id:'release_fixture',label:'Fixture release',version:1}],next_cursor:null,observed_at:Math.floor(Date.now()/1000) } }));
   await page.locator('.sidebar [data-route=sites]').click();
   const site = page.locator('[data-product=sites]');
   await resource(site, 'Bound site');
+  await site.locator('summary').filter({hasText:'release_fixture'}).click();
+  await site.getByRole('button',{name:'Use this release'}).click();
+  await expect(site.locator('[data-product-command=site-activate] [name=release_id]')).toHaveValue('release_fixture');
   await site.getByText('Assigned Site hostname', { exact:true }).click();
   const form = site.locator('[data-product-command=site-binding]');
   await form.locator('[name=subdomain]').fill('fixture-demo');
@@ -105,6 +109,25 @@ test('assigned Site binding uses selected resource and channel version', async (
   expect(envelope.payload.fqdn).toBe('fixture-demo.permahub.click');
   expect(envelope.payload.expected_version).toBe(7);
   await expect(site.locator('[data-product-feedback]')).toContainText('Metadata command completed');
+});
+test('build log viewer selects a build and redacts paginated fixture output', async ({ page }) => {
+  await claim(page);
+  await project(page, 'sites');
+  await page.route('**/api/v2/builds/query', route => route.fulfill({ json:{items:[{id:'build_fixture',state:'running',version:3}],next_cursor:null,observed_at:Math.floor(Date.now()/1000)} }));
+  await page.route('**/api/v2/builds/build_fixture/logs/query', route => {
+    const cursor = route.request().postDataJSON().payload.cursor;
+    return route.fulfill({ json:{state:'available',chunks:[{text:cursor ? 'second-secret\nready\n' : 'Bearer first-secret\nTOKEN='}],next_cursor:cursor ? null : 'next_fixture'} });
+  });
+  await page.locator('.sidebar [data-route=sites]').click();
+  const root = page.locator('[data-build-workflow=sites]');
+  await root.locator('[data-build-refresh]').click();
+  await root.locator('summary').filter({hasText:'build_fixture'}).click();
+  await root.getByRole('button',{name:'Select this build'}).click();
+  await root.getByText('Inspect build logs or request cancellation',{exact:true}).click();
+  await root.locator('[data-build-command=logs] button').click();
+  await expect(root.locator('[data-build-logs]')).toContainText('ready');
+  await expect(root.locator('[data-build-logs]')).not.toContainText('first-secret');
+  await expect(root.locator('[data-build-logs]')).not.toContainText('second-secret');
 });
 test('signed account connect, workspace creation and explicit key forgetting', async ({ page }) => {
   const key = await claim(page);

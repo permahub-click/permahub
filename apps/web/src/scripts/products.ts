@@ -192,6 +192,8 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
             list.append(make('dt', name), make('dd', display(value)));
           }
           details.append(list);
+          const choose = recordSelection(result.value.query, row);
+          if (choose) details.append(choose);
           section.append(details);
         }
         if (page.next_cursor) {
@@ -212,6 +214,8 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
                   make('summary', display(row.id ?? row.app_id ?? row.branch)),
                   make('pre', JSON.stringify(row, null, 2)),
                 );
+                const choose = recordSelection(result.value.query, row);
+                if (choose) details.append(choose);
                 section.insertBefore(details, more);
               }
               if (next.next_cursor) cursor = next.next_cursor;
@@ -227,6 +231,24 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
       }
       target.append(section);
     });
+  }
+  function recordSelection(query: string, row: Row): HTMLButtonElement | null {
+    const field = query === 'generations' ? 'generation_id' : query.endsWith('/releases') ? 'release_id' : query === 'workloads' ? 'workload_id' : null;
+    if (!field || typeof row.id !== 'string') return null;
+    const choose = make('button', field === 'release_id' ? 'Use this release' : field === 'generation_id' ? 'Use this generation' : 'Use this workload', 'button quiet');
+    choose.type = 'button';
+    choose.addEventListener('click', () => {
+      root.querySelectorAll<HTMLInputElement>(`[name=${field}]`).forEach(input => { input.value = String(row.id); });
+      if (field === 'workload_id' || field === 'generation_id') {
+        const selector = field === 'workload_id' ? '[data-product-command=stop], [data-product-command=workload-change]' : '[data-product-command=verify-generation]';
+        root.querySelectorAll<HTMLFormElement>(selector).forEach(form => {
+          const version = form.querySelector<HTMLInputElement>('[name=expected_version]');
+          if (version) version.value = String(row.version);
+        });
+      }
+      feedback.textContent = 'Record selected. Review the target action and version before signing.';
+    });
+    return choose;
   }
   root.querySelectorAll<HTMLFormElement>('[data-product-command]').forEach((form) =>
     form.addEventListener('submit', (event) => {
