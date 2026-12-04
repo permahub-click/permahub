@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:test';
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { dispatchOutbox } from '../src/modules/control-plane/delivery';
 
 const db = env.CONTROL_DB.withSession('first-primary');
@@ -25,4 +25,16 @@ it('does not acknowledge an event reclaimed during delivery', async () => {
   const result = await dispatchOutbox(db, { owner: 'first', leaseSeconds: 10, limit: 1, now: 100, send: async e => { await db.prepare('UPDATE outbox SET lease_owner=?,version=version+1 WHERE event_id=?').bind('replacement', e.event_id).run(); } });
   expect(result.stale).toBe(1);
   expect(await db.prepare("SELECT delivered_at FROM outbox WHERE event_id='a'").first()).toEqual({ delivered_at: null });
+});
+it('does not release an expired lease when a failed send advances the clock', async () => {
+  await seed();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000);
+  try {
+    const result = await dispatchOutbox(db, { owner: 'first', leaseSeconds: 10, limit: 1, send: async () => {
+      clock.mockReturnValue(111_000);
+      throw new Error('fixture delayed delivery failure');
+    } });
+    expect(result).toEqual({ claimed: 1, delivered: 0, retried: 0, stale: 1 });
+    expect(await db.prepare("SELECT lease_owner,lease_until FROM outbox WHERE event_id='a'").first()).toEqual({ lease_owner: 'first', lease_until: 110 });
+  } finally { clock.mockRestore(); }
 });
