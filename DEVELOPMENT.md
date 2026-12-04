@@ -1,0 +1,88 @@
+# Local development and verification
+
+All four product domains are part of Free. These instructions do not authorize live uploads, funding, Mainnet, production deployments or billing.
+
+## Checks
+
+Use Bun 1.4.2, Node 24 and a Rust toolchain compatible with the committed lockfile.
+
+```sh
+bun install --frozen-lockfile
+bun run lint
+bun run format:check
+bun run typecheck
+bun run test
+cargo test --workspace --locked
+bun run build
+bun run build:landing
+bun run --cwd packages/cli build
+bun run test:cli:e2e
+bunx playwright install chromium
+bun run test:e2e
+```
+
+The root test launcher creates an isolated home under `/tmp/opencode` before Bun imports modules. Do not run key or CLI filesystem tests against an operator home. The incremental formatter/linter currently covers the new control-plane, provider, build, CLI-control and key modules; it does not claim the unchanged legacy code has been reformatted or comprehensively linted.
+
+The CLI lifecycle test applies migrations to a new temporary local D1 database and exercises signed commands across all four domains. Browser tests use fixture identities and local services. Provider outcomes in fixtures are explicitly test data; passing these checks does not establish live Irys or Akash operation.
+
+Worker tests apply tracked migrations to isolated runtime databases. Local development must use `packages/worker/wrangler.local.jsonc`, whose KV/D1/DO bindings are local fixtures. The production configuration is separate and has no new D1 provisioned by this work.
+
+## Signed CLI commands
+
+Set `PERMAHUB_API_URL` to the local Worker origin and explicitly select `--environment local` for local commands. Configure the passphrase through an interactive shell prompt or a secret manager; do not place its value in command arguments or shell history. New identities require `PERMAHUB_KEY_PASSPHRASE` and are encrypted on disk.
+
+```sh
+permahub init
+permahub account claim --environment local --input claim.json
+permahub workspace list --environment local
+permahub project create --environment local --input project.json
+permahub bucket create --environment local --input resource.json
+permahub site create --environment local --input resource.json
+permahub fullstack create --environment local --input resource.json
+permahub appforge create --environment local --input resource.json
+permahub usage list --environment local
+permahub activity list --environment local
+permahub operation list --environment local
+```
+
+`claim.json` contains `idempotency_key`, `expected_version:0`, `legacy_owner` matching the signing key and `workspace_name`. Project input contains `idempotency_key`, the workspace's current `expected_version`, `workspace_id`, `slug`, and `kind` (`bucket`, `sites`, `fullstack`, or `appforge`). Each resource input contains `idempotency_key`, its project's current `expected_version`, `project_id` and `name`. Query inputs can contain bounded pagination/filter fields.
+
+Use a unique idempotency key for a new intent. After an ambiguous response, retain the original input file/key and inspect operation history. Do not mint a new key simply to force another upload or deployment. Resource IDs and versions come from actual query/command responses.
+
+Product operations, payloads and version ownership are specified in [the product API contract](packages/worker/src/modules/products/API.md). Examples:
+
+```sh
+permahub bucket repo-create <bucket-id> --environment local --input repository.json
+permahub generation verify <generation-id> --environment local --input command.json
+permahub site releases --environment local --input filter.json
+permahub site rollback <site-id> --environment local --input rollback.json
+permahub fullstack release-create <service-id> --environment local --input release.json
+permahub fullstack preview <service-id> --environment local --input preview.json
+permahub workload stop <workload-id> --environment local --input stop.json
+permahub appforge draft-save <app-id> --environment local --input draft.json
+permahub appforge release-create <app-id> --environment local --input publish.json
+permahub appforge deploy-preview <release-id> --environment local --input preview.json
+permahub source create --environment local --input source.json
+permahub build-config create --environment local --input config.json
+permahub build create --environment local --input build.json
+permahub build logs <build-id> --environment local --input cursor.json
+permahub build cancel <build-id> --environment local --input command.json
+```
+
+All metadata queries require current server authorization. A loaded key, public owner URL or frontend selection does not grant workspace ownership. Newly recorded Git visibility is metadata intent; legacy Git reads remain public. Site channel activation is distinct from hostname routing.
+
+The [source/build API contract](packages/worker/src/modules/builds/API.md) distinguishes unverified source registration, immutable build configuration, admitted dispatch and verified OCI readiness. Metadata registration never runs or certifies source code. No live builder, publisher or registry is configured here.
+
+## Key compatibility
+
+Existing v1 keyfiles remain readable without being rewritten. `permahub key encrypt [source.json] [encrypted-copy.json]` creates an encrypted copy, preserving its source and refusing any overwrite. Select that copy using `PERMAHUB_KEY_FILE`. The Rust Git helper delegates local signing to `permahub git-sign`, so it never receives the API seed. `PERMAHUB_CLI_BIN` may select the installed CLI executable; it is invoked with fixed arguments, without a shell.
+
+The incident in [KEY-DIRECTORY-INCIDENT.md](KEY-DIRECTORY-INCIDENT.md) is unresolved. Do not assume a newly generated identity restores authority from deleted keys.
+
+## External integration gates
+
+Read [provider implementation and verification evidence](packages/providers/README.md) before configuring a native writer. Irys Devnet connectivity, trusted receipt keys, readback, signer provisioning and approved spending policy are external gates. Unknown journaled writes are never blindly resubmitted. Legacy Turbo/Arweave bytes remain readable, but there is no new Turbo write fallback.
+
+The existing `permahub deploy` new-write path currently fails before uploading because native verified Site activation is still being integrated. Existing signed rollback, binding operations and historical reads remain compatible. Do not describe this temporary block as a completed static publication workflow.
+
+Akash Sandbox requires an approved isolated chain/provider, independent signer capability and finite approved policy. A pinned OCI image must exist in a real registry and pass provenance/pull verification. Source builds require a separately configured isolated builder and trusted publisher; no user code runs in the Worker or adapter. Missing infrastructure produces explicit errors rather than successful-looking records. These gates apply to all four Free domains without moving any domain to a paid tier.

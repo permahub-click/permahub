@@ -1,0 +1,11 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "permahub-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-03-10",
+  "vars": { "CONTROL_ENVIRONMENT": "local" },
+  "kv_namespaces": [{ "binding": "PERMAHUB_KV", "id": "local-kv" }],
+  "d1_databases": [{ "binding": "CONTROL_DB", "database_name": "permahub-local-control", "database_id": "00000000-0000-0000-0000-000000000002", "migrations_dir": "migrations" }],
+  "durable_objects": { "bindings": [{ "name": "REPOS", "class_name": "RepoCoordinator" }, { "name": "OBJECTS", "class_name": "ObjectCoordinator" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RepoCoordinator", "ObjectCoordinator"] }]
+}

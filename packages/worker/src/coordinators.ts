@@ -1,9 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { verifyEnvelope, OWNER_RE, NAME_RE, TX_RE, SHA1_RE, DIRECT_LIMIT, validRef, previewName, normalizeDomain, availableFlashNamespace, cloudAlias, RESERVED_DOMAINS, systemDomainOwner, type Envelope, type ObjectMapping, type RefUpdate } from '@permahub/shared';
 import { type Env, HttpError, requireValue, verifyObject, pathManifest, rpc, catalog, gateway, DurableKV } from './core';
+import { ControlError } from './modules/control-plane/commands';
+import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
 const ZERO = '0'.repeat(40);
 export interface Domain { fqdn: string; cloud_fqdn?: string; subdomain?: string; ttl: number; owner: string; mode: 'ephemeral' | 'permanent'; expires_at: number | null; manifest_tx_id: string | null; repo?: string; branch?: string }
-function errorResponse(e: unknown): Response { return Response.json({ error: e instanceof Error ? e.message : 'Internal error' }, { status: e instanceof HttpError ? e.status : 500 }); }
+function errorResponse(e: unknown): Response { return Response.json({ error: e instanceof Error ? e.message : 'Internal error' }, { status: e instanceof HttpError || e instanceof ControlError ? e.status : 500 }); }
 export class ObjectCoordinator extends DurableObject<Env> {
   private staleDomainOwners = new Set<string>();
   private cache: DurableKV;
@@ -140,13 +142,19 @@ export class ObjectCoordinator extends DurableObject<Env> {
       const action = path === '/register' ? 'objects.register' : path === '/authorize' ? 'refs' : path.slice(1);
       const target = path === '/register' ? '/api/v1/bucket/objects/register' : path === '/authorize' ? e.target : `/api/v1${path}`;
       try { await verifyEnvelope(e, action, target); } catch (error) { throw new HttpError(401, (error as Error).message); }
+      try { await assertLegacyOwnerAuthorized(this.env, e.owner); } catch (error) { throw new HttpError((error as { status?: number }).status ?? 503, (error as Error).message); }
       requireValue(!sql.exec('SELECT 1 FROM nonces WHERE owner=? AND nonce=? AND expires>=?', e.owner, e.nonce, Math.floor(Date.now() / 1000)).toArray().length, 'Nonce has already been used', 409);
       if (path === '/authorize') { requireValue(e.target.startsWith(`/api/v1/bucket/${e.owner}/`) && e.target.endsWith('/refs'), 'Owner does not match repository', 403); this.ctx.storage.transactionSync(() => this.consume(e)); return Response.json({ owner: e.owner }); }
       const p: any = e.payload;
       if (path === '/register') {
         requireValue(Array.isArray(p.objects) && p.objects.length > 0 && p.objects.length <= 32, 'Expected 1–32 object mappings');
+        requireValue(!p.objects.some((m: ObjectMapping | null) => m?.backend === 'irys' || m?.network === 'irys-devnet') ||
+          !!this.env.CONTROL_DB && !!this.env.CONTROL_ENVIRONMENT && this.env.ENABLE_V2_IRYS_WRITE === 'true',
+          'POLICY_UNCONFIGURED: Native Irys writes require control plane bindings and explicit enablement', 503);
         const parents = new Map<string, string[]>();
         for (const m of p.objects as ObjectMapping[]) {
+          requireValue(!m.backend || m.backend === 'irys' && m.network === 'irys-devnet' || m.backend === 'legacy-arweave' && m.network === 'arweave', 'Unsupported object storage backend/network', 422);
+          requireValue(!!m.backend || !m.network, 'Object storage network requires an explicit backend', 422);
           requireValue(m && SHA1_RE.test(m.git_sha1) && TX_RE.test(m.tx_id) && ['commit', 'tree', 'blob', 'tag'].includes(m.object_type) && Number.isSafeInteger(m.size) && m.size >= 0 && typeof m.chunked === 'boolean' && m.chunked === (m.size > DIRECT_LIMIT), 'Invalid object mapping');
           const data = await verifyObject(m, this.env);
           if (m.object_type === 'commit') {
@@ -155,6 +163,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
             parents.set(m.git_sha1, header.split('\n').filter(line => /^parent [0-9a-f]{40}$/.test(line)).map(line => line.slice(7)));
           }
         }
+        await assertLegacyOwnerAuthorized(this.env, e.owner);
         this.ctx.storage.transactionSync(() => {
           this.consume(e);
           for (const m of p.objects as ObjectMapping[]) sql.exec('INSERT OR IGNORE INTO objects VALUES (?, ?)', m.git_sha1, JSON.stringify(m));
@@ -177,6 +186,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
         requireValue(typeof manifest === 'string' && TX_RE.test(manifest), 'Invalid manifest transaction ID');
         await pathManifest(manifest);
         let id = 0;
+        await assertLegacyOwnerAuthorized(this.env, e.owner);
         this.ctx.storage.transactionSync(() => {
           this.consume(e);
           const row = sql.exec<{ id: number }>('INSERT INTO deployments(owner,project,branch,manifest,created) VALUES(?,?,?,?,?) RETURNING id', e.owner, p.project, p.branch, manifest, Math.floor(Date.now() / 1000)).one(); id = row.id;
@@ -196,6 +206,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
       requireValue(Number.isSafeInteger(ttl) && ttl >= 60 && ttl <= 31_536_000, 'TTL must be 60–31536000 seconds');
       await pathManifest(p.manifest_tx_id);
       const record: Domain = { fqdn, ttl, owner: e.owner, mode: p.mode, expires_at: p.mode === 'permanent' ? null : Math.floor(Date.now() / 1000) + ttl, manifest_tx_id: p.manifest_tx_id };
+      await assertLegacyOwnerAuthorized(this.env, e.owner);
       this.ctx.storage.transactionSync(() => { this.consume(e); this.putDomain(record); }); await this.cacheDomain(record);
       return Response.json(record);
     } catch (e) { return errorResponse(e); }
@@ -237,6 +248,7 @@ export class RepoCoordinator extends DurableObject<Env> {
       if (p.head !== undefined) requireValue(validRef(p.head) && p.head.startsWith('refs/heads/'), 'Invalid symbolic HEAD');
       return await this.ctx.blockConcurrencyWhile(async () => {
         try {
+        await assertLegacyOwnerAuthorized(this.env, owner);
         this.ctx.storage.transactionSync(() => {
           const sql = this.ctx.storage.sql;
           for (const u of p.updates) { const current = sql.exec<{ sha: string }>('SELECT sha FROM refs WHERE name=?', u.name).toArray()[0]?.sha ?? ZERO; requireValue(current === u.old, `Ref conflict: ${u.name}`, 409); }

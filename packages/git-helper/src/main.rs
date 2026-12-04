@@ -1,21 +1,30 @@
-use anyhow::{anyhow, bail, ensure, Context, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+#[cfg(test)]
+use anyhow::anyhow;
+use anyhow::{bail, ensure, Context, Result};
+#[cfg(test)]
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+#[cfg(test)]
 use ed25519_dalek::{Signer, SigningKey};
 use git2::{ObjectType, Oid, Repository};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256, Sha384};
+#[cfg(test)]
+use sha2::Sha384;
+use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::{BTreeMap, HashSet},
-    io::{self, BufRead, Write},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    io::{self, BufRead, Read, Write},
+    process::{Command, Stdio},
+    time::Duration,
 };
 
 const DIRECT: usize = 95_000;
 const CHUNK: usize = 90_000;
 const ZERO: &str = "0000000000000000000000000000000000000000";
-const UPLOAD: &str = "https://upload.ardrive.io/v1/tx/solana";
 
 #[derive(Debug, Clone, PartialEq)]
 struct Remote {
@@ -56,13 +65,13 @@ fn lower_hex(s: &str, size: usize) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-#[cfg(test)]
 fn tx_id(s: &str) -> bool {
     s.len() == 43
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct KeyFile {
     version: u8,
@@ -70,6 +79,7 @@ struct KeyFile {
     private_key: String,
     public_key: String,
 }
+#[cfg(test)]
 impl KeyFile {
     fn signing_key(&self) -> Result<SigningKey> {
         ensure!(
@@ -89,31 +99,8 @@ impl KeyFile {
         );
         Ok(key)
     }
-    fn load(name: &str) -> Result<Self> {
-        let path = dirs::home_dir()
-            .context("Home directory is unavailable")?
-            .join(".permahub")
-            .join(name);
-        let metadata = std::fs::symlink_metadata(&path)
-            .with_context(|| format!("Cannot read {}; run permahub init", path.display()))?;
-        ensure!(
-            metadata.is_file() && !metadata.file_type().is_symlink(),
-            "Key must be a regular non-symlink file"
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            ensure!(
-                metadata.permissions().mode() & 0o777 == 0o600,
-                "Key permissions must be 0600: {}",
-                path.display()
-            );
-        }
-        let key: Self = serde_json::from_slice(&std::fs::read(path)?)?;
-        key.signing_key()?;
-        Ok(key)
-    }
 }
+#[cfg(test)]
 fn envelope(key: &KeyFile, action: &str, target: &str, payload: Value) -> Result<Value> {
     ensure!(
         !action.contains(['\n', '\r']) && !target.contains(['\n', '\r']),
@@ -130,12 +117,14 @@ fn envelope(key: &KeyFile, action: &str, target: &str, payload: Value) -> Result
         json!({"owner":owner,"action":action,"target":target,"timestamp":timestamp,"nonce":nonce,"payload":payload,"payload_sha256":hash,"signature":signature}),
     )
 }
+#[cfg(test)]
 fn deep_blob(data: &[u8]) -> Vec<u8> {
     let mut hasher = Sha384::new();
     hasher.update(Sha384::digest(format!("blob{}", data.len()).as_bytes()));
     hasher.update(Sha384::digest(data));
     hasher.finalize().to_vec()
 }
+#[cfg(test)]
 fn deep_list(values: &[&[u8]]) -> Vec<u8> {
     let mut acc = Sha384::digest(format!("list{}", values.len()).as_bytes()).to_vec();
     for value in values {
@@ -146,6 +135,7 @@ fn deep_list(values: &[&[u8]]) -> Vec<u8> {
     }
     acc
 }
+#[cfg(test)]
 fn avro_long(n: usize, out: &mut Vec<u8>) {
     let mut x = (n as u64) << 1;
     while x >= 128 {
@@ -154,6 +144,7 @@ fn avro_long(n: usize, out: &mut Vec<u8>) {
     }
     out.push(x as u8);
 }
+#[cfg(test)]
 fn data_item(
     data: &[u8],
     key: &KeyFile,
@@ -198,6 +189,8 @@ struct Mapping {
     object_type: String,
     size: usize,
     chunked: bool,
+    backend: String,
+    network: String,
 }
 #[derive(Serialize, Deserialize)]
 struct ChunkEntry {
@@ -253,6 +246,40 @@ struct Api {
     client: Client,
     base: String,
 }
+// The installed CLI owns encrypted local keys and the native Irys SDK. The
+// remote-helper passes content/intent over pipes, never a seed or shell command.
+fn cli_helper(command: &str, request: &Value) -> Result<Value> {
+    let executable = std::env::var_os("PERMAHUB_CLI_BIN").unwrap_or_else(|| "permahub".into());
+    let mut child = Command::new(executable)
+        .arg(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .context("Native Permahub CLI is required; install permahub or set PERMAHUB_CLI_BIN")?;
+    child
+        .stdin
+        .take()
+        .context("Missing helper input")?
+        .write_all(&serde_json::to_vec(request)?)?;
+    let mut output = Vec::new();
+    child
+        .stdout
+        .take()
+        .context("Missing helper output")?
+        .take(65_537)
+        .read_to_end(&mut output)?;
+    if output.len() > 65_536 {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("Native helper response exceeds transport limit");
+    }
+    ensure!(
+        child.wait()?.success(),
+        "Native helper failed; no upload/signature is assumed successful"
+    );
+    serde_json::from_slice(&output).context("Invalid native helper response")
+}
 impl Api {
     fn new() -> Result<Self> {
         Ok(Self {
@@ -280,50 +307,46 @@ impl Api {
         );
         Ok(serde_json::from_slice(&data)?)
     }
-    fn mutate(&self, key: &KeyFile, action: &str, path: &str, payload: Value) -> Result<Value> {
-        self.request(path, Some(&envelope(key, action, path, payload)?))
+    fn mutate(&self, action: &str, path: &str, payload: Value) -> Result<Value> {
+        let signed = cli_helper(
+            "git-sign",
+            &json!({"action":action,"target":path,"payload":payload}),
+        )?;
+        ensure!(
+            signed["action"] == action && signed["target"] == path && signed["payload"] == payload,
+            "Native signer returned a different intent"
+        );
+        self.request(path, Some(&signed))
     }
-    fn upload(
-        &self,
-        data: &[u8],
-        key: &KeyFile,
-        tags: &BTreeMap<String, String>,
-    ) -> Result<String> {
-        let (id, raw) = data_item(data, key, tags)?;
-        for retry in 0..=5 {
-            let response = self
-                .client
-                .post(UPLOAD)
-                .header("Content-Type", "application/octet-stream")
-                .body(raw.clone())
-                .send()?;
-            if response.status().as_u16() == 429 && retry < 5 {
-                std::thread::sleep(Duration::from_millis(
-                    500 * (1 << retry) + rand::random::<u64>() % 501,
-                ));
-                continue;
-            }
-            let status = response.status();
-            let receipt: Value = response.json()?;
-            ensure!(
-                status.is_success(),
-                "Turbo upload failed ({status}): {receipt}"
-            );
-            ensure!(
-                receipt["id"].as_str() == Some(&id),
-                "Turbo receipt does not match signed item"
-            );
-            return Ok(id);
-        }
-        bail!("Turbo upload retry limit exceeded")
+    fn upload(&self, data: &[u8], tags: &BTreeMap<String, String>) -> Result<String> {
+        ensure!(
+            data.len() <= DIRECT,
+            "Native upload chunk exceeds transport bound"
+        );
+        let digest = hex::encode(Sha256::digest(data));
+        let receipt = cli_helper(
+            "storage-upload",
+            &json!({"version":1,"content_base64":base64::engine::general_purpose::STANDARD.encode(data),"content_sha256":digest,"tags":tags}),
+        )?;
+        let id = receipt["id"]
+            .as_str()
+            .context("Native receipt has no transaction ID")?;
+        ensure!(
+            receipt["version"] == 1
+                && receipt["backend"] == "irys"
+                && receipt["network"] == "irys-devnet"
+                && receipt["verified"] == true
+                && receipt["content_sha256"] == digest
+                && tx_id(id),
+            "Native receipt/network/readback verification mismatch"
+        );
+        Ok(id.into())
     }
-    fn upload_object(
-        &self,
-        sha: Oid,
-        kind: ObjectType,
-        data: &[u8],
-        key: &KeyFile,
-    ) -> Result<Mapping> {
+    fn upload_object(&self, sha: Oid, kind: ObjectType, data: &[u8]) -> Result<Mapping> {
+        ensure!(
+            data.len() <= 64 * 1024 * 1024,
+            "Object exceeds reconstruction safety bound"
+        );
         let mut tags = BTreeMap::from([
             ("App-Name".into(), "Permahub".into()),
             ("Module".into(), "Bucket".into()),
@@ -333,7 +356,7 @@ impl Api {
         let chunked = data.len() > DIRECT;
         let tx = if !chunked {
             tags.insert("Permahub-Kind".into(), "object".into());
-            self.upload(data, key, &tags)?
+            self.upload(data, &tags)?
         } else {
             ensure!(
                 data.len().div_ceil(CHUNK) * 160 + 256 <= DIRECT,
@@ -343,7 +366,7 @@ impl Api {
             tags.insert("Permahub-Kind".into(), "chunk".into());
             for chunk in data.chunks(CHUNK) {
                 chunks.push(ChunkEntry {
-                    tx_id: self.upload(chunk, key, &tags)?,
+                    tx_id: self.upload(chunk, &tags)?,
                     size: chunk.len(),
                     sha256: hex::encode(Sha256::digest(chunk)),
                 });
@@ -358,7 +381,7 @@ impl Api {
             let encoded = serde_jcs::to_vec(&manifest)?;
             tags.insert("Permahub-Kind".into(), "manifest".into());
             tags.insert("Content-Type".into(), "application/json".into());
-            self.upload(&encoded, key, &tags)?
+            self.upload(&encoded, &tags)?
         };
         Ok(Mapping {
             git_sha1: sha.to_string(),
@@ -366,6 +389,8 @@ impl Api {
             object_type: kind.str().into(),
             size: data.len(),
             chunked,
+            backend: "irys".into(),
+            network: "irys-devnet".into(),
         })
     }
     fn read_object(&self, sha: Oid) -> Result<(ObjectType, Vec<u8>)> {
@@ -451,9 +476,9 @@ fn fetch_objects(api: &Api, repo: &Repository, roots: &[Oid]) -> Result<()> {
 }
 fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
     let repo = Repository::open_from_env()?;
-    let key = KeyFile::load("key.json")?;
+    let identity = cli_helper("git-identity", &json!({}))?;
     ensure!(
-        remote.owner == format!("ed25519:{}", key.public_key),
+        identity["owner"].as_str() == Some(remote.owner.as_str()),
         "Signing key does not own this repository"
     );
     let snapshot = api.request(&remote.target(), None)?;
@@ -500,16 +525,14 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
         .filter(|sha| !existing.contains(&sha.to_string()))
         .collect();
     if !missing.is_empty() {
-        let upload_key = KeyFile::load("upload-key.json")?;
         let odb = repo.odb()?;
         let mut batch = Vec::new();
         for (i, sha) in missing.iter().enumerate() {
             eprintln!("Uploading Git object {}/{}: {sha}", i + 1, missing.len());
             let object = odb.read(*sha)?;
-            batch.push(api.upload_object(*sha, object.kind(), object.data(), &upload_key)?);
+            batch.push(api.upload_object(*sha, object.kind(), object.data())?);
             if batch.len() == 16 || i + 1 == missing.len() {
                 api.mutate(
-                    &key,
                     "objects.register",
                     "/api/v1/bucket/objects/register",
                     json!({"objects":batch}),
@@ -525,7 +548,7 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
             payload["head"] = json!(head);
         }
     }
-    api.mutate(&key, "refs", &remote.target(), payload)?;
+    api.mutate("refs", &remote.target(), payload)?;
     Ok(())
 }
 fn read_batch(input: &mut impl BufRead, first: String, prefix: &str) -> Result<Vec<String>> {
@@ -579,7 +602,11 @@ fn run() -> Result<()> {
                     .as_object()
                     .context("Invalid ref response")?;
                 for (name, sha) in refs {
-                    ensure!(sha.as_str().is_some_and(|s| lower_hex(s, 40)) && git2::Reference::is_valid_name(name), "Invalid remote ref");
+                    ensure!(
+                        sha.as_str().is_some_and(|s| lower_hex(s, 40))
+                            && git2::Reference::is_valid_name(name),
+                        "Invalid remote ref"
+                    );
                 }
                 if let Some(head) = snapshot["head"].as_str() {
                     if refs.contains_key(head) {
@@ -623,7 +650,10 @@ fn run() -> Result<()> {
                 let batch = read_batch(&mut input, line, "push ")?;
                 for spec in &batch {
                     let dst = spec.split_once(':').map(|(_, dst)| dst).unwrap_or(spec);
-                    ensure!(git2::Reference::is_valid_name(dst), "Invalid protocol destination ref");
+                    ensure!(
+                        git2::Reference::is_valid_name(dst),
+                        "Invalid protocol destination ref"
+                    );
                 }
                 let result = push(&api, &remote, &batch);
                 for spec in &batch {

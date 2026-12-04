@@ -1,0 +1,485 @@
+import type { KeyFile } from '@permahub/shared';
+import {
+  claimAccountPayload,
+  createProjectPayload,
+  createWorkspacePayload,
+  environment,
+  type CommandResult,
+} from '@permahub/shared/contracts/v2';
+import { V2Client, V2Error, record, type Row, type Page } from './v2-api';
+
+const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const input = (id: string) => node<HTMLInputElement>(id);
+const select = (id: string) => node<HTMLSelectElement>(id);
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') => {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  item.className = className;
+  return item;
+};
+const time = (value: unknown) => (typeof value === 'number' ? new Date(value * 1000).toLocaleString() : 'Not observed');
+const show = (value: unknown) => (value === null || value === undefined ? 'Unknown' : String(value));
+export interface WorkspaceScope {
+  client: V2Client;
+  workspace: Row;
+  project: Row | undefined;
+  signal: AbortSignal;
+  generation: number;
+}
+let key: KeyFile | null = null,
+  client: V2Client | null = null,
+  connected = false;
+let claimingClient: V2Client | null = null;
+let workspaces: Row[] = [],
+  projects: Row[] = [],
+  scopeRead = new AbortController(),
+  generation = 0;
+const cursors: Record<string, string | null> = {};
+const listReads = new Map<string, AbortController>();
+let pending = false;
+const commands = new Map<string, { fingerprint: string; key: string }>();
+select('account-environment').value = environment(import.meta.env.PUBLIC_PERMAHUB_ENV || 'sandbox');
+
+function feedback(text: string, error = false): void {
+  const target = node('account-feedback');
+  target.textContent = text;
+  target.dataset.error = String(error);
+}
+function errorText(error: unknown): string {
+  if (error instanceof V2Error)
+    return `${error.code}: ${error.message}${error.requestId ? ` · Request ${error.requestId}` : ''}${error.operationId ? ` · Operation ${error.operationId}` : ''}`;
+  return error instanceof Error ? error.message : String(error);
+}
+async function run(work: () => Promise<void>): Promise<void> {
+  if (pending) return;
+  pending = true;
+  updateButtons();
+  try {
+    await work();
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'AbortError')) feedback(errorText(error), true);
+  } finally {
+    pending = false;
+    updateButtons();
+  }
+}
+function updateButtons(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-key-required]').forEach((button) => {
+    button.disabled = !key || pending;
+  });
+  node('connected-workspace')
+    .querySelectorAll<HTMLButtonElement>('button')
+    .forEach((button) => {
+      button.disabled = pending;
+    });
+}
+function invalidate(): void {
+  scopeRead.abort();
+  scopeRead = new AbortController();
+  generation++;
+  for (const controller of listReads.values()) controller.abort();
+  listReads.clear();
+  for (const name of ['usage', 'activity', 'operations']) {
+    node(`${name}-records`).replaceChildren(el('p', 'Connect or refresh to load authorized account records.'));
+    node(`${name}-more`).hidden = true;
+    cursors[name] = null;
+  }
+  node('operation-detail').hidden = true;
+  document.querySelectorAll<HTMLInputElement>('input[type="password"], input[data-secret]').forEach((field) => {
+    field.value = '';
+  });
+  window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
+}
+export function getWorkspaceScope(): WorkspaceScope | null {
+  const workspace = workspaces.find((item) => item.id === select('workspace-select').value);
+  return client && connected && workspace
+    ? {
+        client,
+        workspace,
+        project: projects.find((item) => item.id === select('project-select').value),
+        signal: scopeRead.signal,
+        generation,
+      }
+    : null;
+}
+function disconnect(): void {
+  client?.dispose();
+  claimingClient?.dispose();
+  claimingClient = null;
+  client = null;
+  connected = false;
+  workspaces = [];
+  projects = [];
+  commands.clear();
+  select('workspace-select').replaceChildren();
+  select('project-select').replaceChildren();
+  node('connected-workspace').hidden = true;
+  node('account-state').textContent = 'Account disconnected. Load a key and connect to authorize workspace queries.';
+  node('connect-form').hidden = false;
+  node('claim-details').hidden = false;
+  node('workspace-projects').replaceChildren(el('p', 'Connect your account to load authorized project metadata.'));
+  node('workspace-context').textContent = 'No signed workspace';
+  invalidate();
+  updateButtons();
+}
+export function setWorkspaceKey(value: KeyFile | null): void {
+  disconnect();
+  key = value;
+  if (key) {
+    input('account-id').value = `acct_${key.public_key}`;
+    input('account-key-id').value = `key_${key.public_key}`;
+  } else {
+    input('account-id').value = '';
+    input('account-key-id').value = '';
+  }
+  updateButtons();
+}
+function newClient(claim = false): V2Client {
+  if (!key) throw new Error('Load your identity key first.');
+  return new V2Client({
+    key,
+    accountId: claim ? `acct_${key.public_key}` : input('account-id').value.trim(),
+    keyId: claim ? `key_${key.public_key}` : input('account-key-id').value.trim(),
+    environment: environment(select('account-environment').value),
+  });
+}
+async function connect(candidate: V2Client): Promise<void> {
+  disconnect();
+  client = candidate;
+  const turn = generation;
+  const identity = await candidate.request('/api/v2/identity/query', 'identity.query', {});
+  if (client !== candidate || turn !== generation) return;
+  if (
+    !record(identity) ||
+    !record(identity.account) ||
+    typeof identity.account.id !== 'string' ||
+    !Array.isArray(identity.keys)
+  )
+    throw new Error('Unsupported identity response');
+  connected = true;
+  node('connected-workspace').hidden = false;
+  node('connect-form').hidden = true;
+  node('claim-details').hidden = true;
+  node('account-state').textContent =
+    `Connected ${identity.account.id} · ${show(identity.account.status)} · authorization version ${show(identity.account.auth_version)}. Owner-only workspace access.`;
+  await loadWorkspaces();
+  feedback('Account connected with a signed identity query.');
+}
+async function allPages(kind: string, payload: Row): Promise<Row[]> {
+  if (!client) throw new Error('Connect your account first.');
+  const caller = client,
+    signal = scopeRead.signal,
+    items: Row[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await caller.query(kind, { ...payload, limit: 100, ...(cursor ? { cursor } : {}) }, signal);
+    items.push(...page.items);
+    cursor = page.next_cursor;
+    if (items.length > 10_000) throw new Error('Too many records to select here. Use a narrower API query.');
+  } while (cursor);
+  return items;
+}
+function option(target: HTMLSelectElement, value: string, label: string): void {
+  const item = el('option', label);
+  item.value = value;
+  target.append(item);
+}
+async function loadWorkspaces(preferred?: string): Promise<void> {
+  const turn = generation,
+    previous = preferred ?? select('workspace-select').value,
+    previousProject = select('project-select').value;
+  const rows = await allPages('workspaces', {});
+  if (turn !== generation) return;
+  if (
+    !rows.every((row) => typeof row.id === 'string' && typeof row.name === 'string' && typeof row.version === 'number')
+  )
+    throw new Error('Unsupported workspace metadata');
+  workspaces = rows;
+  const picker = select('workspace-select');
+  picker.replaceChildren();
+  for (const row of rows) option(picker, String(row.id), `${row.name} · v${row.version}`);
+  if (rows.some((row) => row.id === previous)) picker.value = previous;
+  await loadProjects(previousProject);
+}
+export async function refreshWorkspaceProjects(): Promise<void> {
+  await loadWorkspaces();
+}
+async function loadProjects(preferred?: string): Promise<void> {
+  projects = [];
+  select('project-select').replaceChildren();
+  invalidate();
+  const workspace = workspaces.find((row) => row.id === select('workspace-select').value),
+    turn = generation;
+  node('workspace-context').textContent = workspace ? String(workspace.name) : 'No workspace selected';
+  if (!workspace) {
+    node('workspace-projects').replaceChildren(el('p', 'Create a workspace to organize your projects.'));
+    return;
+  }
+  const rows = await allPages('projects', { workspace_id: workspace.id });
+  if (turn !== generation) return;
+  if (
+    !rows.every(
+      (row) =>
+        typeof row.id === 'string' &&
+        typeof row.slug === 'string' &&
+        typeof row.kind === 'string' &&
+        typeof row.version === 'number',
+    )
+  )
+    throw new Error('Unsupported project metadata');
+  projects = rows;
+  const picker = select('project-select');
+  option(picker, '', 'Choose a project');
+  const list = node('workspace-projects');
+  list.replaceChildren();
+  if (!rows.length)
+    list.append(
+      el('p', 'No projects in this workspace. Create a Bucket, Static Sites, Fullstack or AppForge project above.'),
+    );
+  for (const row of rows) {
+    option(picker, String(row.id), `${row.slug} · ${row.kind}`);
+    const item = el('section', '', 'row');
+    item.append(
+      el('strong', String(row.slug)),
+      el('span', `${row.kind} · ${row.status} · v${row.version}`),
+      el('code', String(row.id)),
+    );
+    list.append(item);
+  }
+  if (preferred && rows.some((row) => row.id === preferred)) picker.value = preferred;
+  window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
+}
+// Preserve a command key after an ambiguous transport result. Re-submitting the
+// unchanged intent signs a fresh nonce but cannot silently create a second effect.
+export async function workspaceCommand(
+  path: string,
+  action: string,
+  payload: Row,
+  target = client,
+): Promise<CommandResult> {
+  if (!target) throw new Error('Connect your account first.');
+  const fingerprint = JSON.stringify(payload),
+    previous = commands.get(path);
+  const command = previous?.fingerprint === fingerprint ? previous : { fingerprint, key: crypto.randomUUID() };
+  commands.set(path, command);
+  const result = await target.command(path, action, { ...payload, idempotency_key: command.key });
+  commands.delete(path);
+  return result;
+}
+export function commandFeedback(result: CommandResult): void {
+  feedback(
+    `${result.status === 'succeeded' ? 'Metadata command completed' : 'Request accepted'} · Operation ${result.operation_id} · Resource ${result.resource_id} · v${result.resource_version}. External publication and runtime readiness require separate evidence.`,
+  );
+}
+
+node('connect-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void run(() => connect(newClient()));
+});
+node('claim-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void run(async () => {
+    if (!key) throw new Error('Load an identity key first.');
+    const candidate = newClient(true),
+      originalKey = key;
+    claimingClient = candidate;
+    const values = new FormData(event.target as HTMLFormElement);
+    const parsed = claimAccountPayload({
+      idempotency_key: 'validate',
+      expected_version: 0,
+      legacy_owner: `ed25519:${key.public_key}`,
+      workspace_name: String(values.get('workspace_name')),
+    });
+    const { idempotency_key: _, ...payload } = parsed;
+    const result = await workspaceCommand('/api/v2/accounts/claim', 'accounts.claim', payload, candidate);
+    if (key !== originalKey) {
+      candidate.dispose();
+      return;
+    }
+    input('account-id').value = `acct_${key.public_key}`;
+    input('account-key-id').value = `key_${key.public_key}`;
+    claimingClient = null;
+    await connect(candidate);
+    commandFeedback(result);
+  });
+});
+node('workspace-create-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void run(async () => {
+    const caller = client,
+      turn = generation,
+      values = new FormData(event.target as HTMLFormElement);
+    const parsed = createWorkspacePayload({
+      idempotency_key: 'validate',
+      expected_version: 0,
+      name: String(values.get('name')),
+    });
+    const { idempotency_key: _, ...payload } = parsed;
+    const result = await workspaceCommand('/api/v2/workspaces', 'workspaces.create', payload);
+    if (caller !== client || turn !== generation) return;
+    await loadWorkspaces(result.resource_id);
+    commandFeedback(result);
+  });
+});
+node('project-create-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void run(async () => {
+    const scope = getWorkspaceScope();
+    if (!scope) throw new Error('Select a workspace first.');
+    const values = new FormData(event.target as HTMLFormElement);
+    const parsed = createProjectPayload({
+      idempotency_key: 'validate',
+      expected_version: scope.workspace.version,
+      workspace_id: scope.workspace.id,
+      slug: String(values.get('slug')),
+      kind: String(values.get('kind')),
+    });
+    const { idempotency_key: _, ...payload } = parsed;
+    const result = await workspaceCommand('/api/v2/projects', 'projects.create', payload);
+    if (scope.generation !== generation) return;
+    await loadWorkspaces();
+    select('project-select').value = result.resource_id;
+    window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
+    commandFeedback(result);
+  });
+});
+select('workspace-select').addEventListener(
+  'change',
+  () =>
+    void loadProjects().catch((error) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) feedback(errorText(error), true);
+    }),
+);
+select('project-select').addEventListener('change', () => {
+  invalidate();
+});
+node('workspace-refresh').addEventListener('click', () => void run(() => loadWorkspaces()));
+node('account-disconnect').addEventListener('click', disconnect);
+for (const id of ['account-id', 'account-key-id', 'account-environment'])
+  node(id).addEventListener('change', () => {
+    if (client) disconnect();
+  });
+
+function renderTable(target: HTMLElement, page: Page, kind: string, append: boolean): void {
+  if (!append) target.replaceChildren();
+  if (kind === 'usage' && !append)
+    target.append(
+      el(
+        'p',
+        page.policy_status === 'POLICY_UNCONFIGURED'
+          ? 'Plan limits not configured. Affected chargeable operations remain blocked; reads and cleanup remain available.'
+          : 'Policy records are shown as returned. Unapproved limits remain unconfigured.',
+      ),
+    );
+  if (!page.items.length && !append)
+    target.append(
+      el(
+        'p',
+        kind === 'usage'
+          ? 'No usage meters observed. This does not mean zero usage.'
+          : 'No records returned for this account.',
+      ),
+    );
+  target.append(el('p', `Observed ${time(page.observed_at)}`, 'muted'));
+  for (const row of page.items) {
+    const section = el('section', '', 'record-row');
+    if (kind === 'usage') {
+      section.append(el('h3', `${show(row.meter)} · ${show(row.credit_kind)}`));
+      section.append(
+        el(
+          'p',
+          `Window ${show(row.window)} · Consumed ${show(row.used)} · Reserved ${show(row.reserved)} · Limit ${row.approved_at && row.limit_amount !== null ? show(row.limit_amount) : 'Not configured'}`,
+        ),
+      );
+      section.append(
+        el(
+          'small',
+          `Policy ${show(row.policy_version)} · Approved ${time(row.approved_at)} · Amounts retain the server meter's units; provider gas and escrow are separate.`,
+        ),
+      );
+    } else if (kind === 'activity') {
+      section.append(
+        el('strong', show(row.event_type)),
+        el('p', `Actor ${show(row.actor)} · ${time(row.created_at)}`),
+        el('code', `Resource ${show(row.resource_id)} · Operation ${show(row.operation_id)}`),
+      );
+    } else {
+      section.append(
+        el('strong', `${show(row.type)} · ${show(row.status)}`),
+        el('p', `Created ${time(row.created_at)} · Deadline ${time(row.deadline_at)}`),
+      );
+      const inspect = el('button', `Inspect ${show(row.operation_id)}`, 'button quiet');
+      inspect.addEventListener('click', () => void run(() => inspectOperation(String(row.operation_id))));
+      section.append(inspect);
+      if (row.error_code) section.append(el('p', String(row.error_code)));
+    }
+    target.append(section);
+  }
+}
+async function loadList(kind: string, append = false): Promise<void> {
+  if (!client || !connected) throw new Error('Connect your account to query private records.');
+  listReads.get(kind)?.abort();
+  const read = new AbortController();
+  listReads.set(kind, read);
+  const caller = client,
+    turn = generation,
+    target = node(`${kind}-records`);
+  target.setAttribute('aria-busy', 'true');
+  try {
+    const page = await caller.query(
+      kind,
+      { limit: 50, ...(append && cursors[kind] ? { cursor: cursors[kind] } : {}) },
+      read.signal,
+    );
+    if (turn !== generation || caller !== client || read.signal.aborted) return;
+    cursors[kind] = page.next_cursor;
+    renderTable(target, page, kind, append);
+    node(`${kind}-more`).hidden = !page.next_cursor;
+  } catch (error) {
+    if (turn === generation && !read.signal.aborted) {
+      if (!append) target.replaceChildren(el('p', `Records unavailable: ${errorText(error)}. Use Refresh to retry.`));
+      throw error;
+    }
+  } finally {
+    if (listReads.get(kind) === read) target.removeAttribute('aria-busy');
+  }
+}
+async function inspectOperation(id: string): Promise<void> {
+  if (!client) return;
+  const turn = generation,
+    page = await client.query('operations', { operation_id: id, limit: 1 }, scopeRead.signal);
+  if (turn !== generation) return;
+  const target = node('operation-detail');
+  target.hidden = false;
+  target.replaceChildren(el('h3', `Operation ${id}`));
+  for (const row of page.items)
+    target.append(el('p', `${show(row.type)} · ${show(row.status)} · Resource ${show(row.resource_id)}`));
+  const steps = el('ol');
+  for (const step of page.steps ?? []) {
+    const item = el('li', `${show(step.step)} · ${show(step.state)} · ${time(step.updated_at)}`);
+    steps.append(item);
+  }
+  target.append(steps);
+  if (!steps.children.length)
+    target.append(
+      el('p', 'No external operation steps recorded. Metadata completion does not assert provider readiness.'),
+    );
+}
+for (const kind of ['usage', 'activity', 'operations']) {
+  node(`${kind}-refresh`).addEventListener('click', () => void run(() => loadList(kind)));
+  node(`${kind}-more`).addEventListener('click', () => void run(() => loadList(kind, true)));
+}
+window.addEventListener('permahub:destination', (event) => {
+  const destination = (event as CustomEvent<string>).detail;
+  if (!connected) return;
+  if (destination === 'usage') void run(() => loadList('usage'));
+  if (destination === 'activity')
+    void run(async () => {
+      await loadList('activity');
+      await loadList('operations');
+    });
+});
+window.addEventListener('pagehide', () => {
+  key = null;
+  disconnect();
+});

@@ -1,13 +1,25 @@
 {
-  "name": "permahub", "private": true, "license": "AGPL-3.0-only", "type": "module",
-  "workspaces": ["packages/shared", "packages/cli", "packages/worker", "apps/web", "apps/landing"],
+  "name": "permahub",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "workspaces": ["packages/shared", "packages/cli", "packages/worker", "packages/providers", "packages/builds", "packages/akash-adapter", "apps/web", "apps/landing"],
   "scripts": {
+    "lint": "biome lint .",
+    "format:check": "biome format .",
+    "test:e2e": "playwright test --config apps/web/playwright.config.ts",
+    "test:cli:e2e": "bun scripts/cli-lifecycle.ts",
     "typecheck": "bun run --filter '*' typecheck",
-    "test": "bun test packages/shared packages/cli && bun run --cwd packages/worker test",
+    "test": "bun scripts/test.ts",
     "build": "bun run --cwd apps/web build",
     "build:landing": "bun run --cwd apps/landing build && bun scripts/check-assets.ts",
     "dev": "bun run --cwd apps/web dev",
     "dev:landing": "bun run --cwd apps/landing dev"
   },
-  "devDependencies": {"typescript": "^5.9.3", "@types/bun": "latest"}
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@playwright/test": "1.65.2",
+    "@types/bun": "latest",
+    "typescript": "^5.9.3"
+  }
 }

@@ -1,0 +1,8 @@
+---
+interface Props { title: string; reason: string; action: string; id: string }
+const { title, reason, action, id } = Astro.props;
+---
+<section class="panel capability-gate" aria-labelledby={`${id}-title`}>
+  <div><h3 id={`${id}-title`}>{title}</h3><p id={`${id}-reason`} class="muted">{reason}</p></div>
+  <button class="button quiet" disabled aria-describedby={`${id}-reason`}>{action}</button>
+</section>

@@ -4,6 +4,10 @@ import { bodyLimit } from 'hono/body-limit';
 import { OWNER_RE, NAME_RE, SHA1_RE, base64url, parseTree, decoder, normalizeDomain, type Envelope } from '@permahub/shared';
 import { catalog, repoStub, rpc, object, pathManifest, storedContent, repoAsset, verifyObject, HttpError, requireValue, type Env } from './core';
 import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
+import { v2Router } from './modules/control-plane/router';
+import { createProductsRouter, expireProductWorkloads } from './modules/products';
+import { createRuntimeProductPorts } from './modules/products/runtime';
+import { buildsRouter } from './modules/builds';
 export { RepoCoordinator, ObjectCoordinator } from './coordinators';
 const app = new Hono<{ Bindings: Env }>();
 export async function rewriteGatewayHtml(content: Uint8Array, fqdn: string): Promise<Uint8Array> {
@@ -77,6 +81,9 @@ app.use('*', async (c, next) => {
   if (c.req.header('If-None-Match') === `"${id}"`) return new Response(null, { status: 304, headers: response.headers });
   return c.req.method === 'HEAD' ? new Response(null, response) : response;
 });
+app.route('/api/v2', createProductsRouter(createRuntimeProductPorts));
+app.route('/api/v2', buildsRouter);
+app.route('/api/v2', v2Router);
 function owner(value: string): string { requireValue(OWNER_RE.test(value), 'Invalid owner identity'); return value; }
 function repo(value: string): string { requireValue(NAME_RE.test(value), 'Invalid repository name'); return value; }
 app.get('/', c => c.json({ service: 'Permahub', version: 1 }));
@@ -111,4 +118,10 @@ app.get('/api/v1/flashns/:owner', async c => c.json(await rpc(catalog(c.env), '/
 app.post('/api/v1/flashns', async c => c.json(await rpc(catalog(c.env), '/flashns', await c.req.json())));
 app.on(['GET', 'POST'], '/dns-query', c => dnsQuery(c.req.raw, c.env));
 app.notFound(c => c.json({ error: 'Not found' }, 404));
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if (!env.CONTROL_DB) return;
+    ctx.waitUntil(expireProductWorkloads(env.CONTROL_DB.withSession('first-primary'), { limit: 25, cleanupDeadlineSeconds: 300 }));
+  },
+};

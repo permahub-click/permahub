@@ -1,0 +1,56 @@
+---
+import '../styles/global.css';
+import { destinations, type Destination } from '../scripts/navigation';
+interface Props { destination: Destination }
+const { destination } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Permahub workspace: Bucket, Static Sites, Fullstack and AppForge." />
+    <title>{destinations[destination].label} · Permahub</title>
+    <script is:inline>
+      // Theme is a per-browser convenience, never identity or product state.
+      try {
+        const theme = localStorage.getItem('permahub-theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch { /* System appearance remains usable when storage is blocked. */ }
+    </script>
+  </head>
+  <body>
+    <a href="#workspace" class="skip">Skip to workspace</a>
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <a class="brand" href="/overview" data-route="overview">permahub<span class="brand-note">Workspace</span></a>
+      <div class="workspace-context"><span class="utility">Current context</span><strong>Account workspace</strong><span id="workspace-context" class="muted">No signed workspace</span><small>Owner-only v2 access. Legacy public reads remain separate.</small></div>
+      <nav aria-label="Products and workspace">
+        <p class="nav-label">Workspace</p>
+        {Object.entries(destinations).map(([id, item]) => <a href={`/${id}`} data-route={id} class:list={['nav-item', { selected: id === destination }]} aria-current={id === destination ? 'page' : undefined}><span>{item.label}</span>{id === 'buckets' && <small>Git included</small>}</a>)}
+      </nav>
+      <div class="sidebar-bottom"><strong>Public reads. Signed changes.</strong><p>All four products are in Free. Operations depend on configured policy and verified capabilities.</p></div>
+    </aside>
+    <header class="topbar">
+      <button id="navigation-open" class="button quiet mobile-menu" aria-haspopup="dialog" aria-controls="navigation-dialog">Menu</button>
+      <nav aria-label="Breadcrumb"><span class="muted">Workspace</span><span class="slash" aria-hidden="true">/</span><span id="breadcrumb">{destinations[destination].label}</span></nav>
+      <div class="signing-context"><span id="signing-context" class="muted">No signing key</span><button id="identity-open" class="button quiet" aria-haspopup="dialog">Load signing key</button></div>
+    </header>
+    <main id="workspace" tabindex="-1"><div class="content"><slot /></div></main>
+    <dialog id="navigation-dialog" class="navigation-dialog" aria-labelledby="navigation-title">
+      <form method="dialog" class="dialog-actions"><button class="button quiet" autofocus>Close menu</button></form><h2 id="navigation-title">Workspace navigation</h2>
+      <nav aria-label="Mobile products and workspace">{Object.entries(destinations).map(([id, item]) => <a href={`/${id}`} data-route={id} class="nav-item" aria-current={id === destination ? 'page' : undefined}>{item.label}{id === 'buckets' && <small>Git included</small>}</a>)}</nav>
+    </dialog>
+    <dialog id="identity-dialog" aria-labelledby="identity-title" aria-describedby="identity-help">
+      <form method="dialog" class="dialog-actions"><button class="button quiet" autofocus>Close</button></form>
+      <h2 id="identity-title">Signing identity</h2><p id="identity-help">Choose the <code>key.json</code> created by <code>permahub init</code>, not your upload key. The imported Ed25519 key stays in page memory only. Reloading or closing this page clears it. It is not a provider wallet.</p>
+      <form id="identity-import-form" autocomplete="off"><label for="key-file">Identity key file</label><input id="key-file" type="file" accept=".json,application/json" required aria-describedby="identity-help key-status" />
+      <label for="key-passphrase">Encrypted key passphrase (v2 only)</label><input id="key-passphrase" type="password" autocomplete="off" aria-describedby="key-passphrase-help" /><p id="key-passphrase-help" class="muted">CLI encrypted keys are unlocked locally. The passphrase is never sent or stored and is cleared after each import attempt. Legacy v1 files need no passphrase.</p><button id="key-import-submit" class="button primary" type="submit">Load selected key</button></form>
+      <p id="key-status" role="status">No signing key loaded.</p><button id="forget-key" class="button quiet">Forget signing key</button>
+    </dialog>
+    <dialog id="confirmation-dialog" aria-labelledby="confirmation-title" aria-describedby="confirmation-description">
+      <h2 id="confirmation-title">Sign legacy rollback?</h2><p id="confirmation-description"></p><p class="muted">This v1 action moves the active pointer. It does not perform new per-asset verification or guarantee historical content is retrievable.</p>
+      <form method="dialog" class="actions"><button class="button quiet" value="cancel" autofocus>Cancel</button><button class="button primary" value="confirm">Sign rollback</button></form>
+    </dialog>
+    <script>import '../scripts/app';</script>
+  </body>
+</html>

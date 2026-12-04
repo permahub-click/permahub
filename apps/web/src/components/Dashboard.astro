@@ -1,0 +1,65 @@
+---
+import AppShell from './AppShell.astro';
+import ProductWorkspace from './ProductWorkspace.astro';
+import BuildWorkflow from './BuildWorkflow.astro';
+import WorkspaceControls from './WorkspaceControls.astro';
+import { destinations, type Destination } from '../scripts/navigation';
+interface Props { destination: Destination }
+const { destination } = Astro.props;
+---
+<AppShell destination={destination}>
+  <div class="page-heading"><div><p class="eyebrow">Permahub workspace</p><h1 id="page-title">{destinations[destination].label}</h1><p id="page-description">{destinations[destination].description}</p></div><span class="scope-label">Free · signed authorization</span></div>
+  <WorkspaceControls />
+  <details class="section-block"><summary>Explore legacy public owner records</summary>
+  <form id="owner-form" class="panel owner-bar">
+    <label for="owner">Explore owner identity</label><div class="owner-input"><input id="owner" name="owner" type="text" spellcheck="false" autocomplete="off" required pattern="ed25519:[0-9a-f]{64}" aria-describedby="owner-hint" /><button class="button primary" type="submit">Explore owner</button></div>
+    <p id="owner-hint" class="muted">Use the <code>ed25519:…</code> identity from <code>permahub init</code>. Public Git and static records need no signing key. Changing this scope does not grant authorization.</p>
+  </form>
+  </details>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <section data-surface="overview" hidden={destination !== 'overview'} aria-label="Overview">
+    <div class="section-heading"><h2>Your product surfaces</h2><span class="muted">All included in Free</span></div>
+    <ul class="panel product-list">
+      <li><div><h3><a href="/buckets" data-route="buckets">Bucket</a></h3><p>Bucket and repository metadata, generation references and legacy Git exploration.</p></div><span class="muted">Irys Devnet</span></li>
+      <li><div><h3><a href="/sites" data-route="sites">Static Sites</a></h3><p>Site metadata, verified-generation release workflows and legacy site history.</p></div><span class="muted">Irys Devnet</span></li>
+      <li><div><h3><a href="/fullstack" data-route="fullstack">Fullstack</a></h3><p>Service configuration, digest-pinned OCI releases and explicit Preview admission.</p></div><span class="muted">Akash Sandbox Preview</span></li>
+      <li><div><h3><a href="/appforge" data-route="appforge">AppForge</a></h3><p>Application metadata, artifact references, immutable releases and scoped backup requests.</p></div><span class="muted">Metadata and references</span></li>
+    </ul>
+    <section class="panel detail"><h2>Workspace projects</h2><div id="workspace-projects"><p>Connect your account to load authorized project metadata.</p></div></section>
+  </section>
+  <section data-surface="buckets" hidden={destination !== 'buckets'} aria-label="Bucket">
+    <ProductWorkspace kind="bucket" />
+    <div class="section-heading"><h2>Git repositories</h2><span class="muted">Public owner scope</span></div>
+    <div id="repositories" class="panel empty"><h3>Explore a repository</h3><p>Enter an owner identity to read their public repositories, refs, files and history.</p><code>git clone permahub://&lt;owner&gt;/&lt;repo&gt;</code></div>
+    <section id="repo-detail" hidden class="panel detail" aria-labelledby="repo-title"><div class="section-heading"><h2 id="repo-title"></h2><label for="ref-select">Reference<select id="ref-select"></select></label></div><p id="repo-remote" class="mono"></p><p id="repo-state" role="status"></p><div class="repo-columns"><section aria-labelledby="history-title"><h3 id="history-title">Commit history</h3><div id="commits"></div></section><section aria-labelledby="tree-title"><h3 id="tree-title">Files</h3><button id="tree-up" class="button quiet" hidden>Back to root</button><div id="tree"></div><pre id="file-content" tabindex="0" aria-label="File contents" hidden></pre></section></div></section>
+  </section>
+  <section data-surface="sites" hidden={destination !== 'sites'} aria-label="Static Sites">
+    <ProductWorkspace kind="sites" />
+    <BuildWorkflow kind="sites" />
+    <p class="inline-alert">Legacy compatibility view. Records below come from v1; they do not prove Irys Devnet storage, complete asset verification, TLS health or the new renewal policy.</p>
+    <div class="section-heading"><h2>Releases</h2><span class="muted">Activation history</span></div>
+    <div id="deployment-list" class="panel empty"><h3>Inspect static releases</h3><p>Explore an owner to load active pointers and release history. Existing local-output publishing remains available in the CLI.</p><code>permahub deploy ./dist --project my-site</code></div>
+    <section aria-labelledby="bindings-title" class="section-block"><div class="section-heading"><h2 id="bindings-title">Site bindings</h2><span class="muted">Legacy records preserved</span></div><div id="domain-list" class="panel empty"><h3>Inspect existing bindings</h3><p>Explore an owner to read compatible host mappings. Routing and TLS are not independently observed here.</p></div></section>
+    <details class="panel resolver-note"><summary>Manage a legacy manifest binding</summary><p>Compatibility writes use the existing signed v1 binding API. They do not create a v2 Site or prove ownership of external DNS. Existing records and namespace restrictions are preserved.</p>
+      <form id="domain-form" class="link-form"><div class="form-grid"><label>Legacy domain or subdomain<input name="subdomain" required maxlength="253" aria-describedby="binding-help" /></label><label>Manifest transaction ID<input name="manifest" required pattern="(?:[A-Za-z0-9_]|-){43}" /></label><label>Binding mode<select name="mode"><option value="ephemeral">Expiring preview binding</option><option value="permanent">Non-expiring legacy binding</option></select></label><label>TTL in seconds<input name="ttl" type="number" min="60" max="31536000" value="86400" required /></label></div><p id="binding-help" class="muted">TTL applies to expiring bindings. Non-expiring routing is not a promise that content is permanent or retrievable. Signing happens locally; the server enforces ownership and namespace policy.</p><button id="binding-submit" class="button primary" type="submit" disabled aria-describedby="binding-signing-reason">Sign binding update</button><p id="binding-signing-reason" class="muted">Explore an owner and load their matching signing key to update a binding.</p></form>
+    </details>
+  </section>
+  <section data-surface="fullstack" hidden={destination !== 'fullstack'} aria-label="Fullstack">
+    <p class="inline-alert warning">Akash Sandbox · Preview only · Not for Production</p>
+    <ProductWorkspace kind="fullstack" />
+    <BuildWorkflow kind="fullstack" />
+  </section>
+  <section data-surface="appforge" hidden={destination !== 'appforge'} aria-label="AppForge">
+    <ProductWorkspace kind="appforge" />
+    <section class="panel detail"><h3>Fullstack association</h3><p class="muted">Only a supported, verified OCI reference can request the normal authorized Sandbox Preview pipeline. Its exact release and digest must remain linked; a manifest is not executable code or proof its referenced bytes exist.</p><a href="/fullstack" data-route="fullstack">Inspect Fullstack requirements</a></section>
+  </section>
+  <section data-surface="usage" hidden={destination !== 'usage'} aria-label="Usage">
+    <div class="section-heading"><h2>Account usage and reservations</h2><button id="usage-refresh" class="button quiet">Refresh usage</button></div><p class="muted">Storage and compute meters remain separate. Unconfigured limits and unobserved counters are unknown, never zero or unlimited.</p><div id="usage-records" class="panel detail">Connect your account to query usage.</div><button id="usage-more" class="button quiet" hidden>Load more meters</button>
+  </section>
+  <section data-surface="activity" hidden={destination !== 'activity'} aria-label="Activity"><div class="section-heading"><h2>Account activity</h2><button id="activity-refresh" class="button quiet">Refresh activity</button></div><p class="muted">Account-wide audit history. Accepted requests are distinct from verified external effects.</p><div id="activity-records" class="panel detail">Connect your account to query activity.</div><button id="activity-more" class="button quiet" hidden>Load more activity</button><section class="section-block"><div class="section-heading"><h2>Operations</h2><button id="operations-refresh" class="button quiet">Refresh operations</button></div><div id="operations-records" class="panel detail">Connect your account to query operations.</div><button id="operations-more" class="button quiet" hidden>Load more operations</button><div id="operation-detail" class="panel detail" hidden></div></section></section>
+  <section data-surface="settings" hidden={destination !== 'settings'} aria-label="Settings">
+    <section class="panel detail"><h2>Appearance</h2><label for="theme-select">Color theme</label><select id="theme-select" aria-describedby="theme-help"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select><p id="theme-help" class="muted">System follows your device. Only this preference is stored in this browser when storage is available.</p><p id="theme-status" role="status"></p></section>
+    <section class="panel detail"><h2>Identity and authorization</h2><p id="settings-key-context">No signing key loaded.</p><button class="button quiet" id="settings-identity-open" aria-haspopup="dialog">Manage signing key</button><p class="muted">Connect or claim your account above to authorize owner-only workspace actions. Provider wallets remain separate. Recovery is policy dependent; keep your identity file safe.</p></section>
+  </section>
+  <footer><span>Signed account data is private. Legacy owner reads remain public.</span><span>Bucket · Static Sites · Fullstack · AppForge</span></footer>
+</AppShell>
