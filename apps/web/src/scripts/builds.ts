@@ -1,6 +1,7 @@
 import { integer, opaqueId } from '@permahub/shared/contracts/v2';
 import { getWorkspaceScope, refreshWorkspaceProjects, workspaceCommand } from './workspace';
 import { record, V2Error, type Row } from './v2-api';
+import { displayLogPage } from './log-viewer';
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') => {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -63,6 +64,17 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-build-workflow]
               el('summary', `${String(item.id)} · ${String(item.state ?? 'metadata recorded')}`),
               el('pre', JSON.stringify(item, null, 2)),
             );
+            if (kind === 'builds') {
+              const choose = el('button', 'Select this build', 'button quiet');
+              choose.type = 'button';
+              choose.addEventListener('click', () => {
+                root.querySelectorAll<HTMLInputElement>('[name=build_id]').forEach(input => { input.value = String(item.id); });
+                const version = root.querySelector<HTMLInputElement>('[data-build-command=cancel] [name=expected_version]');
+                if (version) version.value = String(item.version);
+                feedback.textContent = 'Build selected for logs or cancellation.';
+              });
+              details.append(choose);
+            }
             section.append(details);
           }
         };
@@ -114,17 +126,26 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-build-workflow]
         feedback.dataset.error = 'false';
         try {
           if (command === 'logs') {
+            const logs = find('[data-build-logs]');
+            logs.hidden = false;
+            logs.textContent = '';
+            let cursor: string | null = null;
+            const seen = new Set<string>();
+            do {
             const result = await context.client.request(
               `/api/v2/builds/${opaqueId(value('build_id'))}/logs/query`,
               'builds.logs.query',
-              { cursor: null },
+              { cursor },
               read.signal,
             );
             if (context.generation !== getWorkspaceScope()?.generation) return;
-            const logs = find('[data-build-logs]');
-            logs.hidden = false;
-            logs.textContent = JSON.stringify(result, null, 2);
-            feedback.textContent = 'Authorized build log response loaded. This does not report runtime state.';
+            const page = displayLogPage(result);
+            logs.textContent = `${logs.textContent}\n${page.text}`.slice(-64000);
+            cursor = page.nextCursor;
+            if (cursor && seen.has(cursor)) throw new Error('Repeated log cursor; refresh logs.');
+            if (cursor) seen.add(cursor);
+            } while (cursor && seen.size < 10 && !read.signal.aborted);
+            feedback.textContent = cursor ? 'Log page limit reached. Display retains the latest bounded output.' : 'Authorized build logs loaded with common secrets redacted. Review before sharing. Runtime log transport is unavailable.';
             return;
           }
           let path: string,
