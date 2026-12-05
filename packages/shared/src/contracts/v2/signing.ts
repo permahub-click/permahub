@@ -23,7 +23,7 @@ function jsonObject(value: unknown): Record<string, unknown> {
 }
 export const parseV2Envelope = strictObject({
   version: literal(2), method: literal('POST'), path: (v: unknown) => exactPath(text(/^.+$/, 1024)(v)),
-  action: text(/^(?:legacy_alias_write|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+)$/, 128), environment,
+  action: text(/^(?:legacy_alias_write|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)$/, 128), environment,
   account_id: opaqueId, key_id: opaqueId, public_key: publicHex, timestamp: integer, nonce,
   payload: jsonObject, payload_sha256: publicHex, signature: signatureHex,
 });

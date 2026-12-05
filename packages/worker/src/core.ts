@@ -1,7 +1,7 @@
 import { GATEWAY, TX_RE, DIRECT_LIMIT, reconstruct, encoder, hex, type ObjectMapping, type PathManifest, SHA1_RE, parseTree } from '@permahub/shared';
 import type { StorageRenewalPort } from './modules/products/reconciliation';
 import type { OutboxEvent } from './modules/control-plane/delivery';
-export interface Env { STORAGE_RENEWAL?: StorageRenewalPort; OUTBOX_EVENTS?: { send(event: OutboxEvent): Promise<void> }; WORKLOAD_CREDENTIALS?: { revoke(input: { accountId: string; workloadId: string; generation: number }): Promise<void> }; ENABLE_V2_IRYS_WRITE?: string; PERMAHUB_ENV?: string; ALLOW_LEGACY_FALLBACK?: string; IRYS_DEVNET_GATEWAY?: string; CONTROL_DB?: D1Database; CONTROL_ENVIRONMENT?: 'local' | 'sandbox' | 'production'; PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
+export interface Env { STORAGE_RENEWAL?: StorageRenewalPort; OUTBOX_EVENTS?: { send(event: OutboxEvent): Promise<void> }; WORKLOAD_CREDENTIALS?: { revoke(input: { accountId: string; workloadId: string; generation: number }): Promise<void> }; ENABLE_V2_IRYS_WRITE?: string; PERMAHUB_ENV?: string; ALLOW_LEGACY_FALLBACK?: string; IRYS_DEVNET_GATEWAY?: string; IRYS_DEVNET_URL?: string; IRYS_DEVNET_API_KEY?: string; RECOVERY_ADMIN_PUBLIC_KEY?: string; CONTROL_DB?: D1Database; CONTROL_ENVIRONMENT?: 'local' | 'sandbox' | 'production'; PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
 export class DurableKV {
   private queues = new Map<string, Promise<void>>();
   constructor(private ctx: DurableObjectState, private env: Env) { ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS kv_writes (key TEXT PRIMARY KEY, written INTEGER NOT NULL)'); }

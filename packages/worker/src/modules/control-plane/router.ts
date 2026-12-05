@@ -9,6 +9,7 @@ import {
   type ControlContext,
 } from './commands';
 import { claimAccount, changeKey, createProject, createWorkspace, revokeKey } from './identity';
+import { cancelRecovery, configureRecovery, finalizeRecovery, requestRecovery, reviewRecovery } from './recovery';
 export const v2Router = new Hono<{ Bindings: Env }>();
 v2Router.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store');
@@ -85,6 +86,36 @@ command('/accounts/:id/keys/rotate', 'keys.rotate', async (ctx) => {
 command('/accounts/:id/keys/revoke', 'keys.revoke', async (ctx) => {
   requireAccountPath(ctx);
   return revokeKey(ctx);
+});
+v2Router.post('/accounts/:id/recovery/configure', async (c) => {
+  const path = new URL(c.req.url).pathname;
+  const ctx = await authenticateRequest(c.env, await c.req.json(), path, 'accounts.recovery.configure');
+  requireAccountPath(ctx);
+  const result = await configureRecovery(ctx, c.req.param('id'));
+  const bookmark = ctx.db.getBookmark();
+  if (bookmark) c.header('X-D1-Bookmark', bookmark);
+  return c.json(result, result.status === 'accepted' ? 202 : 201);
+});
+v2Router.post('/accounts/:id/recovery/cancel', async (c) => {
+  const path = new URL(c.req.url).pathname;
+  const ctx = await authenticateRequest(c.env, await c.req.json(), path, 'accounts.recovery.cancel');
+  requireAccountPath(ctx);
+  const result = await cancelRecovery(ctx, c.req.param('id'));
+  const bookmark = ctx.db.getBookmark();
+  if (bookmark) c.header('X-D1-Bookmark', bookmark);
+  return c.json(result, result.status === 'accepted' ? 202 : 201);
+});
+v2Router.post('/accounts/:id/recovery/request', async (c) => {
+  const result = await requestRecovery(c.env, await c.req.json(), c.req.param('id'));
+  return c.json(result, result.status === 'accepted' ? 202 : 201);
+});
+v2Router.post('/accounts/:id/recovery/finalize', async (c) => {
+  const result = await finalizeRecovery(c.env, await c.req.json(), c.req.param('id'));
+  return c.json(result, result.status === 'accepted' ? 202 : 201);
+});
+v2Router.post('/accounts/:id/recovery/admin-review', async (c) => {
+  const result = await reviewRecovery(c.env, await c.req.json(), c.req.param('id'));
+  return c.json(result, result.status === 'accepted' ? 202 : 201);
 });
 function requireAccountPath(ctx: ControlContext) {
   if (ctx.envelope.path.split('/')[4] !== ctx.envelope.account_id)
