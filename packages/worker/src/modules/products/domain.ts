@@ -18,6 +18,7 @@ import {
 } from '../control-plane/commands';
 import * as C from './contracts';
 import { readbackEvidenceStatements, type ReadbackSummary } from './readback';
+import { productCountQuota, repositoryCountQuota } from './quota';
 
 type Kind = 'bucket' | 'site' | 'service' | 'forge_app';
 type Content = ReturnType<typeof C.content>;
@@ -196,6 +197,7 @@ export async function createProduct(ctx: ControlContext, kind: Kind) {
       resourceId: id,
       resourceVersion: 1,
       guards: [
+        ...(kind === 'bucket' ? [] : [productCountQuota(ctx, p.project_id, kind)]),
         guard(
           'project-owner',
           "EXISTS(SELECT 1 FROM projects WHERE id=? AND account_id=? AND kind=? AND status='active')",
@@ -229,7 +231,11 @@ export async function createRepo(ctx: ControlContext, id: string) {
     return {
       resourceId: repo,
       resourceVersion: 1,
-      guards: [ownerGuard(ctx, id, 'bucket'), versionGuard(ctx, id, p.expected_version)],
+      guards: [
+        ownerGuard(ctx, id, 'bucket'),
+        versionGuard(ctx, id, p.expected_version),
+        repositoryCountQuota(ctx, id),
+      ],
       statements: [
         ...cas(ctx, id, p.expected_version, commandId),
         ctx.db

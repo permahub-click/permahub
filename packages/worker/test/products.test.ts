@@ -60,6 +60,23 @@ async function setupActiveSite(app: App, seed: string) {
 async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
 
 describe('four products actual D1 persistence',()=>{
+ it('enforces the free-v1 workspace and product-kind caps with numeric 429 responses', async () => {
+  const app = makeApp(), f = await setup('sites', app, '4f');
+  let projectVersion = 2; // setup creates the first Site and advances its project once.
+  for (let i = 2; i <= 5; i++) {
+   const response = await post(app, f.k, '/sites', 'sites.create', {
+    ...fields(projectVersion), project_id: f.project, name: 'Site ' + i,
+   });
+   await result(response);
+   projectVersion++;
+  }
+  const overSite = await post(app, f.k, '/sites', 'sites.create', {
+   ...fields(projectVersion), project_id: f.project, name: 'Site 6',
+  });
+  expect(overSite.status).toBe(429);
+  expect(await overSite.json()).toMatchObject({ error: { code: 'QUOTA_EXCEEDED', message: 'Free-v1 site per workspace quota exceeded (limit 5).' } });
+  expect(await db.prepare('SELECT COUNT(*) AS n FROM product_resources WHERE project_id=? AND kind=?').bind(f.project, 'site').first()).toMatchObject({ n: 5 });
+ });
  it('N7 explicitly rejects unbind for a channel without an assigned hostname', async () => {
   const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
   const before = await count('commands');

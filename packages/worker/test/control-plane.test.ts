@@ -30,6 +30,23 @@ describe('v2 actual D1 foundation',()=>{
    expect(await count('commands')).toBe(1);expect(await count('audit_events')).toBe(1);expect(await count('outbox')).toBe(1);
    const stranger=await key('14');expect((await request(stranger,e.path,e.action,{...payload,legacy_owner:`ed25519:${k.public_key}`})).status).toBe(403);
  });
+ it('limits free-v1 workspaces and projects before command admission with numeric 429 details',async()=>{
+   const k=await key('52'),claimed=await claim(k);
+   for(const [id,name] of [['workspace-2','Workspace 2'],['workspace-3','Workspace 3']]){
+     const response=await request(k,'/api/v2/workspaces','workspaces.create',{idempotency_key:id,expected_version:0,name});
+     expect(response.status,await response.clone().text()).toBe(201);
+   }
+   const overWorkspace=await request(k,'/api/v2/workspaces','workspaces.create',{idempotency_key:'workspace-4',expected_version:0,name:'Workspace 4'});
+   expect(overWorkspace.status).toBe(429);
+   expect(await overWorkspace.json()).toMatchObject({error:{code:'QUOTA_EXCEEDED',message:'Free-v1 workspace quota exceeded (limit 3).'}});
+   for(let n=1;n<=10;n++){
+     const response=await request(k,'/api/v2/projects','projects.create',{idempotency_key:'project-'+n,expected_version:n,workspace_id:claimed.resource_id,slug:'project-'+n,kind:'bucket'});
+     expect(response.status,await response.clone().text()).toBe(201);
+   }
+   const overProject=await request(k,'/api/v2/projects','projects.create',{idempotency_key:'project-11',expected_version:11,workspace_id:claimed.resource_id,slug:'project-11',kind:'bucket'});
+   expect(overProject.status).toBe(429);
+   expect(await overProject.json()).toMatchObject({error:{code:'QUOTA_EXCEEDED',message:'Free-v1 project per workspace quota exceeded (limit 10).'}});
+ });
  it('requires signatures for queries and hides cross-tenant rows and operation IDs',async()=>{
    const a=await key('15'),b=await key('16'),ca=await claim(a);await claim(b);
    expect((await SELF.fetch('https://api.permahub.click/api/v2/projects/query')).status).toBe(404);

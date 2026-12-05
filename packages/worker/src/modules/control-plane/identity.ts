@@ -9,6 +9,7 @@ import {
 } from '@permahub/shared/contracts/v2';
 import { ControlError, changedOne, executeDomainCommand, type ControlContext, type SqlGuard } from './commands';
 import type { Env } from '../../core';
+import { projectCountQuota, workspaceCountQuota } from '../products/quota';
 export async function claimAccount(ctx: ControlContext) {
   const e = ctx.envelope,
     p = claimAccountPayload(e.payload);
@@ -63,6 +64,7 @@ export async function createWorkspace(ctx: ControlContext) {
     return {
       resourceId: id,
       resourceVersion: 1,
+      guards: [workspaceCountQuota(ctx, ctx.envelope.account_id)],
       statements: [
         ctx.db
           .prepare("INSERT INTO workspaces VALUES(?,?,?,'active',1,?)")
@@ -80,6 +82,7 @@ export async function createProject(ctx: ControlContext) {
       resourceId: id,
       resourceVersion: 1,
       guards: [
+        projectCountQuota(ctx, p.workspace_id),
         {
           name: 'workspace-owner',
           predicate: "EXISTS(SELECT 1 FROM workspaces WHERE account_id=? AND id=? AND status='active')",
