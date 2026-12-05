@@ -46,7 +46,9 @@ export function createRuntimeStorageRenewalPort(
 
     async prepare({ id, resourceId, manifestSha256 }) {
       const rows = await db
-        .prepare('SELECT path, locator, content_sha256 AS sha256, size FROM product_generation_contents WHERE generation_id=? ORDER BY path')
+        .prepare(
+          'SELECT path, locator, content_sha256 AS sha256, size FROM product_generation_contents WHERE generation_id=? ORDER BY path',
+        )
         .bind(id)
         .all<StorageRenewalContent>();
 

@@ -507,11 +507,13 @@ export async function cancelBuild(ctx: ControlContext, buildId: string) {
           outcome: 'already_terminated',
         },
         eventType: 'build.cancel.already_terminated',
-        guards: [guard(
-          'build-terminal-version',
-          'EXISTS(SELECT 1 FROM source_builds WHERE id=? AND account_id=? AND version=? AND state=?)',
-          [buildId, ctx.envelope.account_id, p.expected_version, row.state],
-        )],
+        guards: [
+          guard(
+            'build-terminal-version',
+            'EXISTS(SELECT 1 FROM source_builds WHERE id=? AND account_id=? AND version=? AND state=?)',
+            [buildId, ctx.envelope.account_id, p.expected_version, row.state],
+          ),
+        ],
       };
     return {
       resourceId: buildId,

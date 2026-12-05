@@ -80,10 +80,16 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-build-workflow]
               details.append(choose);
             }
             if (kind === 'sources' || kind === 'build-configs') {
-              const choose = el('button', kind === 'sources' ? 'Use this source' : 'Use this configuration', 'button quiet');
+              const choose = el(
+                'button',
+                kind === 'sources' ? 'Use this source' : 'Use this configuration',
+                'button quiet',
+              );
               choose.type = 'button';
               choose.addEventListener('click', () => {
-                const field = find<HTMLInputElement>(kind === 'sources' ? '[name=source_snapshot_id]' : '[name=config_id]');
+                const field = find<HTMLInputElement>(
+                  kind === 'sources' ? '[name=source_snapshot_id]' : '[name=config_id]',
+                );
                 field.value = String(item.id);
                 feedback.textContent = 'Build input selected.';
               });

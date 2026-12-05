@@ -219,7 +219,10 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
       throw new ControlError('QUOTA_EXCEEDED', 429, 'Free-v1 log rate exceeded (limit 102400 bytes per second).');
     const bookmark = ctx.db.getBookmark();
     if (bookmark) c.header('X-D1-Bookmark', bookmark);
-    return c.json({ ...page, retention_until: new Date(Math.min(Date.parse(page.retention_until), maxRetentionAt)).toISOString() });
+    return c.json({
+      ...page,
+      retention_until: new Date(Math.min(Date.parse(page.retention_until), maxRetentionAt)).toISOString(),
+    });
   });
   return router;
 }

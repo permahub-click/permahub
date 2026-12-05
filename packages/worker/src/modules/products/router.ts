@@ -266,9 +266,7 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
   );
   command('/bucket/:id/renew', 'bucket.renew', (ctx, id) => D.unavailableStorageCommand(ctx, id, 'bucket'));
   command('/sites/:id/renew', 'sites.renew', (ctx, id) => D.unavailableStorageCommand(ctx, id, 'site'));
-  command('/appforge/releases/:id/backup', 'appforge.backup', (ctx, id, ports) =>
-    D.backupForge(ctx, id, ports),
-  );
+  command('/appforge/releases/:id/backup', 'appforge.backup', (ctx, id, ports) => D.backupForge(ctx, id, ports));
   for (const q of queries)
     router.post(q.path, async (c) => {
       const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, q.action),

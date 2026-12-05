@@ -18,7 +18,13 @@ import {
 } from '../control-plane/commands';
 import * as C from './contracts';
 import { readbackEvidenceStatements, type ReadbackSummary } from './readback';
-import { generationStorageGuards, previewEscrowGuard, previewQuotaGuards, productCountQuota, repositoryCountQuota } from './quota';
+import {
+  generationStorageGuards,
+  previewEscrowGuard,
+  previewQuotaGuards,
+  productCountQuota,
+  repositoryCountQuota,
+} from './quota';
 
 type Kind = 'bucket' | 'site' | 'service' | 'forge_app';
 type Content = ReturnType<typeof C.content>;
@@ -101,11 +107,23 @@ export interface ProductPorts {
    * references are sent; no artifact bytes or caller-selected destination. */
   backupReservationSeconds?: number;
   backupForge?: (input: {
-    accountId: string; releaseId: string; operationId: string; mode: 'publish' | 'reconcile';
-    network: 'irys-devnet'; scope: 'metadata-manifest-references';
-    document: string; contentSha256: string; verificationEvidenceRef: string;
-  }) => Promise<{ network: 'irys-devnet'; locator: string; contentSha256: string;
-    size: number; evidenceRef: string; verifiedAt: number } | null>;
+    accountId: string;
+    releaseId: string;
+    operationId: string;
+    mode: 'publish' | 'reconcile';
+    network: 'irys-devnet';
+    scope: 'metadata-manifest-references';
+    document: string;
+    contentSha256: string;
+    verificationEvidenceRef: string;
+  }) => Promise<{
+    network: 'irys-devnet';
+    locator: string;
+    contentSha256: string;
+    size: number;
+    evidenceRef: string;
+    verifiedAt: number;
+  } | null>;
   admitPreview?: (
     ctx: ControlContext,
     intent: PreviewIntent,
@@ -231,11 +249,7 @@ export async function createRepo(ctx: ControlContext, id: string) {
     return {
       resourceId: repo,
       resourceVersion: 1,
-      guards: [
-        ownerGuard(ctx, id, 'bucket'),
-        versionGuard(ctx, id, p.expected_version),
-        repositoryCountQuota(ctx, id),
-      ],
+      guards: [ownerGuard(ctx, id, 'bucket'), versionGuard(ctx, id, p.expected_version), repositoryCountQuota(ctx, id)],
       statements: [
         ...cas(ctx, id, p.expected_version, commandId),
         ctx.db
@@ -254,8 +268,11 @@ export async function createGeneration(ctx: ControlContext, id: string, kind: Ki
     const gen = crypto.randomUUID(),
       scope = kind === 'bucket' ? 'objects' : kind === 'site' ? 'site-assets' : 'metadata-manifest-references';
     const bytes = p.contents.reduce((total, content) => total + content.size, 0);
-    const guards = [ownerGuard(ctx, id, kind), versionGuard(ctx, id, p.expected_version),
-      ...generationStorageGuards(ctx.envelope.account_id, id, bytes)];
+    const guards = [
+      ownerGuard(ctx, id, kind),
+      versionGuard(ctx, id, p.expected_version),
+      ...generationStorageGuards(ctx.envelope.account_id, id, bytes),
+    ];
     if (p.predecessor_id)
       guards.push(
         guard(
@@ -597,8 +614,10 @@ export async function createSiteBinding(ctx: ControlContext, id: string, env: En
     ctx,
     p,
     async (commandId) => {
-      const channel = await ctx.db.prepare('SELECT fqdn FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=?')
-        .bind(id, ctx.envelope.account_id, branch, p.expected_version).first<{ fqdn: string | null }>();
+      const channel = await ctx.db
+        .prepare('SELECT fqdn FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=?')
+        .bind(id, ctx.envelope.account_id, branch, p.expected_version)
+        .first<{ fqdn: string | null }>();
       const previous = channel?.fqdn ?? null;
       const detail = previous !== null && previous !== p.fqdn ? { released_fqdn: previous } : undefined;
       const where = 'site_id=? AND account_id=? AND branch=? AND version=? AND fqdn IS ?';
@@ -608,9 +627,14 @@ export async function createSiteBinding(ctx: ControlContext, id: string, env: En
         resourceVersion: p.expected_version + 1,
         resultDetails: detail,
         auditDetail: detail,
-        guards: [ownerGuard(ctx, id, 'site'), guard('site-binding-version', `EXISTS(SELECT 1 FROM site_channels WHERE ${where})`, values)],
+        guards: [
+          ownerGuard(ctx, id, 'site'),
+          guard('site-binding-version', `EXISTS(SELECT 1 FROM site_channels WHERE ${where})`, values),
+        ],
         statements: [
-          ctx.db.prepare(`UPDATE site_channels SET fqdn=?,route_state='active',version=version+1 WHERE ${where}`).bind(p.fqdn, ...values),
+          ctx.db
+            .prepare(`UPDATE site_channels SET fqdn=?,route_state='active',version=version+1 WHERE ${where}`)
+            .bind(p.fqdn, ...values),
           changedOne(ctx, commandId, 'site-binding-cas'),
         ],
       };
@@ -749,7 +773,9 @@ async function admission(ctx: ControlContext, ports: ProductPorts, intent: Previ
   )
     throw unavailable('Trusted Preview admission did not supply bounded policy guards and reservations');
   const escrowWindow = new Date().toISOString().slice(0, 7);
-  const escrow = a.reservations.find((r) => r.meter === 'preview_escrow_uakt' && r.window === escrowWindow && r.creditKind === 'COMPUTE_CREDIT');
+  const escrow = a.reservations.find(
+    (r) => r.meter === 'preview_escrow_uakt' && r.window === escrowWindow && r.creditKind === 'COMPUTE_CREDIT',
+  );
   if (!escrow || escrow.amount <= 0)
     throw unavailable('Trusted Preview admission must quote monthly escrow in integer uAKT units');
   a.guards.push(previewEscrowGuard(ctx.envelope.account_id, escrowWindow, escrow.amount));
@@ -776,7 +802,12 @@ export async function createWorkload(ctx: ControlContext, id: string, run: boole
       resourceId: workload,
       resourceVersion: 1,
       status: run ? 'accepted' : 'succeeded',
-      guards: [ownerGuard(ctx, id, 'service'), versionGuard(ctx, id, p.expected_version), ...(a ? previewQuotaGuards(ctx.envelope.account_id, p.expires_at) : []), ...(a?.guards ?? [])],
+      guards: [
+        ownerGuard(ctx, id, 'service'),
+        versionGuard(ctx, id, p.expected_version),
+        ...(a ? previewQuotaGuards(ctx.envelope.account_id, p.expires_at) : []),
+        ...(a?.guards ?? []),
+      ],
       reservations: a?.reservations,
       statements: [
         ...cas(ctx, id, p.expected_version, commandId),
@@ -1029,27 +1060,68 @@ export async function backupForge(ctx: ControlContext, id: string, ports: Produc
   return executeDomainCommand(ctx, p, async (commandId) => {
     if (p.expected_version !== 1) throw new ControlError('VERSION_CONFLICT', 409, 'Immutable release version is 1');
     const r = await forgeRelease(ctx, id);
-    const policy = await ctx.db.prepare(
-      "SELECT version FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND credit_kind='STORAGE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL",
-    ).bind(ctx.envelope.account_id).first<{ version: number }>();
-    if (!policy) throw new ControlError('POLICY_UNCONFIGURED', 503, 'Approved bounded Irys Devnet storage policy is not configured');
+    const policy = await ctx.db
+      .prepare(
+        "SELECT version FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND credit_kind='STORAGE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL",
+      )
+      .bind(ctx.envelope.account_id)
+      .first<{ version: number }>();
+    if (!policy)
+      throw new ControlError(
+        'POLICY_UNCONFIGURED',
+        503,
+        'Approved bounded Irys Devnet storage policy is not configured',
+      );
     if (!ports.backupForge) throw unavailable('Trusted scoped Irys Devnet backup publisher is not configured');
     const verified = await forgeEvidence(ctx, r, ports);
-    const document = canonicalize({ schema_version: 1, scope: 'metadata-manifest-references',
-      account_id: ctx.envelope.account_id, release_id: id,
-      metadata: C.metadata(JSON.parse(r.metadata_json)), manifest: C.manifest(JSON.parse(r.manifest_json)) });
+    const document = canonicalize({
+      schema_version: 1,
+      scope: 'metadata-manifest-references',
+      account_id: ctx.envelope.account_id,
+      release_id: id,
+      metadata: C.metadata(JSON.parse(r.metadata_json)),
+      manifest: C.manifest(JSON.parse(r.manifest_json)),
+    });
     const contentSha256 = await sha256(new TextEncoder().encode(document));
     const size = new TextEncoder().encode(document).length;
     if (!Number.isSafeInteger(ports.backupReservationSeconds) || ports.backupReservationSeconds! <= 0)
       throw unavailable('Approved bounded backup reservation duration is not configured');
     const deadline = now() + ports.backupReservationSeconds!;
-    return { resourceId: id, resourceVersion: 1, status: 'accepted', eventType: 'appforge.backup', guards: [
-      guard('forge-backup-owner', 'EXISTS(SELECT 1 FROM forge_releases WHERE id=? AND account_id=? AND manifest_sha256=?)', [id, ctx.envelope.account_id, r.manifest_sha256]),
-      guard('forge-backup-policy', "EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND version=? AND approved_by IS NOT NULL AND approved_at IS NOT NULL)", [ctx.envelope.account_id, policy.version]),
-    ], reservations: [{ meter: 'storage_bytes', window: 'irys-devnet', amount: size, creditKind: 'STORAGE_CREDIT', expiresAt: deadline }],
-    statements: [forgeVerificationStatement(ctx, id, verified), ctx.db.prepare(
-      "INSERT INTO forge_backup_jobs(command_id,release_id,account_id,document,content_sha256,size,verification_ref,phase,version) VALUES(?,?,?,?,?,?,?,'prepared',1)",
-    ).bind(commandId, id, ctx.envelope.account_id, document, contentSha256, size, verified.evidenceRef)] };
+    return {
+      resourceId: id,
+      resourceVersion: 1,
+      status: 'accepted',
+      eventType: 'appforge.backup',
+      guards: [
+        guard(
+          'forge-backup-owner',
+          'EXISTS(SELECT 1 FROM forge_releases WHERE id=? AND account_id=? AND manifest_sha256=?)',
+          [id, ctx.envelope.account_id, r.manifest_sha256],
+        ),
+        guard(
+          'forge-backup-policy',
+          "EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND version=? AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",
+          [ctx.envelope.account_id, policy.version],
+        ),
+      ],
+      reservations: [
+        {
+          meter: 'storage_bytes',
+          window: 'irys-devnet',
+          amount: size,
+          creditKind: 'STORAGE_CREDIT',
+          expiresAt: deadline,
+        },
+      ],
+      statements: [
+        forgeVerificationStatement(ctx, id, verified),
+        ctx.db
+          .prepare(
+            "INSERT INTO forge_backup_jobs(command_id,release_id,account_id,document,content_sha256,size,verification_ref,phase,version) VALUES(?,?,?,?,?,?,?,'prepared',1)",
+          )
+          .bind(commandId, id, ctx.envelope.account_id, document, contentSha256, size, verified.evidenceRef),
+      ],
+    };
   });
 }
 export async function deployForgePreview(ctx: ControlContext, id: string, ports: ProductPorts) {

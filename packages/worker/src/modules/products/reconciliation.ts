@@ -10,7 +10,7 @@ import {
   enumeration,
   type CommandResult,
 } from '@permahub/shared/contracts/v2';
-import { ControlError } from '../control-plane/commands';
+import { ControlError, prepareAccountReservation, settleReservation, type SqlValue } from '../control-plane/commands';
 import { positive, content } from './contracts';
 
 const externalId = text(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/, 256);
@@ -95,13 +95,7 @@ async function originCommand(db: D1DatabaseSession, w: WorkloadRow): Promise<Ori
     throw new ControlError('DEPENDENCY_UNAVAILABLE', 503, 'Workload has no authoritative originating operation', true);
   return c;
 }
-function assertion(
-  db: D1DatabaseSession,
-  id: string,
-  name: string,
-  predicate: string,
-  values: (string | number | null)[],
-) {
+function assertion(db: D1DatabaseSession, id: string, name: string, predicate: string, values: SqlValue[]) {
   return db
     .prepare(`INSERT INTO command_guards VALUES(?,?,CASE WHEN (${predicate}) THEN 1 ELSE 0 END)`)
     .bind(id, name, ...values);
@@ -390,83 +384,321 @@ export async function expireProductWorkloads(
   return result;
 }
 
-export interface StorageRenewalContent { path: string; locator: string; sha256: string; size: number }
+export interface StorageRenewalContent {
+  path: string;
+  locator: string;
+  sha256: string;
+  size: number;
+}
 export interface StorageRenewalPort {
   network: 'irys-devnet';
-  prepare: (input: { id: string; resourceId: string; manifestSha256: string }) => Promise<{ manifestSha256: string; contents: StorageRenewalContent[] }>;
-  writeReceipt: (input: { generationId: string; manifestSha256: string; contents: StorageRenewalContent[] }) => Promise<{ receiptRef: string }>;
+  prepare: (input: {
+    id: string;
+    resourceId: string;
+    manifestSha256: string;
+  }) => Promise<{ manifestSha256: string; contents: StorageRenewalContent[] }>;
+  writeReceipt: (input: {
+    generationId: string;
+    manifestSha256: string;
+    contents: StorageRenewalContent[];
+  }) => Promise<{ receiptRef: string }>;
   readback: (input: { receiptRef: string; contents: StorageRenewalContent[] }) => Promise<{ evidenceRef: string }>;
   verify: (input: { receiptRef: string; evidenceRef: string; manifestSha256: string }) => Promise<void>;
 }
 /** Uncertain publication is held for explicit reconciliation, never resubmitted.
  * The port owns separately approved publication authority; no signer lives here. */
-export async function renewStorageGenerations(db: D1DatabaseSession, port: StorageRenewalPort, options: { owner: string; now?: number; limit?: number }) {
+export async function renewStorageGenerations(
+  db: D1DatabaseSession,
+  port: StorageRenewalPort,
+  options: { owner: string; now?: number; limit?: number },
+) {
   if (port.network !== 'irys-devnet') throw new ControlError('NETWORK_DISABLED', 403, 'Irys Devnet required');
-  const now = integer(options.now ?? seconds()), limit = options.limit ?? 25;
-  if (!options.owner || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ControlError('INVALID_ARGUMENT',400,'Bounded renewal poll required');
+  const now = integer(options.now ?? seconds()),
+    limit = options.limit ?? 25;
+  if (!options.owner || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+    throw new ControlError('INVALID_ARGUMENT', 400, 'Bounded renewal poll required');
   // One bounded scan covers resource pointers and active Site release pointers.
-  const due = await db.prepare("SELECT g.*,a.version AS pointer_version,0 AS is_site FROM product_generations g JOIN product_active_generations a ON a.generation_id=g.id AND a.resource_id=g.resource_id WHERE g.state='verified' AND g.prepare_due_at<=? AND NOT EXISTS(SELECT 1 FROM storage_renewal_jobs j WHERE j.source_generation_id=g.id) UNION SELECT g.*,0 AS pointer_version,1 AS is_site FROM site_channels c JOIN site_releases r ON r.id=c.active_release_id AND r.site_id=c.site_id AND r.account_id=c.account_id LEFT JOIN site_release_active_generations a ON a.release_id=r.id JOIN product_generations g ON g.id=COALESCE(a.generation_id,r.generation_id) AND g.resource_id=r.site_id AND g.account_id=r.account_id WHERE c.route_state='active' AND g.state='verified' AND g.content_scope='site-assets' AND (g.prepare_due_at<=? OR g.cycle_due_at<=?) AND NOT EXISTS(SELECT 1 FROM storage_renewal_jobs j WHERE j.source_generation_id=g.id) ORDER BY prepare_due_at,id LIMIT ?")
-    .bind(now,now,now,limit).all<{ id:string; account_id:string; resource_id:string; content_scope:string; manifest_sha256:string; pointer_version:number; is_site:number }>();
+  const due = await db
+    .prepare(
+      "SELECT g.*,a.version AS pointer_version,0 AS is_site FROM product_generations g JOIN product_active_generations a ON a.generation_id=g.id AND a.resource_id=g.resource_id WHERE g.state='verified' AND g.prepare_due_at<=? AND NOT EXISTS(SELECT 1 FROM storage_renewal_jobs j WHERE j.source_generation_id=g.id) UNION SELECT g.*,0 AS pointer_version,1 AS is_site FROM site_channels c JOIN site_releases r ON r.id=c.active_release_id AND r.site_id=c.site_id AND r.account_id=c.account_id LEFT JOIN site_release_active_generations a ON a.release_id=r.id JOIN product_generations g ON g.id=COALESCE(a.generation_id,r.generation_id) AND g.resource_id=r.site_id AND g.account_id=r.account_id WHERE c.route_state='active' AND g.state='verified' AND g.content_scope='site-assets' AND (g.prepare_due_at<=? OR g.cycle_due_at<=?) AND NOT EXISTS(SELECT 1 FROM storage_renewal_jobs j WHERE j.source_generation_id=g.id) ORDER BY prepare_due_at,id LIMIT ?",
+    )
+    .bind(now, now, now, limit)
+    .all<{
+      id: string;
+      account_id: string;
+      resource_id: string;
+      content_scope: string;
+      manifest_sha256: string;
+      pointer_version: number;
+      is_site: number;
+    }>();
   const result = { claimed: 0, activated: 0, failed: 0 };
   for (const g of due.results) {
     const isSite = g.is_site === 1;
-    const targets = isSite ? (await db.prepare("SELECT DISTINCT r.id,COALESCE(a.version,0) AS version FROM site_channels c JOIN site_releases r ON r.id=c.active_release_id AND r.site_id=c.site_id AND r.account_id=c.account_id LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE c.route_state='active' AND r.site_id=? AND r.account_id=? AND COALESCE(a.generation_id,r.generation_id)=?")
-      .bind(g.resource_id,g.account_id,g.id).all<{id:string;version:number}>()).results : [];
+    const targets = isSite
+      ? (
+          await db
+            .prepare(
+              "SELECT DISTINCT r.id,COALESCE(a.version,0) AS version FROM site_channels c JOIN site_releases r ON r.id=c.active_release_id AND r.site_id=c.site_id AND r.account_id=c.account_id LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE c.route_state='active' AND r.site_id=? AND r.account_id=? AND COALESCE(a.generation_id,r.generation_id)=?",
+            )
+            .bind(g.resource_id, g.account_id, g.id)
+            .all<{ id: string; version: number }>()
+        ).results
+      : [];
     if (isSite && !targets.length) continue;
-    const pointerGuards = (fence:string) => targets.map(t => assertion(db,fence,'site-renewal-pointer-'+t.id,
-      "EXISTS(SELECT 1 FROM site_releases r LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE r.id=? AND r.site_id=? AND r.account_id=? AND COALESCE(a.generation_id,r.generation_id)=? AND COALESCE(a.version,0)=? AND EXISTS(SELECT 1 FROM site_channels c WHERE c.active_release_id=r.id AND c.site_id=r.site_id AND c.route_state='active'))",
-      [t.id,g.resource_id,g.account_id,g.id,t.version]));
+    const pointerGuards = (fence: string) =>
+      targets.map((t) =>
+        assertion(
+          db,
+          fence,
+          'site-renewal-pointer-' + t.id,
+          "EXISTS(SELECT 1 FROM site_releases r LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE r.id=? AND r.site_id=? AND r.account_id=? AND COALESCE(a.generation_id,r.generation_id)=? AND COALESCE(a.version,0)=? AND EXISTS(SELECT 1 FROM site_channels c WHERE c.active_release_id=r.id AND c.site_id=r.site_id AND c.route_state='active'))",
+          [t.id, g.resource_id, g.account_id, g.id, t.version],
+        ),
+      );
     const id = crypto.randomUUID();
-    const claim = await db.prepare("INSERT INTO storage_renewal_jobs(source_generation_id,generation_id,owner,state,created_at) VALUES(?,?,?,'prepared',?) ON CONFLICT(source_generation_id) DO NOTHING").bind(g.id,id,options.owner,now).run();
+    const claim = await db
+      .prepare(
+        "INSERT INTO storage_renewal_jobs(source_generation_id,generation_id,owner,state,created_at) VALUES(?,?,?,'prepared',?) ON CONFLICT(source_generation_id) DO NOTHING",
+      )
+      .bind(g.id, id, options.owner, now)
+      .run();
     if (!claim.meta.changes) continue;
     result.claimed++;
     let publishing = false;
     try {
-      const policy = await db.prepare("SELECT version FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND credit_kind='STORAGE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL").bind(g.account_id).first<{version:number}>();
-      if (!policy) throw new ControlError('POLICY_UNCONFIGURED',503,'Approved storage renewal policy required');
-      const p = await port.prepare({id:g.id,resourceId:g.resource_id,manifestSha256:g.manifest_sha256});
-      p.contents = p.contents.map(c => content(c)).sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-      if (new Set(p.contents.map(c=>c.path)).size !== p.contents.length) throw new ControlError('INTEGRITY_MISMATCH',422,'Duplicate renewal content');
-      const old = await db.prepare('SELECT path,content_sha256 AS sha256,size FROM product_generation_contents WHERE generation_id=? ORDER BY path').bind(g.id).all<{path:string;sha256:string;size:number}>();
-      if (canonicalize(old.results) !== canonicalize(p.contents.map(({path,sha256,size})=>({path,sha256,size})))) throw new ControlError('INTEGRITY_MISMATCH',422,'Renewal must preserve the complete required content set');
-      if (!/^[a-f0-9]{64}$/.test(p.manifestSha256) || !p.contents.length || await hash(p.contents) !== p.manifestSha256) throw new ControlError('INTEGRITY_MISMATCH',422,'Renewal manifest mismatch');
+      const policy = await db
+        .prepare(
+          "SELECT version FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND credit_kind='STORAGE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL",
+        )
+        .bind(g.account_id)
+        .first<{ version: number }>();
+      if (!policy) throw new ControlError('POLICY_UNCONFIGURED', 503, 'Approved storage renewal policy required');
+      const p = await port.prepare({ id: g.id, resourceId: g.resource_id, manifestSha256: g.manifest_sha256 });
+      p.contents = p.contents.map((c) => content(c)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      if (new Set(p.contents.map((c) => c.path)).size !== p.contents.length)
+        throw new ControlError('INTEGRITY_MISMATCH', 422, 'Duplicate renewal content');
+      const old = await db
+        .prepare(
+          'SELECT path,content_sha256 AS sha256,size FROM product_generation_contents WHERE generation_id=? ORDER BY path',
+        )
+        .bind(g.id)
+        .all<{ path: string; sha256: string; size: number }>();
+      if (
+        canonicalize(old.results) !== canonicalize(p.contents.map(({ path, sha256, size }) => ({ path, sha256, size })))
+      )
+        throw new ControlError('INTEGRITY_MISMATCH', 422, 'Renewal must preserve the complete required content set');
+      if (
+        !/^[a-f0-9]{64}$/.test(p.manifestSha256) ||
+        !p.contents.length ||
+        (await hash(p.contents)) !== p.manifestSha256
+      )
+        throw new ControlError('INTEGRITY_MISMATCH', 422, 'Renewal manifest mismatch');
       // Recheck authority after preparation, immediately before the first possible
       // publication. A final activation guard alone cannot prevent revoked spend.
       const admission = crypto.randomUUID();
+      const origin = await db
+        .prepare(
+          'SELECT id,key_id,auth_version FROM commands WHERE account_id=? AND resource_id=? ORDER BY created_at,id LIMIT 1',
+        )
+        .bind(g.account_id, g.id)
+        .first<OriginCommand>();
+      if (!origin)
+        throw new ControlError(
+          'DEPENDENCY_UNAVAILABLE',
+          503,
+          'Renewal requires a traced originating generation operation',
+        );
+      const bytes = p.contents.reduce((sum, c) => sum + c.size, 0);
+      const capacity = await prepareAccountReservation(
+        db,
+        g.account_id,
+        id,
+        {
+          meter: 'storage_bytes',
+          window: 'irys-devnet',
+          creditKind: 'STORAGE_CREDIT',
+          amount: bytes,
+          expiresAt: now + 56 * 86400,
+        },
+        now,
+      );
       await db.batch([
-        assertion(db,admission,'renewal-publish-policy',"EXISTS(SELECT 1 FROM meter_policies p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND a.status='active' AND p.meter='storage_bytes' AND p.window='irys-devnet' AND p.credit_kind='STORAGE_CREDIT' AND p.version=? AND p.limit_amount IS NOT NULL AND p.approved_by IS NOT NULL AND p.approved_at IS NOT NULL)",[g.account_id,policy.version]),
-        ...(isSite ? pointerGuards(admission) : [assertion(db,admission,'renewal-publish-pointer','EXISTS(SELECT 1 FROM product_active_generations WHERE resource_id=? AND account_id=? AND generation_id=? AND version=?)',[g.resource_id,g.account_id,g.id,g.pointer_version])]),
-        db.prepare("UPDATE storage_renewal_jobs SET state='publishing' WHERE source_generation_id=? AND generation_id=? AND owner=? AND state='prepared'").bind(g.id,id,options.owner),
-        assertion(db,admission,'renewal-publish-claim','changes()=1',[]),
+        ...capacity.guards.map((guard) => assertion(db, admission, guard.name, guard.predicate, guard.values)),
+        assertion(
+          db,
+          admission,
+          'renewal-publish-policy',
+          "EXISTS(SELECT 1 FROM meter_policies p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND a.status='active' AND p.meter='storage_bytes' AND p.window='irys-devnet' AND p.credit_kind='STORAGE_CREDIT' AND p.version=? AND p.limit_amount IS NOT NULL AND p.approved_by IS NOT NULL AND p.approved_at IS NOT NULL)",
+          [g.account_id, policy.version],
+        ),
+        ...(isSite
+          ? pointerGuards(admission)
+          : [
+              assertion(
+                db,
+                admission,
+                'renewal-publish-pointer',
+                'EXISTS(SELECT 1 FROM product_active_generations WHERE resource_id=? AND account_id=? AND generation_id=? AND version=?)',
+                [g.resource_id, g.account_id, g.id, g.pointer_version],
+              ),
+            ]),
+        db
+          .prepare(
+            "UPDATE storage_renewal_jobs SET state='publishing' WHERE source_generation_id=? AND generation_id=? AND owner=? AND state='prepared'",
+          )
+          .bind(g.id, id, options.owner),
+        assertion(db, admission, 'renewal-publish-claim', 'changes()=1', []),
+        db
+          .prepare(
+            "INSERT INTO commands(id,account_id,key_id,auth_version,type,idempotency_key,request_hash,resource_id,resource_version,status,result,created_at,deadline_at) VALUES(?,?,?,?,'storage.renew',?,?,?,1,'running',?,?,?)",
+          )
+          .bind(
+            id,
+            g.account_id,
+            origin.key_id,
+            origin.auth_version,
+            `renew_${g.id}`,
+            await hash({ source_generation_id: g.id, manifest_sha256: p.manifestSha256 }),
+            id,
+            canonicalize({
+              operation_id: id,
+              status: 'running',
+              resource_id: id,
+              resource_version: 1,
+              status_url: '/api/v2/operations/query',
+            }),
+            now,
+            now + 56 * 86400,
+          ),
+        ...capacity.statements,
       ]);
       publishing = true;
-      const receipt = await port.writeReceipt({...p,generationId:id});
+      const receipt = await port.writeReceipt({ ...p, generationId: id });
       if (!receipt.receiptRef) throw new Error('Missing receipt');
-      await db.prepare('UPDATE storage_renewal_jobs SET receipt_ref=? WHERE source_generation_id=?').bind(receipt.receiptRef,g.id).run();
-      const readback = await port.readback({receiptRef:receipt.receiptRef,contents:p.contents});
+      await db
+        .prepare('UPDATE storage_renewal_jobs SET receipt_ref=? WHERE source_generation_id=?')
+        .bind(receipt.receiptRef, g.id)
+        .run();
+      const readback = await port.readback({ receiptRef: receipt.receiptRef, contents: p.contents });
       if (!readback.evidenceRef) throw new Error('Missing readback evidence');
-      await port.verify({receiptRef:receipt.receiptRef,evidenceRef:readback.evidenceRef,manifestSha256:p.manifestSha256});
+      await port.verify({
+        receiptRef: receipt.receiptRef,
+        evidenceRef: readback.evidenceRef,
+        manifestSha256: p.manifestSha256,
+      });
+      // Only this trusted verification can establish publication consumption.
+      // Ambiguous writes/readbacks retain their held reservation.
+      const reservation = await db
+        .prepare('SELECT id FROM reservations WHERE command_id=?')
+        .bind(id)
+        .first<{ id: string }>();
+      if (!reservation) throw new Error('Missing renewal reservation');
+      await settleReservation(db, reservation.id, `renewal_${id}`, bytes);
       const fence = crypto.randomUUID();
       await db.batch([
-        assertion(db,fence,'renewal-account',"EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active')",[g.account_id]),
-        assertion(db,fence,'renewal-policy',"EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND version=? AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",[g.account_id,policy.version]),
-        ...(isSite ? pointerGuards(fence) : [assertion(db,fence,'renewal-pointer','EXISTS(SELECT 1 FROM product_active_generations WHERE resource_id=? AND generation_id=? AND version=?)',[g.resource_id,g.id,g.pointer_version])]),
+        assertion(db, fence, 'renewal-account', "EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active')", [
+          g.account_id,
+        ]),
+        assertion(
+          db,
+          fence,
+          'renewal-policy',
+          "EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND version=? AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",
+          [g.account_id, policy.version],
+        ),
+        ...(isSite
+          ? pointerGuards(fence)
+          : [
+              assertion(
+                db,
+                fence,
+                'renewal-pointer',
+                'EXISTS(SELECT 1 FROM product_active_generations WHERE resource_id=? AND generation_id=? AND version=?)',
+                [g.resource_id, g.id, g.pointer_version],
+              ),
+            ]),
         // Trace Site activation to its originating generation operation.
-        ...(isSite ? [db.prepare("INSERT INTO commands(id,account_id,key_id,auth_version,type,idempotency_key,request_hash,resource_id,resource_version,status,result,created_at) SELECT ?,account_id,key_id,auth_version,'sites.renew',?,?,?,1,'succeeded',?,? FROM commands WHERE account_id=? AND resource_id=? ORDER BY created_at,id LIMIT 1 ON CONFLICT(id) DO NOTHING")
-          .bind(id,'site_renew_'+g.id,await hash({source_generation_id:g.id,generation_id:id}),id,canonicalize({operation_id:id,status:'succeeded',resource_id:id,resource_version:1,status_url:'/api/v2/operations/query'}),now,g.account_id,g.id)] : []),
-        db.prepare("INSERT INTO product_generations(id,account_id,resource_id,predecessor_id,state,content_scope,network,manifest_sha256,version,created_at) VALUES(?,?,?,?,'preparing',?,'irys-devnet',?,1,?)").bind(id,g.account_id,g.resource_id,g.id,g.content_scope,p.manifestSha256,now),
-        ...p.contents.map(c => db.prepare('INSERT INTO product_generation_contents VALUES(?,?,?,?,?)').bind(id,c.path,c.locator,c.sha256,c.size)),
-        db.prepare("UPDATE product_generations SET state='verified',version=2,verified_at=?,evidence_ref=?,prepare_due_at=?,cycle_due_at=? WHERE id=?").bind(now,readback.evidenceRef,now+52*86400,now+56*86400,id),
-        ...(isSite ? targets.flatMap(t => [
-          db.prepare('INSERT INTO site_release_active_generations(release_id,generation_id,version,activated_at) VALUES(?,?,1,?) ON CONFLICT(release_id) DO UPDATE SET generation_id=excluded.generation_id,version=site_release_active_generations.version+1,activated_at=excluded.activated_at WHERE site_release_active_generations.version=?').bind(t.id,id,String(now),t.version),
-          assertion(db,fence,'site-renewal-cas-'+t.id,'changes()=1',[]),
-          db.prepare('INSERT INTO audit_events VALUES(?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),g.account_id,'system:renewal',id,'site.renewal.activated',t.id,canonicalize({old_generation_id:g.id,new_generation_id:id}),now),
-        ]) : [db.prepare('UPDATE product_active_generations SET generation_id=?,version=version+1,activation_evidence_ref=NULL WHERE resource_id=? AND generation_id=? AND version=?').bind(id,g.resource_id,g.id,g.pointer_version)]),
-        db.prepare("UPDATE storage_renewal_jobs SET state='verified',evidence_ref=? WHERE source_generation_id=?").bind(readback.evidenceRef,g.id),
+        ...(isSite
+          ? [
+              db
+                .prepare(
+                  "INSERT INTO commands(id,account_id,key_id,auth_version,type,idempotency_key,request_hash,resource_id,resource_version,status,result,created_at) SELECT ?,account_id,key_id,auth_version,'sites.renew',?,?,?,1,'succeeded',?,? FROM commands WHERE account_id=? AND resource_id=? ORDER BY created_at,id LIMIT 1 ON CONFLICT(id) DO NOTHING",
+                )
+                .bind(
+                  id,
+                  'site_renew_' + g.id,
+                  await hash({ source_generation_id: g.id, generation_id: id }),
+                  id,
+                  canonicalize({
+                    operation_id: id,
+                    status: 'succeeded',
+                    resource_id: id,
+                    resource_version: 1,
+                    status_url: '/api/v2/operations/query',
+                  }),
+                  now,
+                  g.account_id,
+                  g.id,
+                ),
+            ]
+          : []),
+        db
+          .prepare(
+            "INSERT INTO product_generations(id,account_id,resource_id,predecessor_id,state,content_scope,network,manifest_sha256,version,created_at) VALUES(?,?,?,?,'preparing',?,'irys-devnet',?,1,?)",
+          )
+          .bind(id, g.account_id, g.resource_id, g.id, g.content_scope, p.manifestSha256, now),
+        ...p.contents.map((c) =>
+          db
+            .prepare('INSERT INTO product_generation_contents VALUES(?,?,?,?,?)')
+            .bind(id, c.path, c.locator, c.sha256, c.size),
+        ),
+        db
+          .prepare(
+            "UPDATE product_generations SET state='verified',version=2,verified_at=?,evidence_ref=?,prepare_due_at=?,cycle_due_at=? WHERE id=?",
+          )
+          .bind(now, readback.evidenceRef, now + 52 * 86400, now + 56 * 86400, id),
+        ...(isSite
+          ? targets.flatMap((t) => [
+              db
+                .prepare(
+                  'INSERT INTO site_release_active_generations(release_id,generation_id,version,activated_at) VALUES(?,?,1,?) ON CONFLICT(release_id) DO UPDATE SET generation_id=excluded.generation_id,version=site_release_active_generations.version+1,activated_at=excluded.activated_at WHERE site_release_active_generations.version=?',
+                )
+                .bind(t.id, id, String(now), t.version),
+              assertion(db, fence, 'site-renewal-cas-' + t.id, 'changes()=1', []),
+              db
+                .prepare('INSERT INTO audit_events VALUES(?,?,?,?,?,?,?,?)')
+                .bind(
+                  crypto.randomUUID(),
+                  g.account_id,
+                  'system:renewal',
+                  id,
+                  'site.renewal.activated',
+                  t.id,
+                  canonicalize({ old_generation_id: g.id, new_generation_id: id }),
+                  now,
+                ),
+            ])
+          : [
+              db
+                .prepare(
+                  'UPDATE product_active_generations SET generation_id=?,version=version+1,activation_evidence_ref=NULL WHERE resource_id=? AND generation_id=? AND version=?',
+                )
+                .bind(id, g.resource_id, g.id, g.pointer_version),
+            ]),
+        db
+          .prepare("UPDATE storage_renewal_jobs SET state='verified',evidence_ref=? WHERE source_generation_id=?")
+          .bind(readback.evidenceRef, g.id),
+        db
+          .prepare("UPDATE commands SET status='succeeded',result=json_set(result,'$.status','succeeded') WHERE id=?")
+          .bind(id),
       ]);
       result.activated++;
     } catch {
-      await db.prepare('UPDATE storage_renewal_jobs SET state=? WHERE source_generation_id=? AND owner=?').bind(publishing?'outcome_unknown':'failed',g.id,options.owner).run();
+      await db
+        .prepare('UPDATE storage_renewal_jobs SET state=? WHERE source_generation_id=? AND owner=?')
+        .bind(publishing ? 'outcome_unknown' : 'failed', g.id, options.owner)
+        .run();
       result.failed++;
     }
   }

@@ -162,11 +162,12 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
       else {
         const { page } = result.value;
         if (result.value.query === 'sites/channels') {
-          mainChannel = page.items.find(row => row.branch === 'main');
+          mainChannel = page.items.find((row) => row.branch === 'main');
           const status = root.querySelector('[data-binding-state]');
-          if (status) status.textContent = mainChannel
-            ? `Main channel v${mainChannel.version} · ${mainChannel.fqdn || 'No assigned hostname'} · ${mainChannel.route_state}`
-            : 'Activate a verified release on main before binding a hostname.';
+          if (status)
+            status.textContent = mainChannel
+              ? `Main channel v${mainChannel.version} · ${mainChannel.fqdn || 'No assigned hostname'} · ${mainChannel.route_state}`
+              : 'Activate a verified release on main before binding a hostname.';
         }
         section.append(make('p', `Observed ${new Date(page.observed_at * 1000).toLocaleString()}`, 'muted'));
         if (!page.items.length) section.append(make('p', 'No records returned. No external success is inferred.'));
@@ -233,15 +234,35 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     });
   }
   function recordSelection(query: string, row: Row): HTMLButtonElement | null {
-    const field = query === 'generations' ? 'generation_id' : query.endsWith('/releases') ? 'release_id' : query === 'workloads' ? 'workload_id' : null;
+    const field =
+      query === 'generations'
+        ? 'generation_id'
+        : query.endsWith('/releases')
+          ? 'release_id'
+          : query === 'workloads'
+            ? 'workload_id'
+            : null;
     if (!field || typeof row.id !== 'string') return null;
-    const choose = make('button', field === 'release_id' ? 'Use this release' : field === 'generation_id' ? 'Use this generation' : 'Use this workload', 'button quiet');
+    const choose = make(
+      'button',
+      field === 'release_id'
+        ? 'Use this release'
+        : field === 'generation_id'
+          ? 'Use this generation'
+          : 'Use this workload',
+      'button quiet',
+    );
     choose.type = 'button';
     choose.addEventListener('click', () => {
-      root.querySelectorAll<HTMLInputElement>(`[name=${field}]`).forEach(input => { input.value = String(row.id); });
+      root.querySelectorAll<HTMLInputElement>(`[name=${field}]`).forEach((input) => {
+        input.value = String(row.id);
+      });
       if (field === 'workload_id' || field === 'generation_id') {
-        const selector = field === 'workload_id' ? '[data-product-command=stop], [data-product-command=workload-change]' : '[data-product-command=verify-generation]';
-        root.querySelectorAll<HTMLFormElement>(selector).forEach(form => {
+        const selector =
+          field === 'workload_id'
+            ? '[data-product-command=stop], [data-product-command=workload-change]'
+            : '[data-product-command=verify-generation]';
+        root.querySelectorAll<HTMLFormElement>(selector).forEach((form) => {
           const version = form.querySelector<HTMLInputElement>('[name=expected_version]');
           if (version) version.value = String(row.version);
         });
@@ -300,7 +321,10 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
                 if (!mainChannel) throw new Error('Activate a verified main channel before binding.');
                 path += '/bindings';
                 action = 'sites.bindings.create';
-                payload = { expected_version: integer(mainChannel.version), fqdn: `${string('subdomain').trim().toLowerCase()}.permahub.click` };
+                payload = {
+                  expected_version: integer(mainChannel.version),
+                  fqdn: `${string('subdomain').trim().toLowerCase()}.permahub.click`,
+                };
                 break;
               case 'repository':
                 path += '/repos';

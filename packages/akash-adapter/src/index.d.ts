@@ -34,10 +34,7 @@ export class SqliteJournal {
   close(): void;
 }
 export interface SdkReader {
-  observe(deployment: {
-    owner: string;
-    dseq: string;
-  }): Promise<{
+  observe(deployment: { owner: string; dseq: string }): Promise<{
     deployment_id: string;
     chain: 'confirmed';
     lease: 'unknown' | 'active';

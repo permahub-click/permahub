@@ -163,6 +163,15 @@ async function persistResult(
           row.id,
           row.version,
         ),
+      ...(ready
+        ? [
+            db
+              .prepare(
+                "INSERT INTO build_artifacts(id,build_id,artifact_type,digest,registry_ref,created_at) SELECT ?,id,'oci_image',?,?,? FROM source_builds WHERE id=? AND state='ready' ON CONFLICT(build_id,artifact_type,digest) DO NOTHING",
+              )
+              .bind(crypto.randomUUID(), ready.image.digest, ready.image.registry_ref, time, row.id),
+          ]
+        : []),
       db
         .prepare('UPDATE commands SET status=?,error_code=? WHERE id=?')
         .bind(commandStatus, result.state === 'failed' || result.state === 'expired' ? reason : null, row.operation_id),
@@ -194,15 +203,28 @@ async function persistResult(
         ),
       ...(terminal(result.state)
         ? [
-            db.prepare(
-              "INSERT INTO audit_events(id,account_id,actor,operation_id,event_type,resource_id,redacted_detail,created_at) SELECT lower(hex(randomblob(16))),account_id,'system:build-observer',id,?,?,?,? FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
-            ).bind(cancelEvent, row.id, JSON.stringify({ outcome: cancelOutcome, terminal_status: result.state }), time, row.account_id, row.id),
-            db.prepare(
-              "UPDATE operation_steps SET state='succeeded',version=version+1,updated_at=?,receipt_ref=? WHERE step='cancel' AND command_id IN (SELECT id FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted')",
-            ).bind(time, evidenceHash, row.account_id, row.id),
-            db.prepare(
-              "UPDATE commands SET status='succeeded',result=json_set(result,'$.status','succeeded','$.outcome',?) WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
-            ).bind(cancelOutcome, row.account_id, row.id),
+            db
+              .prepare(
+                "INSERT INTO audit_events(id,account_id,actor,operation_id,event_type,resource_id,redacted_detail,created_at) SELECT lower(hex(randomblob(16))),account_id,'system:build-observer',id,?,?,?,? FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
+              )
+              .bind(
+                cancelEvent,
+                row.id,
+                JSON.stringify({ outcome: cancelOutcome, terminal_status: result.state }),
+                time,
+                row.account_id,
+                row.id,
+              ),
+            db
+              .prepare(
+                "UPDATE operation_steps SET state='succeeded',version=version+1,updated_at=?,receipt_ref=? WHERE step='cancel' AND command_id IN (SELECT id FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted')",
+              )
+              .bind(time, evidenceHash, row.account_id, row.id),
+            db
+              .prepare(
+                "UPDATE commands SET status='succeeded',result=json_set(result,'$.status','succeeded','$.outcome',?) WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
+              )
+              .bind(cancelOutcome, row.account_id, row.id),
           ]
         : []),
     ]);
@@ -235,8 +257,10 @@ export async function applyTrustedBuildObservation(
 ): Promise<BuildRow> {
   const stored = await loadBuild(db, buildId);
   const policy = await storedPolicy(stored, pipeline);
-  const project = await db.prepare('SELECT kind FROM projects WHERE id=? AND account_id=?')
-    .bind(stored.request.project_id, stored.row.account_id).first<{ kind: string }>();
+  const project = await db
+    .prepare('SELECT kind FROM projects WHERE id=? AND account_id=?')
+    .bind(stored.request.project_id, stored.row.account_id)
+    .first<{ kind: string }>();
   if (!project) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Build project not found');
   const freeOutputLimit = project.kind === 'sites' ? 104_857_600 : 209_715_200;
   const boundedPolicy = { ...policy, maxOutputBytes: Math.min(policy.maxOutputBytes, freeOutputLimit) };
@@ -289,21 +313,26 @@ export async function dispatchBuildEvent(
   if (event.type === 'builds.submit') {
     // Persist the preflight phase before authorization or transport. The receipt
     // marker moves to attempted atomically with the authorized dispatch transition.
-    await db.prepare(
-      "INSERT INTO operation_steps(command_id,step,state,version,updated_at,receipt_ref) VALUES(?,'submit-dispatch','pending',1,?,?) ON CONFLICT DO NOTHING",
-    ).bind(event.command_id, nowSeconds(), 'prepared').run();
+    await db
+      .prepare(
+        "INSERT INTO operation_steps(command_id,step,state,version,updated_at,receipt_ref) VALUES(?,'submit-dispatch','pending',1,?,?) ON CONFLICT DO NOTHING",
+      )
+      .bind(event.command_id, nowSeconds(), 'prepared')
+      .run();
   }
   if (terminal(stored.row.state)) {
     await markOutboxDelivered(db, event);
     return stored.row;
   }
   const client = createBuildClient(pipeline.configuration);
-  const dispatch = await db.prepare(
-    "SELECT receipt_ref FROM operation_steps WHERE command_id=? AND step='submit-dispatch'",
-  ).bind(event.command_id).first<{ receipt_ref: string }>();
+  const dispatch = await db
+    .prepare("SELECT receipt_ref FROM operation_steps WHERE command_id=? AND step='submit-dispatch'")
+    .bind(event.command_id)
+    .first<{ receipt_ref: string }>();
   let result: BuildResult;
   if (stored.row.cancel_requested) result = await client.cancel(stored.request);
-  else if (dispatch?.receipt_ref !== 'prepared' || event.type === 'builds.cancel') result = await client.getStatus(stored.request);
+  else if (dispatch?.receipt_ref !== 'prepared' || event.type === 'builds.cancel')
+    result = await client.getStatus(stored.request);
   else {
     await assertCommandAuthorization(db, stored.row.operation_id);
     const approved = await approvedPolicy(db, stored.row.account_id, pipeline);
@@ -317,24 +346,42 @@ export async function dispatchBuildEvent(
       const claimId = crypto.randomUUID();
       if (stored.row.dispatch_state === 'created') {
         await db.batch([
-          db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)")
+          db
+            .prepare(
+              "INSERT INTO command_guards VALUES(?,'dispatch-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)",
+            )
             .bind(claimId, event.event_id, event.command_id, event.version, event.lease_owner, nowSeconds()),
-          db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-phase',CASE WHEN EXISTS(SELECT 1 FROM source_builds WHERE id=? AND dispatch_state='created') THEN 1 ELSE 0 END)")
+          db
+            .prepare(
+              "INSERT INTO command_guards VALUES(?,'dispatch-phase',CASE WHEN EXISTS(SELECT 1 FROM source_builds WHERE id=? AND dispatch_state='created') THEN 1 ELSE 0 END)",
+            )
             .bind(claimId, stored.row.id),
-          db.prepare("UPDATE source_builds SET dispatch_state='authorized' WHERE id=? AND dispatch_state='created'")
+          db
+            .prepare("UPDATE source_builds SET dispatch_state='authorized' WHERE id=? AND dispatch_state='created'")
             .bind(stored.row.id),
-          db.prepare("INSERT INTO command_guards VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)")
+          db
+            .prepare('INSERT INTO command_guards VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)')
             .bind(claimId, 'dispatch-phase-update'),
         ]);
       }
       await db.batch([
-        db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-attempt-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)")
+        db
+          .prepare(
+            "INSERT INTO command_guards VALUES(?,'dispatch-attempt-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)",
+          )
           .bind(claimId, event.event_id, event.command_id, event.version, event.lease_owner, nowSeconds()),
-        db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-attempt-phase',CASE WHEN EXISTS(SELECT 1 FROM source_builds WHERE id=? AND dispatch_state='authorized') THEN 1 ELSE 0 END)")
+        db
+          .prepare(
+            "INSERT INTO command_guards VALUES(?,'dispatch-attempt-phase',CASE WHEN EXISTS(SELECT 1 FROM source_builds WHERE id=? AND dispatch_state='authorized') THEN 1 ELSE 0 END)",
+          )
           .bind(claimId, stored.row.id),
-        db.prepare("UPDATE operation_steps SET receipt_ref='attempted',version=version+1,updated_at=? WHERE command_id=? AND step='submit-dispatch' AND receipt_ref='prepared'")
+        db
+          .prepare(
+            "UPDATE operation_steps SET receipt_ref='attempted',version=version+1,updated_at=? WHERE command_id=? AND step='submit-dispatch' AND receipt_ref='prepared'",
+          )
           .bind(nowSeconds(), event.command_id),
-        db.prepare("INSERT INTO command_guards VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)")
+        db
+          .prepare('INSERT INTO command_guards VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)')
           .bind(claimId, 'dispatch-attempt-claim'),
       ]);
       const claimed = true;

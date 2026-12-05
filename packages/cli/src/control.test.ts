@@ -10,8 +10,14 @@ async function fixtureKey(): Promise<KeyFile> {
 }
 describe('signed control-plane CLI transport', () => {
   it('maps v2 key lifecycle commands to account-scoped signed routes', () => {
-    expect(resolveControlRoute('key', 'add', 'account-fixture')).toEqual({ path: '/api/v2/accounts/account-fixture/keys/add', action: 'keys.add' });
-    expect(resolveControlRoute('key', 'revoke', 'account-fixture')).toEqual({ path: '/api/v2/accounts/account-fixture/keys/revoke', action: 'keys.revoke' });
+    expect(resolveControlRoute('key', 'add', 'account-fixture')).toEqual({
+      path: '/api/v2/accounts/account-fixture/keys/add',
+      action: 'keys.add',
+    });
+    expect(resolveControlRoute('key', 'revoke', 'account-fixture')).toEqual({
+      path: '/api/v2/accounts/account-fixture/keys/revoke',
+      action: 'keys.revoke',
+    });
     expect(() => resolveControlRoute('key', 'revoke')).toThrow('resource ID');
   });
   it('signs add and revoke payloads through the normal key lifecycle transport', async () => {
@@ -19,12 +25,27 @@ describe('signed control-plane CLI transport', () => {
     for (const action of ['add', 'revoke']) {
       const route = resolveControlRoute('key', action, `acct_${key.public_key}`)!;
       const payload = { idempotency_key: `fixture-${action}`, expected_version: 1, key_id: 'additional-key' };
-      const result = await controlRequest({ api:'https://api.invalid',key,environment:'sandbox',fetch:async (_url, init) => {
-        const signed = await verifyV2Envelope(JSON.parse(String(init!.body)), {method:'POST',path:route.path,action:route.action,environment:'sandbox'});
-        expect(signed.payload).toEqual(payload);
-        return Response.json({status:'succeeded'});
-      } },route.path,route.action,payload);
-      expect(result).toEqual({status:'succeeded'});
+      const result = await controlRequest(
+        {
+          api: 'https://api.invalid',
+          key,
+          environment: 'sandbox',
+          fetch: async (_url, init) => {
+            const signed = await verifyV2Envelope(JSON.parse(String(init!.body)), {
+              method: 'POST',
+              path: route.path,
+              action: route.action,
+              environment: 'sandbox',
+            });
+            expect(signed.payload).toEqual(payload);
+            return Response.json({ status: 'succeeded' });
+          },
+        },
+        route.path,
+        route.action,
+        payload,
+      );
+      expect(result).toEqual({ status: 'succeeded' });
     }
   });
   it('maps every product to explicit signed routes and rejects ambiguous resource IDs', () => {

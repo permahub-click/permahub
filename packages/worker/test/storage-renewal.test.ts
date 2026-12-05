@@ -2,10 +2,13 @@ import { env } from 'cloudflare:test';
 import { sha256, canonicalize } from '@permahub/shared';
 import { it, expect } from 'vitest';
 import { renewStorageGenerations } from '../src/modules/products/reconciliation';
+import { scheduleRenewals, type ConsumerEnv } from '../src/modules/control-plane/consumers';
 const db = env.CONTROL_DB.withSession('first-primary');
 async function seed() {
   await db.batch([
     db.prepare("INSERT INTO accounts VALUES('renew-account','active',1,1)"),
+    db.prepare("INSERT INTO account_keys VALUES('renew-key','renew-account',?,'owner','active',1,NULL)").bind('d'.repeat(64)),
+    db.prepare("INSERT INTO commands(id,account_id,key_id,auth_version,type,idempotency_key,request_hash,resource_id,resource_version,status,result,created_at) VALUES('renew-origin','renew-account','renew-key',1,'generations.create','origin','hash','renew-old',1,'succeeded','{}',1)"),
     db.prepare("INSERT INTO workspaces VALUES('renew-workspace','renew-account','Test','active',1,1)"),
     db.prepare("INSERT INTO projects VALUES('renew-project','renew-account','renew-workspace','test','bucket','active',1,1)"),
     db.prepare("INSERT INTO product_resources VALUES('renew-resource','renew-account','renew-project','bucket','Test',1,1)"),
@@ -22,6 +25,14 @@ function port(fail = false) { return { network: 'irys-devnet' as const,
   readback: async () => ({ evidenceRef: 'fixture-readback' }),
   verify: async () => { if (fail) throw new Error('fixture receipt mismatch'); },
 }; }
+it('does not publish renewal when existing usage exhausts the approved allowance', async () => {
+  await seed();
+  await db.prepare("INSERT INTO usage_counters(account_id,meter,window,used) VALUES('renew-account','storage_bytes','irys-devnet',10)").run();
+  const p = port(); let writes = 0;
+  p.writeReceipt = async () => { writes++; return { receiptRef: 'forbidden-quota-receipt' }; };
+  expect(await renewStorageGenerations(db, p, { owner: 'scheduler', now: 100 })).toMatchObject({ failed: 1, activated: 0 });
+  expect(writes).toBe(0);
+});
 it('fences policy revocation during prepare before attempting publication', async () => {
   await seed();
   const p = port(); const prepare = p.prepare; let writes = 0;
@@ -53,7 +64,7 @@ it('runs receipt/readback verification before guarded active pointer switch', as
   await seed();
   const p = port(); const calls: string[] = [];
   for (const method of ['prepare', 'writeReceipt', 'readback', 'verify'] as const) { const original = p[method]; (p as any)[method] = async (...args: any[]) => { calls.push(method); return (original as any)(...args); }; }
-  expect(await renewStorageGenerations(db, p, { owner: 'scheduler', now: 100 })).toMatchObject({ activated: 1 });
+  expect(await scheduleRenewals(db, { STORAGE_RENEWAL: p } as ConsumerEnv, { owner: 'scheduler', now: 100, limit: 10 })).toMatchObject({ activated: 1 });
   expect(calls).toEqual(['prepare', 'writeReceipt', 'readback', 'verify']);
   const pointer = await db.prepare('SELECT generation_id,version FROM product_active_generations').first<any>();
   expect(pointer.version).toBe(2); expect(pointer.generation_id).not.toBe('renew-old');

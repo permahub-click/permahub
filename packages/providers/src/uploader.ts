@@ -119,7 +119,7 @@ export class FileWriteJournal implements WriteJournal {
   async verified(operation: string, requestHash: string): Promise<VerifiedWrite | undefined> {
     let prepared: PreparedWrite;
     try {
-      prepared = await readPrivateJson(this.path(operation, '.prepared.json')) as PreparedWrite;
+      prepared = (await readPrivateJson(this.path(operation, '.prepared.json'))) as PreparedWrite;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
@@ -128,16 +128,22 @@ export class FileWriteJournal implements WriteJournal {
       throw new ProviderError('IDEMPOTENCY_CONFLICT', 'Operation content or policy differs');
     let result: VerifiedWrite;
     try {
-      result = await readPrivateJson(this.path(operation, '.verified.json')) as VerifiedWrite;
+      result = (await readPrivateJson(this.path(operation, '.verified.json'))) as VerifiedWrite;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     }
-    if (result.schema_version !== 1 || result.verification !== 'receipt_signature_and_readback' ||
-        result.locator.backend !== 'irys' || result.locator.network !== 'irys-devnet' ||
-        result.locator.tx_id !== prepared.tx_id || result.receipt.id !== prepared.tx_id ||
-        result.content_sha256 !== prepared.content_sha256 || result.size !== prepared.size ||
-        result.receipt_sha256 !== await sha256(Buffer.from(JSON.stringify(result.receipt))))
+    if (
+      result.schema_version !== 1 ||
+      result.verification !== 'receipt_signature_and_readback' ||
+      result.locator.backend !== 'irys' ||
+      result.locator.network !== 'irys-devnet' ||
+      result.locator.tx_id !== prepared.tx_id ||
+      result.receipt.id !== prepared.tx_id ||
+      result.content_sha256 !== prepared.content_sha256 ||
+      result.size !== prepared.size ||
+      result.receipt_sha256 !== (await sha256(Buffer.from(JSON.stringify(result.receipt))))
+    )
       throw new ProviderError('INTEGRITY_MISMATCH', 'Journal verification does not match prepared write');
     return result;
   }

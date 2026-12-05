@@ -128,7 +128,14 @@ test('ambiguous fixture dispatch survives restart without resubmitting', async (
   assert.equal(calls, 1);
 });
 test('restart without fixture executor preserves ambiguous dispatch state and unknown receipt', async (t) => {
-  const context = setup(t, { executor: { mode: 'sandbox-fixture', execute: async () => { throw new Error('lost receipt'); } } });
+  const context = setup(t, {
+    executor: {
+      mode: 'sandbox-fixture',
+      execute: async () => {
+        throw new Error('lost receipt');
+      },
+    },
+  });
   assert.equal((await context.handler()(request(command, { path: COMMAND_PATH }))).status, 503);
   context.reopen();
   const handler = createAdapter({ config, journal: context.journal, authorize: async () => binding, now: () => clock });

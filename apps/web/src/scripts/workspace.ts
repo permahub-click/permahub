@@ -267,7 +267,7 @@ export async function workspaceCommand(
   const result = await target.command(path, action, { ...payload, idempotency_key: command.key });
   commands.delete(path);
   if (result.status === 'accepted' || result.status === 'running')
-    void inspectOperation(result.operation_id).catch(error => {
+    void inspectOperation(result.operation_id).catch((error) => {
       if (!operationRead.signal.aborted) feedback(errorText(error), true);
     });
   return result;
@@ -454,10 +454,11 @@ async function inspectOperation(id: string): Promise<void> {
   if (!client) return;
   operationRead.abort();
   operationRead = new AbortController();
-  const caller = client, signal = AbortSignal.any([operationRead.signal, scopeRead.signal]);
+  const caller = client,
+    signal = AbortSignal.any([operationRead.signal, scopeRead.signal]);
   await pollOperation(
     () => caller.query('operations', { operation_id: id, limit: 1 }, signal),
-    page => renderOperation(id, page),
+    (page) => renderOperation(id, page),
     signal,
   );
 }

@@ -371,21 +371,27 @@ export async function prepareReservation(
   commandId: string,
   r: ReservationRequest,
 ): Promise<{ guards: SqlGuard[]; statements: D1PreparedStatement[] }> {
-  if (
-    !Number.isSafeInteger(r.amount) ||
-    r.amount <= 0 ||
-    !Number.isSafeInteger(r.expiresAt) ||
-    r.expiresAt <= Math.floor(Date.now() / 1000)
-  )
+  return prepareAccountReservation(ctx.db, ctx.envelope.account_id, commandId, r);
+}
+// Server-only scheduler planner: no signature or nonce is synthesized. The caller
+// must atomically persist a traced system command and its own authority fences.
+export async function prepareAccountReservation(
+  db: D1DatabaseSession,
+  accountId: string,
+  commandId: string,
+  r: ReservationRequest,
+  now = Math.floor(Date.now() / 1000),
+): Promise<{ guards: SqlGuard[]; statements: D1PreparedStatement[] }> {
+  if (!Number.isSafeInteger(r.amount) || r.amount <= 0 || !Number.isSafeInteger(r.expiresAt) || r.expiresAt <= now)
     throw new ControlError('INVALID_ARGUMENT', 400, 'A positive bounded reservation and expiry are required');
-  const policy = await ctx.db
+  const policy = await db
     .prepare(
       'SELECT version FROM meter_policies WHERE account_id=? AND meter=? AND window=? AND credit_kind=? AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL',
     )
-    .bind(ctx.envelope.account_id, r.meter, r.window, r.creditKind)
+    .bind(accountId, r.meter, r.window, r.creditKind)
     .first<{ version: number }>();
   if (!policy) throw new ControlError('POLICY_UNCONFIGURED', 503, 'Approved numeric policy is not configured');
-  const base = [ctx.envelope.account_id, r.meter, r.window, policy.version, r.creditKind];
+  const base = [accountId, r.meter, r.window, policy.version, r.creditKind];
   const guards: SqlGuard[] = [
     {
       name: `policy:${r.meter}:${r.window}`,
@@ -399,36 +405,29 @@ export async function prepareReservation(
     {
       name: `quota:${r.meter}:${r.window}`,
       predicate: `EXISTS(SELECT 1 FROM meter_policies p LEFT JOIN usage_counters u ON u.account_id=p.account_id AND u.meter=p.meter AND u.window=p.window WHERE p.account_id=? AND p.meter=? AND p.window=? AND p.limit_amount-COALESCE(u.reserved,0)-? >= COALESCE(u.used,0))`,
-      values: [ctx.envelope.account_id, r.meter, r.window, r.amount],
+      values: [accountId, r.meter, r.window, r.amount],
       code: 'QUOTA_EXCEEDED',
       status: 429,
       message: 'Reservation exceeds approved capacity',
     },
   ];
   const statements = [
-    ctx.db
+    db
       .prepare('INSERT INTO usage_counters(account_id,meter,window) VALUES(?,?,?) ON CONFLICT DO NOTHING')
-      .bind(ctx.envelope.account_id, r.meter, r.window),
-    ctx.db
+      .bind(accountId, r.meter, r.window),
+    db
       .prepare(
         'UPDATE usage_counters SET reserved=reserved+?,version=version+1 WHERE account_id=? AND meter=? AND window=?',
       )
-      .bind(r.amount, ctx.envelope.account_id, r.meter, r.window),
-    changedOne(ctx, commandId, `reserve:${r.meter}:${r.window}`),
-    ctx.db
+      .bind(r.amount, accountId, r.meter, r.window),
+    db
+      .prepare('INSERT INTO command_guards VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)')
+      .bind(commandId, `reserve:${r.meter}:${r.window}`),
+    db
       .prepare(
         `INSERT INTO reservations(id,command_id,account_id,meter,window,policy_version,amount,state,expires_at) VALUES(?,?,?,?,?,?,?,'held',?)`,
       )
-      .bind(
-        crypto.randomUUID(),
-        commandId,
-        ctx.envelope.account_id,
-        r.meter,
-        r.window,
-        policy.version,
-        r.amount,
-        r.expiresAt,
-      ),
+      .bind(crypto.randomUUID(), commandId, accountId, r.meter, r.window, policy.version, r.amount, r.expiresAt),
   ];
   return { guards, statements };
 }

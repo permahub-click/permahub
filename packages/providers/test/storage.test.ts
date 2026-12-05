@@ -150,7 +150,8 @@ test('durable journal atomically blocks concurrent duplicate effects and preserv
 test('PH-20 repeated verified chunk returns journal evidence without another SDK effect', async () => {
   const dir = await mkdtemp('/tmp/permahub-provider-dedup-');
   try {
-    const data = Uint8Array.of(7, 8), f = nativeFixture(data);
+    const data = Uint8Array.of(7, 8),
+      f = nativeFixture(data);
     const journal = new FileWriteJournal(dir);
     await journal.initialize();
     const storage = new NativeIrysStorage(f.sdk, f.policy, journal, f.fetcher);
@@ -158,7 +159,9 @@ test('PH-20 repeated verified chunk returns journal evidence without another SDK
     const events = f.events.slice();
     expect(await storage.publish('repeated-chunk', data, await sha256(data), {})).toEqual(first);
     expect(f.events).toEqual(events);
-    await expect(storage.publish('repeated-chunk', data, await sha256(data), { scope: 'different' })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    await expect(
+      storage.publish('repeated-chunk', data, await sha256(data), { scope: 'different' }),
+    ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -90,19 +90,45 @@ async function captureProduct(page: Page, root: Locator, name: string, mobile = 
 test('assigned Site binding uses selected resource and channel version', async ({ page }) => {
   await claim(page);
   await project(page, 'sites');
-  await page.route('**/api/v2/sites/channels/query', route => route.fulfill({ json: { items: [{branch:'main',version:7,fqdn:null,route_state:'inactive'}], next_cursor:null, observed_at:Math.floor(Date.now()/1000) } }));
-  await page.route('**/api/v2/sites/releases/query', route => route.fulfill({ json: { items: [{id:'release_fixture',label:'Fixture release',version:1}],next_cursor:null,observed_at:Math.floor(Date.now()/1000) } }));
+  await page.route('**/api/v2/sites/channels/query', (route) =>
+    route.fulfill({
+      json: {
+        items: [{ branch: 'main', version: 7, fqdn: null, route_state: 'inactive' }],
+        next_cursor: null,
+        observed_at: Math.floor(Date.now() / 1000),
+      },
+    }),
+  );
+  await page.route('**/api/v2/sites/releases/query', (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: 'release_fixture', label: 'Fixture release', version: 1 }],
+        next_cursor: null,
+        observed_at: Math.floor(Date.now() / 1000),
+      },
+    }),
+  );
   await page.locator('.sidebar [data-route=sites]').click();
   const site = page.locator('[data-product=sites]');
   await resource(site, 'Bound site');
-  await site.locator('summary').filter({hasText:'release_fixture'}).click();
-  await site.getByRole('button',{name:'Use this release'}).click();
+  await site.locator('summary').filter({ hasText: 'release_fixture' }).click();
+  await site.getByRole('button', { name: 'Use this release' }).click();
   await expect(site.locator('[data-product-command=site-activate] [name=release_id]')).toHaveValue('release_fixture');
-  await site.getByText('Assigned Site hostname', { exact:true }).click();
+  await site.getByText('Assigned Site hostname', { exact: true }).click();
   const form = site.locator('[data-product-command=site-binding]');
   await form.locator('[name=subdomain]').fill('fixture-demo');
   const request = page.waitForRequest('**/api/v2/sites/*/bindings');
-  await page.route('**/api/v2/sites/*/bindings', route => route.fulfill({ json: { operation_id:'fixture_binding',status:'succeeded',resource_id:'site_fixture',resource_version:8,status_url:'/api/v2/operations/query' } }));
+  await page.route('**/api/v2/sites/*/bindings', (route) =>
+    route.fulfill({
+      json: {
+        operation_id: 'fixture_binding',
+        status: 'succeeded',
+        resource_id: 'site_fixture',
+        resource_version: 8,
+        status_url: '/api/v2/operations/query',
+      },
+    }),
+  );
   await form.locator('button').click();
   const envelope = (await request).postDataJSON();
   expect(envelope.action).toBe('sites.bindings.create');
@@ -113,17 +139,31 @@ test('assigned Site binding uses selected resource and channel version', async (
 test('build log viewer selects a build and redacts paginated fixture output', async ({ page }) => {
   await claim(page);
   await project(page, 'sites');
-  await page.route('**/api/v2/builds/query', route => route.fulfill({ json:{items:[{id:'build_fixture',state:'running',version:3}],next_cursor:null,observed_at:Math.floor(Date.now()/1000)} }));
-  await page.route('**/api/v2/builds/build_fixture/logs/query', route => {
+  await page.route('**/api/v2/builds/query', (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: 'build_fixture', state: 'running', version: 3 }],
+        next_cursor: null,
+        observed_at: Math.floor(Date.now() / 1000),
+      },
+    }),
+  );
+  await page.route('**/api/v2/builds/build_fixture/logs/query', (route) => {
     const cursor = route.request().postDataJSON().payload.cursor;
-    return route.fulfill({ json:{state:'available',chunks:[{text:cursor ? 'second-secret\nready\n' : 'Bearer first-secret\nTOKEN='}],next_cursor:cursor ? null : 'next_fixture'} });
+    return route.fulfill({
+      json: {
+        state: 'available',
+        chunks: [{ text: cursor ? 'second-secret\nready\n' : 'Bearer first-secret\nTOKEN=' }],
+        next_cursor: cursor ? null : 'next_fixture',
+      },
+    });
   });
   await page.locator('.sidebar [data-route=sites]').click();
   const root = page.locator('[data-build-workflow=sites]');
   await root.locator('[data-build-refresh]').click();
-  await root.locator('summary').filter({hasText:'build_fixture'}).click();
-  await root.getByRole('button',{name:'Select this build'}).click();
-  await root.getByText('Inspect build logs or request cancellation',{exact:true}).click();
+  await root.locator('summary').filter({ hasText: 'build_fixture' }).click();
+  await root.getByRole('button', { name: 'Select this build' }).click();
+  await root.getByText('Inspect build logs or request cancellation', { exact: true }).click();
   await root.locator('[data-build-command=logs] button').click();
   await expect(root.locator('[data-build-logs]')).toContainText('ready');
   await expect(root.locator('[data-build-logs]')).not.toContainText('first-secret');
