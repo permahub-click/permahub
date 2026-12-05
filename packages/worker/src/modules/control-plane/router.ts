@@ -227,6 +227,9 @@ query('/usage/query', 'usage.query', async (ctx, p) => {
       )
       .bind(account, p.cursor ? 1 : 0, account, String(anchor), limit + 1),
     ctx.db.prepare('SELECT 1 FROM meter_policies WHERE account_id=? LIMIT 1').bind(account),
+    ctx.db
+          .prepare("SELECT * FROM entitlement_versions WHERE policy_version='free-v1' LIMIT 1")
+          .bind(),
   ]);
   if (p.cursor && !result[0]!.results.length)
     throw new ContractError('payload.cursor', 'Usage cursor is no longer available');

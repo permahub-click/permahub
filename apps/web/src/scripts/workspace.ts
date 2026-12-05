@@ -20,6 +20,37 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className 
 };
 const time = (value: unknown) => (typeof value === 'number' ? new Date(value * 1000).toLocaleString() : 'Not observed');
 const show = (value: unknown) => (value === null || value === undefined ? 'Unknown' : String(value));
+
+function formatMeterValue(meter: unknown, raw: unknown): string {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return show(raw);
+  const name = String(meter ?? '');
+  if (name.includes('bytes')) {
+    if (raw >= 1024 ** 3) return `${(raw / 1024 ** 3).toFixed(2)} GiB (${raw} B)`;
+    if (raw >= 1024 ** 2) return `${(raw / 1024 ** 2).toFixed(2)} MiB (${raw} B)`;
+    if (raw >= 1024) return `${(raw / 1024).toFixed(1)} KiB (${raw} B)`;
+    return `${raw} B`;
+  }
+  if (name.endsWith('_ms')) return `${(raw / 60_000).toFixed(1)} min (${raw} ms)`;
+  if (name.endsWith('_uakt')) return `${(raw / 1_000_000).toFixed(3)} AKT (${raw} uAKT)`;
+  return String(raw);
+}
+
+function renderEntitlementsCard(target: HTMLElement, ent: Row): void {
+  const card = el('section', '', 'record-row');
+  card.append(el('h3', `Plan Quotas · ${show(ent.policy_version)}`));
+  const limits = [
+    `Storage: ${formatMeterValue('bytes', ent.storage_bytes_limit)} / account`,
+    `Egress: ${formatMeterValue('bytes', ent.egress_monthly_bytes_limit)} / month`,
+    `Builds: ${show(ent.build_minutes_monthly_limit)} min / month (max ${show(ent.build_max_time_minutes)} min/build, ${show(ent.build_concurrency_limit)} concurrent)`,
+    `Previews: ${show(ent.preview_concurrency_limit)} concurrent · ${show(ent.preview_lifetime_days)}d TTL · ${show(ent.preview_escrow_monthly_limit)} / month`,
+    `Resources: ${show(ent.workspace_count_limit)} workspaces · ${show(ent.project_count_limit)} projects · ${show(ent.repository_count_limit)} repos · ${show(ent.writes_daily_limit)} writes/day`,
+  ];
+  const list = el('ul');
+  for (const text of limits) list.append(el('li', text));
+  card.append(list);
+  target.append(card);
+}
+
 export interface WorkspaceScope {
   client: V2Client;
   workspace: Row;
@@ -28,13 +59,13 @@ export interface WorkspaceScope {
   generation: number;
 }
 let key: KeyFile | null = null,
-  client: V2Client | null = null,
-  connected = false;
+client: V2Client | null = null,
+connected = false;
 let claimingClient: V2Client | null = null;
 let workspaces: Row[] = [],
-  projects: Row[] = [],
-  scopeRead = new AbortController(),
-  generation = 0;
+projects: Row[] = [],
+scopeRead = new AbortController(),
+generation = 0;
 const cursors: Record<string, string | null> = {};
 const listReads = new Map<string, AbortController>();
 let pending = false;
@@ -70,10 +101,10 @@ function updateButtons(): void {
     button.disabled = !key || pending;
   });
   node('connected-workspace')
-    .querySelectorAll<HTMLButtonElement>('button')
-    .forEach((button) => {
-      button.disabled = pending;
-    });
+  .querySelectorAll<HTMLButtonElement>('button')
+  .forEach((button) => {
+    button.disabled = pending;
+  });
 }
 function invalidate(): void {
   scopeRead.abort();
@@ -95,14 +126,14 @@ function invalidate(): void {
 export function getWorkspaceScope(): WorkspaceScope | null {
   const workspace = workspaces.find((item) => item.id === select('workspace-select').value);
   return client && connected && workspace
-    ? {
-        client,
-        workspace,
-        project: projects.find((item) => item.id === select('project-select').value),
-        signal: scopeRead.signal,
-        generation,
-      }
-    : null;
+  ? {
+    client,
+    workspace,
+    project: projects.find((item) => item.id === select('project-select').value),
+    signal: scopeRead.signal,
+    generation,
+  }
+  : null;
 }
 function disconnect(): void {
   client?.dispose();
@@ -141,8 +172,8 @@ function newClient(claim = false): V2Client {
   return new V2Client({
     key,
     accountId: claim ? `acct_${key.public_key}` : input('account-id').value.trim(),
-    keyId: claim ? `key_${key.public_key}` : input('account-key-id').value.trim(),
-    environment: environment(select('account-environment').value),
+                      keyId: claim ? `key_${key.public_key}` : input('account-key-id').value.trim(),
+                      environment: environment(select('account-environment').value),
   });
 }
 async function connect(candidate: V2Client): Promise<void> {
@@ -158,20 +189,20 @@ async function connect(candidate: V2Client): Promise<void> {
     !Array.isArray(identity.keys)
   )
     throw new Error('Unsupported identity response');
-  connected = true;
-  node('connected-workspace').hidden = false;
-  node('connect-form').hidden = true;
-  node('claim-details').hidden = true;
-  node('account-state').textContent =
+    connected = true;
+    node('connected-workspace').hidden = false;
+    node('connect-form').hidden = true;
+    node('claim-details').hidden = true;
+    node('account-state').textContent =
     `Connected ${identity.account.id} · ${show(identity.account.status)} · authorization version ${show(identity.account.auth_version)}. Owner-only workspace access.`;
-  await loadWorkspaces();
-  feedback('Account connected with a signed identity query.');
+    await loadWorkspaces();
+    feedback('Account connected with a signed identity query.');
 }
 async function allPages(kind: string, payload: Row): Promise<Row[]> {
   if (!client) throw new Error('Connect your account first.');
   const caller = client,
-    signal = scopeRead.signal,
-    items: Row[] = [];
+  signal = scopeRead.signal,
+  items: Row[] = [];
   let cursor: string | null = null;
   do {
     const page = await caller.query(kind, { ...payload, limit: 100, ...(cursor ? { cursor } : {}) }, signal);
@@ -179,7 +210,7 @@ async function allPages(kind: string, payload: Row): Promise<Row[]> {
     cursor = page.next_cursor;
     if (items.length > 10_000) throw new Error('Too many records to select here. Use a narrower API query.');
   } while (cursor);
-  return items;
+    return items;
 }
 function option(target: HTMLSelectElement, value: string, label: string): void {
   const item = el('option', label);
@@ -188,20 +219,20 @@ function option(target: HTMLSelectElement, value: string, label: string): void {
 }
 async function loadWorkspaces(preferred?: string): Promise<void> {
   const turn = generation,
-    previous = preferred ?? select('workspace-select').value,
-    previousProject = select('project-select').value;
+  previous = preferred ?? select('workspace-select').value,
+  previousProject = select('project-select').value;
   const rows = await allPages('workspaces', {});
   if (turn !== generation) return;
   if (
     !rows.every((row) => typeof row.id === 'string' && typeof row.name === 'string' && typeof row.version === 'number')
   )
     throw new Error('Unsupported workspace metadata');
-  workspaces = rows;
-  const picker = select('workspace-select');
-  picker.replaceChildren();
-  for (const row of rows) option(picker, String(row.id), `${row.name} · v${row.version}`);
-  if (rows.some((row) => row.id === previous)) picker.value = previous;
-  await loadProjects(previousProject);
+    workspaces = rows;
+    const picker = select('workspace-select');
+    picker.replaceChildren();
+    for (const row of rows) option(picker, String(row.id), `${row.name} · v${row.version}`);
+    if (rows.some((row) => row.id === previous)) picker.value = previous;
+    await loadProjects(previousProject);
 }
 export async function refreshWorkspaceProjects(): Promise<void> {
   await loadWorkspaces();
@@ -211,7 +242,7 @@ async function loadProjects(preferred?: string): Promise<void> {
   select('project-select').replaceChildren();
   invalidate();
   const workspace = workspaces.find((row) => row.id === select('workspace-select').value),
-    turn = generation;
+  turn = generation;
   node('workspace-context').textContent = workspace ? String(workspace.name) : 'No workspace selected';
   if (!workspace) {
     node('workspace-projects').replaceChildren(el('p', 'Create a workspace to organize your projects.'));
@@ -222,34 +253,34 @@ async function loadProjects(preferred?: string): Promise<void> {
   if (
     !rows.every(
       (row) =>
-        typeof row.id === 'string' &&
-        typeof row.slug === 'string' &&
-        typeof row.kind === 'string' &&
-        typeof row.version === 'number',
+      typeof row.id === 'string' &&
+      typeof row.slug === 'string' &&
+      typeof row.kind === 'string' &&
+      typeof row.version === 'number',
     )
   )
     throw new Error('Unsupported project metadata');
-  projects = rows;
-  const picker = select('project-select');
-  option(picker, '', 'Choose a project');
-  const list = node('workspace-projects');
-  list.replaceChildren();
-  if (!rows.length)
-    list.append(
-      el('p', 'No projects in this workspace. Create a Bucket, Static Sites, Fullstack or AppForge project above.'),
-    );
-  for (const row of rows) {
-    option(picker, String(row.id), `${row.slug} · ${row.kind}`);
-    const item = el('section', '', 'row');
-    item.append(
-      el('strong', String(row.slug)),
-      el('span', `${row.kind} · ${row.status} · v${row.version}`),
-      el('code', String(row.id)),
-    );
-    list.append(item);
-  }
-  if (preferred && rows.some((row) => row.id === preferred)) picker.value = preferred;
-  window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
+    projects = rows;
+    const picker = select('project-select');
+    option(picker, '', 'Choose a project');
+    const list = node('workspace-projects');
+    list.replaceChildren();
+    if (!rows.length)
+      list.append(
+        el('p', 'No projects in this workspace. Create a Bucket, Static Sites, Fullstack or AppForge project above.'),
+      );
+    for (const row of rows) {
+      option(picker, String(row.id), `${row.slug} · ${row.kind}`);
+      const item = el('section', '', 'row');
+      item.append(
+        el('strong', String(row.slug)),
+                  el('span', `${row.kind} · ${row.status} · v${row.version}`),
+                  el('code', String(row.id)),
+      );
+      list.append(item);
+    }
+    if (preferred && rows.some((row) => row.id === preferred)) picker.value = preferred;
+    window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
 }
 // Preserve a command key after an ambiguous transport result. Re-submitting the
 // unchanged intent signs a fresh nonce but cannot silently create a second effect.
@@ -261,7 +292,7 @@ export async function workspaceCommand(
 ): Promise<CommandResult> {
   if (!target) throw new Error('Connect your account first.');
   const fingerprint = JSON.stringify(payload),
-    previous = commands.get(path);
+  previous = commands.get(path);
   const command = previous?.fingerprint === fingerprint ? previous : { fingerprint, key: crypto.randomUUID() };
   commands.set(path, command);
   const result = await target.command(path, action, { ...payload, idempotency_key: command.key });
@@ -270,7 +301,7 @@ export async function workspaceCommand(
     void inspectOperation(result.operation_id).catch((error) => {
       if (!operationRead.signal.aborted) feedback(errorText(error), true);
     });
-  return result;
+      return result;
 }
 export function commandFeedback(result: CommandResult): void {
   feedback(
@@ -287,34 +318,34 @@ node('claim-form').addEventListener('submit', (event) => {
   void run(async () => {
     if (!key) throw new Error('Load an identity key first.');
     const candidate = newClient(true),
-      originalKey = key;
-    claimingClient = candidate;
-    const values = new FormData(event.target as HTMLFormElement);
-    const parsed = claimAccountPayload({
-      idempotency_key: 'validate',
-      expected_version: 0,
-      legacy_owner: `ed25519:${key.public_key}`,
-      workspace_name: String(values.get('workspace_name')),
-    });
-    const { idempotency_key: _, ...payload } = parsed;
-    const result = await workspaceCommand('/api/v2/accounts/claim', 'accounts.claim', payload, candidate);
-    if (key !== originalKey) {
-      candidate.dispose();
-      return;
-    }
-    input('account-id').value = `acct_${key.public_key}`;
-    input('account-key-id').value = `key_${key.public_key}`;
-    claimingClient = null;
-    await connect(candidate);
-    commandFeedback(result);
+           originalKey = key;
+           claimingClient = candidate;
+           const values = new FormData(event.target as HTMLFormElement);
+           const parsed = claimAccountPayload({
+             idempotency_key: 'validate',
+             expected_version: 0,
+             legacy_owner: `ed25519:${key.public_key}`,
+             workspace_name: String(values.get('workspace_name')),
+           });
+           const { idempotency_key: _, ...payload } = parsed;
+           const result = await workspaceCommand('/api/v2/accounts/claim', 'accounts.claim', payload, candidate);
+           if (key !== originalKey) {
+             candidate.dispose();
+             return;
+           }
+           input('account-id').value = `acct_${key.public_key}`;
+           input('account-key-id').value = `key_${key.public_key}`;
+           claimingClient = null;
+           await connect(candidate);
+           commandFeedback(result);
   });
 });
 node('workspace-create-form').addEventListener('submit', (event) => {
   event.preventDefault();
   void run(async () => {
     const caller = client,
-      turn = generation,
-      values = new FormData(event.target as HTMLFormElement);
+    turn = generation,
+    values = new FormData(event.target as HTMLFormElement);
     const parsed = createWorkspacePayload({
       idempotency_key: 'validate',
       expected_version: 0,
@@ -338,7 +369,7 @@ node('project-create-form').addEventListener('submit', (event) => {
       expected_version: scope.workspace.version,
       workspace_id: scope.workspace.id,
       slug: String(values.get('slug')),
-      kind: String(values.get('kind')),
+                                        kind: String(values.get('kind')),
     });
     const { idempotency_key: _, ...payload } = parsed;
     const result = await workspaceCommand('/api/v2/projects', 'projects.create', payload);
@@ -352,9 +383,9 @@ node('project-create-form').addEventListener('submit', (event) => {
 select('workspace-select').addEventListener(
   'change',
   () =>
-    void loadProjects().catch((error) => {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) feedback(errorText(error), true);
-    }),
+  void loadProjects().catch((error) => {
+    if (!(error instanceof DOMException && error.name === 'AbortError')) feedback(errorText(error), true);
+  }),
 );
 select('project-select').addEventListener('change', () => {
   invalidate();
@@ -366,134 +397,152 @@ for (const id of ['account-id', 'account-key-id', 'account-environment'])
     if (client) disconnect();
   });
 
-function renderTable(target: HTMLElement, page: Page, kind: string, append: boolean): void {
-  if (!append) target.replaceChildren();
-  if (kind === 'usage' && !append)
-    target.append(
-      el(
-        'p',
-        page.policy_status === 'POLICY_UNCONFIGURED'
-          ? 'Plan limits not configured. Affected chargeable operations remain blocked; reads and cleanup remain available.'
-          : 'Policy records are shown as returned. Unapproved limits remain unconfigured.',
-      ),
-    );
-  if (!page.items.length && !append)
-    target.append(
-      el(
-        'p',
-        kind === 'usage'
-          ? 'No usage meters observed. This does not mean zero usage.'
-          : 'No records returned for this account.',
-      ),
-    );
-  target.append(el('p', `Observed ${time(page.observed_at)}`, 'muted'));
-  for (const row of page.items) {
-    const section = el('section', '', 'record-row');
-    if (kind === 'usage') {
-      section.append(el('h3', `${show(row.meter)} · ${show(row.credit_kind)}`));
-      section.append(
-        el(
-          'p',
-          `Window ${show(row.window)} · Consumed ${show(row.used)} · Reserved ${show(row.reserved)} · Limit ${row.approved_at && row.limit_amount !== null ? show(row.limit_amount) : 'Not configured'}`,
-        ),
-      );
-      section.append(
-        el(
-          'small',
-          `Policy ${show(row.policy_version)} · Approved ${time(row.approved_at)} · Amounts retain the server meter's units; provider gas and escrow are separate.`,
-        ),
-      );
-    } else if (kind === 'activity') {
-      section.append(
-        el('strong', show(row.event_type)),
-        el('p', `Actor ${show(row.actor)} · ${time(row.created_at)}`),
-        el('code', `Resource ${show(row.resource_id)} · Operation ${show(row.operation_id)}`),
-      );
-    } else {
-      section.append(
-        el('strong', `${show(row.type)} · ${show(row.status)}`),
-        el('p', `Created ${time(row.created_at)} · Deadline ${time(row.deadline_at)}`),
-      );
-      const inspect = el('button', `Inspect ${show(row.operation_id)}`, 'button quiet');
-      inspect.addEventListener('click', () => void run(() => inspectOperation(String(row.operation_id))));
-      section.append(inspect);
-      if (row.error_code) section.append(el('p', String(row.error_code)));
+    function renderTable(target: HTMLElement, page: Page, kind: string, append: boolean): void {
+      if (!append) target.replaceChildren();
+      if (kind === 'usage' && !append) {
+        target.append(
+          el(
+            'p',
+             page.policy_status === 'POLICY_UNCONFIGURED'
+             ? 'Plan limits not configured. Affected chargeable operations remain blocked; reads and cleanup remain available.'
+             : 'Policy records are shown as returned. Unapproved limits remain unconfigured.',
+          ),
+        );
+        const ent = (page as Page & { entitlements?: Row | null }).entitlements;
+        if (ent && record(ent)) renderEntitlementsCard(target, ent);
+      }
+      if (!page.items.length && !append)
+        target.append(
+          el(
+            'p',
+             kind === 'usage'
+             ? 'No usage meters observed. This does not mean zero usage.'
+             : 'No records returned for this account.',
+          ),
+        );
+      target.append(el('p', `Observed ${time(page.observed_at)}`, 'muted'));
+      for (const row of page.items) {
+        const section = el('section', '', 'record-row');
+        if (kind === 'usage') {
+          const used = typeof row.used === 'number' ? row.used : 0;
+          const reserved = typeof row.reserved === 'number' ? row.reserved : 0;
+          const limit =
+          row.approved_at && typeof row.limit_amount === 'number' && row.limit_amount > 0 ? row.limit_amount : null;
+          const total = used + reserved;
+          const pct = limit ? Math.min(100, Math.round((total / limit) * 100)) : null;
+          const badge = pct === null ? '' : pct >= 100 ? ' · LIMIT REACHED' : pct >= 80 ? ' · NEAR LIMIT' : '';
+
+          section.append(el('h3', `${show(row.meter)} · ${show(row.credit_kind)}${badge}`));
+          if (limit !== null && pct !== null) {
+            const bar = el('progress');
+            bar.max = limit;
+            bar.value = Math.min(total, limit);
+            bar.setAttribute('aria-label', `${show(row.meter)} usage ${pct}%`);
+            section.append(bar);
+          }
+          section.append(
+            el(
+              'p',
+               `Window ${show(row.window)} · Consumed ${formatMeterValue(row.meter, row.used)} · Reserved ${formatMeterValue(row.meter, row.reserved)} · Limit ${limit !== null ? `${formatMeterValue(row.meter, limit)} (${pct}%)` : 'Not configured'}`,
+            ),
+          );
+          section.append(
+            el(
+              'small',
+               `Policy ${show(row.policy_version)} · Approved ${time(row.approved_at)} · Amounts retain the server meter's units; provider gas and escrow are separate.`,
+            ),
+          );
+        } else if (kind === 'activity') {
+          section.append(
+            el('strong', show(row.event_type)),
+                         el('p', `Actor ${show(row.actor)} · ${time(row.created_at)}`),
+                         el('code', `Resource ${show(row.resource_id)} · Operation ${show(row.operation_id)}`),
+          );
+        } else {
+          section.append(
+            el('strong', `${show(row.type)} · ${show(row.status)}`),
+                         el('p', `Created ${time(row.created_at)} · Deadline ${time(row.deadline_at)}`),
+          );
+          const inspect = el('button', `Inspect ${show(row.operation_id)}`, 'button quiet');
+          inspect.addEventListener('click', () => void run(() => inspectOperation(String(row.operation_id))));
+          section.append(inspect);
+          if (row.error_code) section.append(el('p', String(row.error_code)));
+        }
+        target.append(section);
+      }
     }
-    target.append(section);
-  }
-}
-async function loadList(kind: string, append = false): Promise<void> {
-  if (!client || !connected) throw new Error('Connect your account to query private records.');
-  listReads.get(kind)?.abort();
-  const read = new AbortController();
-  listReads.set(kind, read);
-  const caller = client,
-    turn = generation,
-    target = node(`${kind}-records`);
-  target.setAttribute('aria-busy', 'true');
-  try {
-    const page = await caller.query(
-      kind,
-      { limit: 50, ...(append && cursors[kind] ? { cursor: cursors[kind] } : {}) },
-      read.signal,
-    );
-    if (turn !== generation || caller !== client || read.signal.aborted) return;
-    cursors[kind] = page.next_cursor;
-    renderTable(target, page, kind, append);
-    node(`${kind}-more`).hidden = !page.next_cursor;
-  } catch (error) {
-    if (turn === generation && !read.signal.aborted) {
-      if (!append) target.replaceChildren(el('p', `Records unavailable: ${errorText(error)}. Use Refresh to retry.`));
-      throw error;
+    async function loadList(kind: string, append = false): Promise<void> {
+      if (!client || !connected) throw new Error('Connect your account to query private records.');
+      listReads.get(kind)?.abort();
+      const read = new AbortController();
+      listReads.set(kind, read);
+      const caller = client,
+      turn = generation,
+      target = node(`${kind}-records`);
+      target.setAttribute('aria-busy', 'true');
+      try {
+        const page = await caller.query(
+          kind,
+          { limit: 50, ...(append && cursors[kind] ? { cursor: cursors[kind] } : {}) },
+                                        read.signal,
+        );
+        if (turn !== generation || caller !== client || read.signal.aborted) return;
+        cursors[kind] = page.next_cursor;
+        renderTable(target, page, kind, append);
+        node(`${kind}-more`).hidden = !page.next_cursor;
+      } catch (error) {
+        if (turn === generation && !read.signal.aborted) {
+          if (!append) target.replaceChildren(el('p', `Records unavailable: ${errorText(error)}. Use Refresh to retry.`));
+          throw error;
+        }
+      } finally {
+        if (listReads.get(kind) === read) target.removeAttribute('aria-busy');
+      }
     }
-  } finally {
-    if (listReads.get(kind) === read) target.removeAttribute('aria-busy');
-  }
-}
-async function inspectOperation(id: string): Promise<void> {
-  if (!client) return;
-  operationRead.abort();
-  operationRead = new AbortController();
-  const caller = client,
-    signal = AbortSignal.any([operationRead.signal, scopeRead.signal]);
-  await pollOperation(
-    () => caller.query('operations', { operation_id: id, limit: 1 }, signal),
-    (page) => renderOperation(id, page),
-    signal,
-  );
-}
-function renderOperation(id: string, page: { items: Row[]; steps?: Row[] }): void {
-  const target = node('operation-detail');
-  target.hidden = false;
-  target.replaceChildren(el('h3', `Operation ${id}`));
-  for (const row of page.items)
-    target.append(el('p', `${show(row.type)} · ${show(row.status)} · Resource ${show(row.resource_id)}`));
-  const steps = el('ol');
-  for (const step of page.steps ?? []) {
-    const item = el('li', `${show(step.step)} · ${show(step.state)} · ${time(step.updated_at)}`);
-    steps.append(item);
-  }
-  target.append(steps);
-  if (!steps.children.length)
-    target.append(
-      el('p', 'No external operation steps recorded. Metadata completion does not assert provider readiness.'),
-    );
-}
-for (const kind of ['usage', 'activity', 'operations']) {
-  node(`${kind}-refresh`).addEventListener('click', () => void run(() => loadList(kind)));
-  node(`${kind}-more`).addEventListener('click', () => void run(() => loadList(kind, true)));
-}
-window.addEventListener('permahub:destination', (event) => {
-  const destination = (event as CustomEvent<string>).detail;
-  if (!connected) return;
-  if (destination === 'usage') void run(() => loadList('usage'));
-  if (destination === 'activity')
-    void run(async () => {
-      await loadList('activity');
-      await loadList('operations');
+    async function inspectOperation(id: string): Promise<void> {
+      if (!client) return;
+      operationRead.abort();
+      operationRead = new AbortController();
+      const caller = client,
+      signal = AbortSignal.any([operationRead.signal, scopeRead.signal]);
+      await pollOperation(
+        () => caller.query('operations', { operation_id: id, limit: 1 }, signal),
+                          (page) => renderOperation(id, page),
+                          signal,
+      );
+    }
+    function renderOperation(id: string, page: { items: Row[]; steps?: Row[] }): void {
+      const target = node('operation-detail');
+      target.hidden = false;
+      target.replaceChildren(el('h3', `Operation ${id}`));
+      for (const row of page.items)
+        target.append(el('p', `${show(row.type)} · ${show(row.status)} · Resource ${show(row.resource_id)}`));
+      const steps = el('ol');
+      for (const step of page.steps ?? []) {
+        const item = el('li', `${show(step.step)} · ${show(step.state)} · ${time(step.updated_at)}`);
+        steps.append(item);
+      }
+      target.append(steps);
+      if (!steps.children.length)
+        target.append(
+          el('p', 'No external operation steps recorded. Metadata completion does not assert provider readiness.'),
+        );
+    }
+    for (const kind of ['usage', 'activity', 'operations']) {
+      node(`${kind}-refresh`).addEventListener('click', () => void run(() => loadList(kind)));
+      node(`${kind}-more`).addEventListener('click', () => void run(() => loadList(kind, true)));
+    }
+    window.addEventListener('permahub:destination', (event) => {
+      const destination = (event as CustomEvent<string>).detail;
+      if (!connected) return;
+      if (destination === 'usage') void run(() => loadList('usage'));
+      if (destination === 'activity')
+        void run(async () => {
+          await loadList('activity');
+          await loadList('operations');
+        });
     });
-});
-window.addEventListener('pagehide', () => {
-  key = null;
-  disconnect();
-});
+    window.addEventListener('pagehide', () => {
+      key = null;
+      disconnect();
+    });
