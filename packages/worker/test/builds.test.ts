@@ -233,10 +233,24 @@ describe('Worker owned source/build integration with D1 and signed commands', ()
       const before = await db.prepare('SELECT version,cancel_requested FROM source_builds WHERE id=?').bind(f.build.resource_id).first<{ version: number; cancel_requested: number }>();
       const response = await post(f.app, f.k, `/builds/${f.build.resource_id}/cancel`, 'builds.cancel', fields(before!.version));
       expect(response.status, await response.clone().text()).toBe(201);
-      expect(await response.json()).toMatchObject({ status: 'succeeded', build_state: state, resource_version: before!.version });
+      expect(await response.json()).toMatchObject({ status: 'succeeded', build_state: state, resource_version: before!.version, outcome: 'already_terminated' });
       expect(await db.prepare('SELECT version,cancel_requested FROM source_builds WHERE id=?').bind(f.build.resource_id).first()).toEqual(before);
       expect(await db.prepare("SELECT 1 FROM operation_steps WHERE command_id IN (SELECT id FROM commands WHERE resource_id=?) AND step='cancel'").bind(f.build.resource_id).first()).toBeNull();
       expect(f.actions).toEqual([]);
+  });
+  it('PH-22 completes and audits a pending cancel when the build fails first', async () => {
+    const f = await admitted();
+    await applyTrustedBuildObservation(session(), f.build.resource_id, 1, await f.observation(f.request, 'building'), f.pipeline);
+    const cancel = await result(await post(f.app, f.k, '/builds/' + f.build.resource_id + '/cancel', 'builds.cancel', fields(2)), 202);
+    const row = await applyTrustedBuildObservation(session(), f.build.resource_id, 2, await f.observation(f.request, 'failed'), f.pipeline);
+    expect(row.dispatch_state).toBe('completed');
+    const command = await db.prepare('SELECT status,result FROM commands WHERE id=?').bind(cancel.operation_id).first<{ status: string; result: string }>();
+    expect(command?.status).toBe('succeeded');
+    expect(JSON.parse(command!.result)).toMatchObject({ status: 'succeeded', outcome: 'already_terminated' });
+    expect(await db.prepare("SELECT state FROM operation_steps WHERE command_id=? AND step='cancel'").bind(cancel.operation_id).first()).toMatchObject({ state: 'succeeded' });
+    const audit = await db.prepare("SELECT event_type,redacted_detail FROM audit_events WHERE operation_id=? AND event_type='build.cancel.auto_completed'").bind(cancel.operation_id).first<{ event_type: string; redacted_detail: string }>();
+    expect(audit?.event_type).toBe('build.cancel.auto_completed');
+    expect(JSON.parse(audit!.redacted_detail)).toMatchObject({ outcome: 'already_terminated', terminal_status: 'failed' });
   });
   it('PH-21 retries a proven pre-submit verification failure by submitting once', async () => {
     const f = await admitted(); const claimed = await event(f.build.resource_id);

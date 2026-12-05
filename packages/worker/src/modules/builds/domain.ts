@@ -498,7 +498,11 @@ export async function cancelBuild(ctx: ControlContext, buildId: string) {
         resourceId: buildId,
         resourceVersion: row.version,
         status: 'succeeded' as const,
-        resultDetails: { build_state: row.state as 'ready' | 'failed' | 'cancelled' | 'expired' },
+        resultDetails: {
+          build_state: row.state as 'ready' | 'failed' | 'cancelled' | 'expired',
+          outcome: 'already_terminated',
+        },
+        eventType: 'build.cancel.already_terminated',
         guards: [guard(
           'build-terminal-version',
           'EXISTS(SELECT 1 FROM source_builds WHERE id=? AND account_id=? AND version=? AND state=?)',

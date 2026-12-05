@@ -132,6 +132,8 @@ async function persistResult(
         : terminal(result.state)
           ? 'completed'
           : row.dispatch_state;
+  const cancelOutcome = result.state === 'cancelled' ? 'cancelled' : 'already_terminated';
+  const cancelEvent = result.state === 'cancelled' ? 'build.cancel.completed' : 'build.cancel.auto_completed';
   try {
     await db.batch([
       ...guards.map((g) =>
@@ -190,32 +192,17 @@ async function persistResult(
           JSON.stringify({ state: result.state, sequence, evidence_sha256: evidenceHash }),
           time,
         ),
-      ...(row.cancel_requested
+      ...(terminal(result.state)
         ? [
-            db
-              .prepare(
-                "UPDATE operation_steps SET state=?,version=version+1,updated_at=?,receipt_ref=? WHERE step='cancel' AND command_id IN (SELECT id FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted')",
-              )
-              .bind(
-                result.state === 'cancelled'
-                  ? 'succeeded'
-                  : result.state === 'unknown'
-                    ? 'outcome_unknown'
-                    : 'waiting_external',
-                time,
-                evidenceHash,
-                row.account_id,
-                row.id,
-              ),
-          ]
-        : []),
-      ...(result.state === 'cancelled'
-        ? [
-            db
-              .prepare(
-                "UPDATE commands SET status='succeeded' WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
-              )
-              .bind(row.account_id, row.id),
+            db.prepare(
+              "INSERT INTO audit_events(id,account_id,actor,operation_id,event_type,resource_id,redacted_detail,created_at) SELECT lower(hex(randomblob(16))),account_id,'system:build-observer',id,?,?,?,? FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
+            ).bind(cancelEvent, row.id, JSON.stringify({ outcome: cancelOutcome, terminal_status: result.state }), time, row.account_id, row.id),
+            db.prepare(
+              "UPDATE operation_steps SET state='succeeded',version=version+1,updated_at=?,receipt_ref=? WHERE step='cancel' AND command_id IN (SELECT id FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted')",
+            ).bind(time, evidenceHash, row.account_id, row.id),
+            db.prepare(
+              "UPDATE commands SET status='succeeded',result=json_set(result,'$.status','succeeded','$.outcome',?) WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
+            ).bind(cancelOutcome, row.account_id, row.id),
           ]
         : []),
     ]);

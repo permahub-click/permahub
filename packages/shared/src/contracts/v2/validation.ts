@@ -65,6 +65,7 @@ export interface CommandResult {
   status_url: '/api/v2/operations/query';
   released_fqdn?: string;
   build_state?: 'ready' | 'failed' | 'cancelled' | 'expired';
+  outcome?: 'already_terminated' | 'cancelled' | 'auto_completed_terminal';
 }
 export const parseCommandResult = strictObject({
   operation_id: opaqueId,
@@ -74,4 +75,5 @@ export const parseCommandResult = strictObject({
   status_url: literal('/api/v2/operations/query'),
   released_fqdn: optional(text(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, 253)),
   build_state: optional(enumeration(['ready', 'failed', 'cancelled', 'expired'] as const)),
+  outcome: optional(enumeration(['already_terminated', 'cancelled', 'auto_completed_terminal'] as const)),
 });
