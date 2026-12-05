@@ -60,6 +60,29 @@ const { destination } = Astro.props;
   <section data-surface="settings" hidden={destination !== 'settings'} aria-label="Settings">
     <section class="panel detail"><h2>Appearance</h2><label for="theme-select">Color theme</label><select id="theme-select" aria-describedby="theme-help"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select><p id="theme-help" class="muted">System follows your device. Only this preference is stored in this browser when storage is available.</p><p id="theme-status" role="status"></p></section>
     <section class="panel detail"><h2>Identity and authorization</h2><p id="settings-key-context">No signing key loaded.</p><button class="button quiet" id="settings-identity-open" aria-haspopup="dialog">Manage signing key</button><p class="muted">Connect or claim your account above to authorize owner-only workspace actions. Provider wallets remain separate. Recovery is policy dependent; keep your identity file safe.</p></section>
+    <section class="panel detail" id="recovery-panel">
+      <h2>Account recovery (1-of-1 · 14-day timelock)</h2>
+      <p id="recovery-state">Connect your account to inspect recovery policy.</p>
+      <form id="recovery-configure-form" class="link-form" hidden>
+        <label>Independent recovery public key (64-char hex)
+          <input name="recovery_public_key" type="text" required pattern="[0-9a-f]{64}" spellcheck="false" autocomplete="off" />
+        </label>
+        <button class="button primary" type="submit">Enroll recovery key</button>
+      </form>
+      <button id="recovery-cancel-btn" class="button quiet" type="button" hidden>Cancel pending recovery (Owner veto)</button>
+      <details class="section-block">
+        <summary>Recovery key actions (if owner key is lost)</summary>
+        <p class="muted">Load your enrolled recovery key above, enter the target Account ID and current Auth Version, then request or finalize recovery after the 14-day timelock expires.</p>
+        <div class="form-grid">
+          <label>Expected auth version<input id="recovery-expected-version" type="number" min="1" value="1" /></label>
+        </div>
+        <div class="owner-input">
+          <button id="recovery-request-btn" class="button quiet" type="button" data-key-required>Request recovery</button>
+          <button id="recovery-finalize-btn" class="button primary" type="button" data-key-required>Finalize recovery</button>
+        </div>
+      </details>
+      <p id="recovery-feedback" class="muted" role="status"></p>
+    </section>
   </section>
   <footer><span>Signed account data is private. Legacy owner reads remain public.</span><span>Bucket · Static Sites · Fullstack · AppForge</span></footer>
 </AppShell>

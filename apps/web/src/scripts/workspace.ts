@@ -61,6 +61,8 @@ export interface WorkspaceScope {
 let key: KeyFile | null = null,
 client: V2Client | null = null,
 connected = false;
+let currentAccount: Row | null = null,
+  currentRecovery: Row | null = null;
 let claimingClient: V2Client | null = null;
 let workspaces: Row[] = [],
 projects: Row[] = [],
@@ -141,6 +143,8 @@ function disconnect(): void {
   claimingClient = null;
   client = null;
   connected = false;
+  currentAccount = null;
+  currentRecovery = null;
   workspaces = [];
   projects = [];
   commands.clear();
@@ -152,8 +156,43 @@ function disconnect(): void {
   node('claim-details').hidden = false;
   node('workspace-projects').replaceChildren(el('p', 'Connect your account to load authorized project metadata.'));
   node('workspace-context').textContent = 'No signed workspace';
+  renderRecovery();
   invalidate();
   updateButtons();
+}
+function renderRecovery(): void {
+  const state = node('recovery-state'),
+  form = node('recovery-configure-form'),
+    cancelBtn = node('recovery-cancel-btn');
+  if (!connected || !currentAccount) {
+    state.textContent = 'Connect your account to inspect recovery policy.';
+    form.hidden = true;
+    cancelBtn.hidden = true;
+    return;
+  }
+  const policy = record(currentRecovery?.policy) ? currentRecovery.policy : null;
+  const pendingReq = record(currentRecovery?.pending_request) ? currentRecovery.pending_request : null;
+  input('recovery-expected-version').value = String(currentAccount.auth_version ?? 1);
+  if (!policy) {
+    state.textContent =
+    'No recovery key enrolled. Enroll an independent Ed25519 public key to enable 14-day timelock recovery.';
+  form.hidden = false;
+  cancelBtn.hidden = true;
+  return;
+  }
+  form.hidden = true;
+  if (pendingReq) {
+    const review = pendingReq.admin_review_required
+    ? pendingReq.admin_reviewed_at
+    ? ' · Admin approved'
+    : ' · Admin review required'
+    : '';
+    state.textContent = `Recovery pending (${show(pendingReq.id)}) · Matures ${show(pendingReq.expires_at)}${review}.`;
+    cancelBtn.hidden = false;
+  } else {
+    state.textContent = `Recovery key enrolled (${String(policy.recovery_public_key).slice(0, 12)}…) · No pending recovery request.`;
+    cancelBtn.hidden = true;
+  }
 }
 export function setWorkspaceKey(value: KeyFile | null): void {
   disconnect();
@@ -190,6 +229,9 @@ async function connect(candidate: V2Client): Promise<void> {
   )
     throw new Error('Unsupported identity response');
     connected = true;
+    currentAccount = identity.account;
+    currentRecovery = record(identity.recovery) ? identity.recovery : null;
+    renderRecovery();
     node('connected-workspace').hidden = false;
     node('connect-form').hidden = true;
     node('claim-details').hidden = true;
@@ -542,6 +584,71 @@ for (const id of ['account-id', 'account-key-id', 'account-environment'])
           await loadList('operations');
         });
     });
+    node('recovery-configure-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      void run(async () => {
+        if (!client || !currentAccount) throw new Error('Connect your account first.');
+        const values = new FormData(event.target as HTMLFormElement);
+        const recoveryKey = String(values.get('recovery_public_key') ?? '').trim().toLowerCase();
+        const accountId = String(currentAccount.id);
+        const result = await client.command(
+          `/api/v2/accounts/${accountId}/recovery/configure`,
+          'accounts.recovery.configure',
+          {
+            recovery_public_key: recoveryKey,
+            expected_version: Number(currentAccount.auth_version),
+          },
+        );
+        node('recovery-feedback').textContent = `Recovery key enrolled · Operation ${result.operation_id}.`;
+        await connect(newClient());
+      });
+    });
+
+    node('recovery-cancel-btn').addEventListener('click', () => {
+      void run(async () => {
+        if (!client || !currentAccount) throw new Error('Connect your account first.');
+        const accountId = String(currentAccount.id);
+        const result = await client.command(
+          `/api/v2/accounts/${accountId}/recovery/cancel`,
+          'accounts.recovery.cancel',
+          {
+            expected_version: Number(currentAccount.auth_version),
+          },
+        );
+        node('recovery-feedback').textContent = `Pending recovery cancelled (vetoed) · Operation ${result.operation_id}.`;
+        await connect(newClient());
+      });
+    });
+
+    for (const kind of ['request', 'finalize'] as const) {
+      node(`recovery-${kind}-btn`).addEventListener('click', () => {
+        void run(async () => {
+          if (!key) throw new Error('Load your enrolled recovery key first.');
+          const accountId = input('account-id').value.trim();
+          const expectedVersion = Number(input('recovery-expected-version').value);
+          if (!accountId) throw new Error('Enter the target Account ID above.');
+          const recoveryClient = new V2Client({
+            key,
+            accountId,
+            keyId: `key_${key.public_key}`,
+            environment: environment(select('account-environment').value),
+          });
+          try {
+            const result = await recoveryClient.command(
+              `/api/v2/accounts/${accountId}/recovery/${kind}`,
+              `accounts.recovery.${kind}`,
+              { expected_version: expectedVersion },
+            );
+            node('recovery-feedback').textContent =
+            kind === 'request'
+        ? `Recovery requested (14-day timelock started) · Operation ${result.operation_id}.`
+        : `Recovery finalized · Owner key rotated · Operation ${result.operation_id}.`;
+          } finally {
+            recoveryClient.dispose();
+          }
+        });
+      });
+    }
     window.addEventListener('pagehide', () => {
       key = null;
       disconnect();

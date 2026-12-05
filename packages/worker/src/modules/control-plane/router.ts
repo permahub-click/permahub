@@ -203,8 +203,26 @@ query('/identity/query', 'identity.query', async (ctx, p) => {
         'SELECT id,public_key,role,status,created_at,revoked_at FROM account_keys WHERE account_id=? ORDER BY id',
       )
       .bind(ctx.envelope.account_id),
+    ctx.db
+      .prepare('SELECT recovery_public_key,created_at FROM recovery_policies WHERE account_id=? LIMIT 1')
+      .bind(ctx.envelope.account_id),
+    ctx.db
+      .prepare(
+        "SELECT id,state,requested_at,expires_at,admin_review_required,admin_reviewed_at FROM recovery_requests WHERE account_id=? AND state='pending' LIMIT 1",
+      )
+      .bind(ctx.envelope.account_id),
   ]);
-  return { account: result[0]!.results[0], keys: result[1]!.results, recovery: { status: 'POLICY_UNCONFIGURED' } };
+  const policy = result[2]?.results[0] ?? null;
+  const pending = result[3]?.results[0] ?? null;
+  return {
+    account: result[0]!.results[0],
+    keys: result[1]!.results,
+    recovery: {
+      status: policy ? 'configured' : 'POLICY_UNCONFIGURED',
+      policy,
+      pending_request: pending,
+    },
+  };
 });
 query('/usage/query', 'usage.query', async (ctx, p) => {
   if (p.workspace_id || p.resource_id || p.operation_id) throw new ContractError('payload', 'Usage is account scoped');
