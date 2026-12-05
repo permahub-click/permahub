@@ -45,6 +45,53 @@ function reason(error: unknown): string {
       ? error.message
       : String(error);
 }
+function renderSandboxMonitor(section: HTMLElement, rows: Row[]): void {
+  const active = rows.filter((r) => r.desired_state === 'running').length;
+  const ready = rows.filter((r) => r.runtime_state === 'ready' || r.observed_state === 'ready').length;
+  const unknown = rows.filter(
+    (r) => r.desired_state === 'running' && (r.runtime_state === 'unknown' || !r.runtime_state),
+  ).length;
+  const banner = make('section', '', 'record-row');
+  banner.append(
+    make('strong', `Akash Sandbox Monitor · ${active} running · ${ready} ready · ${unknown} reconciling/unknown`),
+    make(
+      'p',
+      'Bounded testnet policy: 5 AKT (5,000,000 uAKT) monthly escrow cap · max 7-day preview TTL · Mainnet blocked.',
+      'muted',
+    ),
+  );
+  section.append(banner);
+}
+function renderWorkloadStatus(details: HTMLElement, row: Row): void {
+  const parts = [
+    `Network: ${display(row.network ?? 'akash-sandbox')}`,
+    `Chain: ${display(row.chain_state ?? row.observed_state ?? 'unknown')}`,
+    `Lease: ${display(row.lease_state ?? 'unknown')}`,
+    `Runtime: ${display(row.runtime_state ?? 'unknown')}`,
+  ];
+  if (typeof row.expires_at === 'number') {
+    const remaining = row.expires_at - Math.floor(Date.now() / 1000);
+    parts.push(
+      remaining > 0
+        ? `Expires: ${new Date(row.expires_at * 1000).toLocaleString()} (${Math.ceil(remaining / 3600)}h left)`
+        : `Expired: ${new Date(row.expires_at * 1000).toLocaleString()}`,
+    );
+  }
+  details.append(make('p', parts.join(' · '), 'muted'));
+  const endpointUrl =
+    typeof row.endpoint_url === 'string'
+      ? row.endpoint_url
+      : record(row.endpoint) && typeof row.endpoint.url === 'string'
+        ? row.endpoint.url
+        : null;
+  if (endpointUrl) {
+    const link = make('a', `Preview endpoint: ${endpointUrl}`);
+    link.href = endpointUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    details.append(link);
+  }
+}
 const controllers: (() => Promise<void>)[] = [];
 for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
   const kind = root.dataset.product as Kind,
@@ -172,6 +219,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
         section.append(make('p', `Observed ${new Date(page.observed_at * 1000).toLocaleString()}`, 'muted'));
         if (!page.items.length) section.append(make('p', 'No records returned. No external success is inferred.'));
         const visible = (row: Row) => result.value.query !== 'workloads' || row.service_id === resourceId;
+        if (result.value.query === 'workloads') renderSandboxMonitor(section, page.items.filter(visible));
         if (result.value.query === 'appforge/links')
           section.append(
             make(
@@ -192,6 +240,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
           for (const [name, value] of Object.entries(row)) {
             list.append(make('dt', name), make('dd', display(value)));
           }
+          if (result.value.query === 'workloads') renderWorkloadStatus(details, row);
           details.append(list);
           const choose = recordSelection(result.value.query, row);
           if (choose) details.append(choose);
