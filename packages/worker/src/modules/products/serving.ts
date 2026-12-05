@@ -1,4 +1,5 @@
 import type { Env } from '../../core';
+import { resolveSiteActiveGeneration } from './domain';
 
 export interface ResolvedSiteAsset {
   path: string;
@@ -43,16 +44,18 @@ export async function resolveActiveGeneration(
   if (!env.CONTROL_DB) return null;
   const db = env.CONTROL_DB.withSession('first-primary');
   const release = await db
-    .prepare('SELECT generation_id FROM site_releases WHERE id=? AND site_id=? AND account_id=?')
+    .prepare('SELECT id FROM site_releases WHERE id=? AND site_id=? AND account_id=?')
     .bind(releaseId, siteId, accountId)
-    .first<{ generation_id: string }>();
+    .first<{ id: string }>();
   if (!release) return null;
+  const generationId = await resolveSiteActiveGeneration({ db, envelope: { account_id: accountId } }, releaseId);
+  if (!generationId) return null;
 
   const generation = await db
     .prepare(
       "SELECT g.id,g.network FROM product_generations g JOIN product_resources r ON r.id=g.resource_id AND r.account_id=g.account_id WHERE g.id=? AND g.resource_id=? AND g.account_id=? AND r.kind='site' AND g.state='verified' AND g.content_scope='site-assets'",
     )
-    .bind(release.generation_id, siteId, accountId)
+    .bind(generationId, siteId, accountId)
     .first<{ id: string; network: 'irys-devnet' }>();
   if (!generation) return null;
 

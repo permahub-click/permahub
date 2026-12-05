@@ -1,6 +1,12 @@
 import { canonicalize, sha256 } from '@permahub/shared';
 import { catalog, rpc, type Env } from '../../core';
-import { ContractError, type CommandResult } from '@permahub/shared/contracts/v2';
+import {
+  ContractError,
+  strictObject,
+  commandFields,
+  opaqueId,
+  type CommandResult,
+} from '@permahub/shared/contracts/v2';
 import {
   changedOne,
   ControlError,
@@ -406,6 +412,83 @@ export async function createSiteRelease(ctx: ControlContext, id: string) {
     };
   });
 }
+/** Resolve an owned release, including legacy releases without an active pointer. */
+export async function resolveSiteActiveGeneration(
+  ctx: { db: D1DatabaseSession; envelope: { account_id: string } },
+  releaseId: string,
+): Promise<string | null> {
+  const row = await ctx.db
+    .prepare(
+      'SELECT COALESCE(a.generation_id,r.generation_id) AS generation_id FROM site_releases r LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE r.id=? AND r.account_id=?',
+    )
+    .bind(releaseId, ctx.envelope.account_id)
+    .first<{ generation_id: string }>();
+  return row?.generation_id ?? null;
+}
+
+const siteRenewal = strictObject({ ...commandFields, new_generation_id: opaqueId });
+export async function renewSiteGeneration(
+  ctx: ControlContext,
+  releaseId: string,
+  newGenerationId: string,
+  siteId: string,
+) {
+  const p = siteRenewal(ctx.envelope.payload);
+  if (newGenerationId !== p.new_generation_id) throw new ContractError('payload.new_generation_id');
+  return executeDomainCommand(ctx, p, async (commandId) => {
+    await resource(ctx, siteId, 'site');
+    const release = await ctx.db
+      .prepare('SELECT id FROM site_releases WHERE id=? AND site_id=? AND account_id=?')
+      .bind(releaseId, siteId, ctx.envelope.account_id)
+      .first();
+    if (!release) throw missing();
+    const oldGenerationId = await resolveSiteActiveGeneration(ctx, releaseId);
+    const g = await generation(ctx, newGenerationId);
+    if (g.resource_id !== siteId) throw missing();
+    return {
+      resourceId: releaseId,
+      resourceVersion: p.expected_version + 1,
+      eventType: 'site.renewal.activated',
+      guards: [
+        ownerGuard(ctx, siteId, 'site'),
+        guard(
+          'site-renewal-generation',
+          "EXISTS(SELECT 1 FROM product_generations WHERE id=? AND resource_id=? AND account_id=? AND state='verified' AND content_scope='site-assets' AND version=?)",
+          [g.id, siteId, ctx.envelope.account_id, g.version],
+          'ARTIFACT_INVALID',
+          422,
+          'A verified complete site generation is required',
+        ),
+        guard(
+          'site-renewal-version',
+          'COALESCE((SELECT version FROM site_release_active_generations WHERE release_id=?),0)=?',
+          [releaseId, p.expected_version],
+        ),
+      ],
+      statements: [
+        ctx.db
+          .prepare(
+            'INSERT INTO site_release_active_generations(release_id,generation_id,version,activated_at) VALUES(?,?,1,?) ON CONFLICT(release_id) DO UPDATE SET generation_id=excluded.generation_id,version=site_release_active_generations.version+1,activated_at=excluded.activated_at WHERE site_release_active_generations.version=?',
+          )
+          .bind(releaseId, g.id, String(now()), p.expected_version),
+        changedOne(ctx, commandId, 'site-renewal-cas'),
+        ctx.db
+          .prepare('INSERT INTO audit_events VALUES(?,?,?,?,?,?,?,?)')
+          .bind(
+            crypto.randomUUID(),
+            ctx.envelope.account_id,
+            ctx.envelope.key_id,
+            commandId,
+            'site.renewal.activated',
+            releaseId,
+            canonicalize({ old_generation_id: oldGenerationId, new_generation_id: g.id }),
+            now(),
+          ),
+      ],
+    };
+  });
+}
+
 export async function activateSite(ctx: ControlContext, id: string, rollback: boolean, ports: ProductPorts) {
   const p = C.activateSite(ctx.envelope.payload);
   return executeDomainCommand(ctx, p, async (commandId) => {
@@ -447,6 +530,11 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
       guards,
       statements: [
         ...(await readbackEvidenceStatements(ctx, g, e)),
+        ctx.db
+          .prepare(
+            'INSERT INTO site_release_active_generations(release_id,generation_id,version,activated_at) VALUES(?,?,1,?) ON CONFLICT(release_id) DO UPDATE SET generation_id=excluded.generation_id,version=site_release_active_generations.version+1,activated_at=excluded.activated_at',
+          )
+          .bind(p.release_id, g.id, String(now())),
         ctx.db
           .prepare(
             "INSERT INTO site_channels(site_id,account_id,branch,active_release_id,version,route_state) VALUES(?,?,?,?,1,'active') ON CONFLICT(site_id,branch) DO UPDATE SET active_release_id=excluded.active_release_id,version=site_channels.version+1 WHERE site_channels.version=?",

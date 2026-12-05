@@ -210,6 +210,7 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
       ports: D.ProductPorts,
       binding: string | undefined,
       env: Env,
+      releaseId: string | undefined,
     ) => Promise<CommandResult>,
   ) {
     router.post(path, async (c) => {
@@ -217,7 +218,7 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
       const id = c.req.param('id');
       if (id) opaqueId(id, 'path.id');
       const ports = typeof source === 'function' ? source(c.env) : source;
-      const result = await handler(ctx, id ?? '', ports, c.req.param('binding'), c.env);
+      const result = await handler(ctx, id ?? '', ports, c.req.param('binding'), c.env, c.req.param('releaseId'));
       const bookmark = ctx.db.getBookmark();
       if (bookmark) c.header('X-D1-Bookmark', bookmark);
       return c.json(result, result.status === 'accepted' ? 202 : 201);
@@ -236,6 +237,11 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
   command('/generations/:id/verify', 'generations.verify', (ctx, id, ports) => D.verifyGeneration(ctx, id, ports));
   command('/bucket/:id/activate', 'bucket.activate', (ctx, id, ports) => D.activateBucket(ctx, id, ports));
   command('/sites/:id/releases', 'sites.releases.create', D.createSiteRelease);
+  command('/sites/:id/releases/:releaseId/renew', 'sites.renew', (ctx, id, _ports, _binding, _env, releaseId) => {
+    opaqueId(releaseId, 'path.releaseId');
+    const payload = ctx.envelope.payload as Record<string, unknown>;
+    return D.renewSiteGeneration(ctx, releaseId!, opaqueId(payload.new_generation_id, 'payload.new_generation_id'), id);
+  });
   command('/sites/:id/bindings', 'sites.bindings.create', (ctx, id, _ports, _binding, env) =>
     D.createSiteBinding(ctx, id, env),
   );
