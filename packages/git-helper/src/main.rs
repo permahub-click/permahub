@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{self, BufRead, Read, Write},
     process::{Command, Stdio},
     time::Duration,
@@ -207,6 +207,30 @@ struct Manifest {
     content_sha256: String,
     chunks: Vec<ChunkEntry>,
 }
+fn upload_chunk_set<'a>(
+    chunks: impl IntoIterator<Item = &'a [u8]>,
+    mut upload: impl FnMut(&[u8]) -> Result<String>,
+) -> Result<Vec<ChunkEntry>> {
+    let mut locators = HashMap::<String, String>::new();
+    chunks
+        .into_iter()
+        .map(|chunk| {
+            let digest = hex::encode(Sha256::digest(chunk));
+            let tx_id = if let Some(locator) = locators.get(&digest) {
+                locator.clone()
+            } else {
+                let locator = upload(chunk)?;
+                locators.insert(digest.clone(), locator.clone());
+                locator
+            };
+            Ok(ChunkEntry {
+                tx_id,
+                size: chunk.len(),
+                sha256: digest,
+            })
+        })
+        .collect()
+}
 #[cfg(test)]
 fn reconstruct(
     manifest: &Manifest,
@@ -362,15 +386,8 @@ impl Api {
                 data.len().div_ceil(CHUNK) * 160 + 256 <= DIRECT,
                 "Chunk manifest exceeds direct upload limit"
             );
-            let mut chunks = Vec::new();
             tags.insert("Permahub-Kind".into(), "chunk".into());
-            for chunk in data.chunks(CHUNK) {
-                chunks.push(ChunkEntry {
-                    tx_id: self.upload(chunk, &tags)?,
-                    size: chunk.len(),
-                    sha256: hex::encode(Sha256::digest(chunk)),
-                });
-            }
+            let chunks = upload_chunk_set(data.chunks(CHUNK), |chunk| self.upload(chunk, &tags))?;
             let manifest = Manifest {
                 version: 1,
                 git_sha1: Some(sha.to_string()),
@@ -688,7 +705,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
     fn key() -> KeyFile {
         let k = SigningKey::from_bytes(&[7; 32]);
         KeyFile {
@@ -766,6 +782,22 @@ mod tests {
             assert_eq!(reconstruct(&m, |id| Ok(store[id].clone())).unwrap(), data);
             assert!(reconstruct(&m, |_| Ok(vec![0])).is_err());
         }
+    }
+    #[test]
+    fn repeated_chunks_upload_once_and_keep_each_manifest_position() {
+        let repeated = vec![7u8; CHUNK];
+        let chunks = vec![repeated.as_slice(), repeated.as_slice()];
+        let mut uploads = 0;
+        let entries = upload_chunk_set(chunks, |_| {
+            uploads += 1;
+            Ok("verified-locator".to_string())
+        })
+        .unwrap();
+        assert_eq!(uploads, 1);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].tx_id, entries[1].tx_id);
+        assert_eq!(entries[0].sha256, entries[1].sha256);
+        assert_eq!(entries[0].size, CHUNK);
     }
     #[test]
     fn protocol_batches_and_options() {

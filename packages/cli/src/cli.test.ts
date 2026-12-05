@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hex, fromBase64, privateKey, verifyEnvelope, type KeyFile } from '@permahub/shared';
 import { main } from './index';
-import { storageUpload, uploadContent, uploadItem } from './upload';
+import { storageUpload, uploadChunksDeduplicated, uploadContent, uploadItem } from './upload';
 import { NativeIrysStorage, sha256 as nativeSha256, encodeLocator } from '../../providers/src/storage';
 import { nativeFixture } from '../../providers/test/fixture';
 import { createSocket } from 'node:dgram';
@@ -18,6 +18,19 @@ async function cli(home: string, args: string[]): Promise<{ code: number; stdout
   const process = Bun.spawn([Bun.which('bun')!, new URL('./index.ts', import.meta.url).pathname, ...args], { env: { ...Bun.env, HOME: home }, stdout: 'pipe', stderr: 'pipe' });
   return { code: await process.exited, stdout: await new Response(process.stdout).text(), stderr: await new Response(process.stderr).text() };
 }
+test('PH-20 deduplicates equal chunk bytes concurrently while preserving both manifest positions', async () => {
+  const first = new Uint8Array(90_000).fill(7), same = Uint8Array.from(first), different = new Uint8Array(90_000).fill(8);
+  let uploads = 0;
+  const locators = await uploadChunksDeduplicated([first, same, different], async () => {
+    const id = ++uploads;
+    await Promise.resolve();
+    return 'locator-' + id;
+  });
+  expect(uploads).toBe(2);
+  expect(locators).toHaveLength(3);
+  expect(locators[0]).toBe(locators[1]);
+  expect(locators[2]).not.toBe(locators[0]);
+});
 test('init creates independent protected keys and never replaces an existing identity', async () => {
   const path = await home(), first = await cli(path, ['init']); expect(first.code).toBe(0); expect(first.stdout.trim()).toMatch(/^ed25519:[a-f0-9]{64}$/);
   const identity = await readFile(join(path, '.permahub/key.json'), 'utf8'), upload = await readFile(join(path, '.permahub/upload-key.json'), 'utf8'); expect(identity).not.toBe(upload);

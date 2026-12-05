@@ -16,22 +16,39 @@ export async function uploadItem(data: Uint8Array, key: KeyFile, tags: Record<st
     return encodeLocator((await publishBytesFromEnvironment(data, tags)).locator);
   } finally { release(); }
 }
+/** Upload each unique chunk once while retaining one locator for every original
+ * position in the manifest. The job-local promise also coalesces concurrent copies. */
+export async function uploadChunksDeduplicated<T>(
+  chunks: readonly Uint8Array[],
+  upload: (chunk: Uint8Array) => Promise<T>,
+): Promise<T[]> {
+  const pending = new Map<string, Promise<T>>();
+  return Promise.all(chunks.map(async (chunk) => {
+    const key = chunk.length + ':' + await sha256(chunk);
+    let result = pending.get(key);
+    if (!result) {
+      result = upload(chunk);
+      pending.set(key, result);
+    }
+    return result;
+  }));
+}
 export async function uploadContent(data: Uint8Array, key: KeyFile, tags: Record<string, string>): Promise<{ id: string; chunked: boolean }> {
   assertNativeActivation(tags);
   if (data.length <= DIRECT_LIMIT) return { id: await uploadItem(data, key, { ...tags, 'Permahub-Kind': 'object' }), chunked: false };
   const count = Math.ceil(data.length / CHUNK_SIZE);
   const estimate = encoder.encode(canonicalize({ version: 1, total_size: data.length, content_sha256: '0'.repeat(64), chunks: Array.from({ length: count }, () => ({ tx_id: 'irys:devnet:' + '0'.repeat(43), size: CHUNK_SIZE, sha256: '0'.repeat(64) })) })).length + 80;
   if (estimate > DIRECT_LIMIT) throw new Error('Content requires a chunk manifest larger than 95,000 bytes');
-  const chunks: ChunkManifest['chunks'] = new Array(count);
-  let cursor = 0;
-  await Promise.all(Array.from({ length: Math.min(4, count) }, async () => {
-    while (cursor < count) {
-      const i = cursor++, chunk = data.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-      const locator = decodeLocator(await uploadItem(chunk, key, { ...tags, 'Permahub-Kind': 'chunk' }));
-      if (locator.backend !== 'irys' || locator.network !== 'irys-devnet') throw new Error('Chunk uploader returned a different storage network');
-      chunks[i] = { tx_id: locator.tx_id, size: chunk.length, sha256: await sha256(chunk) };
-    }
-  }));
+  const chunks: ChunkManifest['chunks'] = [];
+  const pieces = Array.from({ length: count }, (_, i) => data.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
+  const locators = await uploadChunksDeduplicated(pieces, async (chunk) => {
+    return decodeLocator(await uploadItem(chunk, key, { ...tags, 'Permahub-Kind': 'chunk' }));
+  });
+  for (let i = 0; i < pieces.length; i++) {
+    const chunk = pieces[i]!, locator = locators[i]!;
+    if (locator.backend !== 'irys' || locator.network !== 'irys-devnet') throw new Error('Chunk uploader returned a different storage network');
+    chunks.push({ tx_id: locator.tx_id, size: chunk.length, sha256: await sha256(chunk) });
+  }
   const manifest: ChunkManifest = { version: 1, ...(tags['Git-SHA1'] ? { git_sha1: tags['Git-SHA1'] } : {}), total_size: data.length, content_sha256: await sha256(data), chunks };
   return { id: await uploadItem(encoder.encode(canonicalize(manifest)), key, { ...tags, 'Permahub-Kind': 'manifest', 'Content-Type': 'application/json' }), chunked: true };
 }
