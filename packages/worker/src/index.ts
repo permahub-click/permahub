@@ -6,12 +6,12 @@ import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
 import { catalog, repoStub, rpc, object, objectOwner, accountForLegacyOwner, pathManifest, storedContent, repoAsset, verifyObject, HttpError, QuotaExceededError, requireValue, type Env } from './core';
 import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
-import { dispatchOutbox } from './modules/control-plane/delivery';
-import { createProductsRouter, expireProductWorkloads, renewStorageGenerations } from './modules/products';
+import { createProductsRouter } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
 import { consumeEgress } from './modules/products/quota';
 import { buildsRouter } from './modules/builds';
+import { cleanupOrphanResources, dispatchOutboxEvents, dispatchPendingBuilds, pollExpiredWorkloads, scheduleRenewals, type ConsumerEnv } from './modules/control-plane/consumers';
 export { RepoCoordinator, ObjectCoordinator } from './coordinators';
 const app = new Hono<{ Bindings: Env }>();
 export async function rewriteGatewayHtml(content: Uint8Array, fqdn: string): Promise<Uint8Array> {
@@ -229,9 +229,16 @@ export default {
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (!env.CONTROL_DB) return;
     const db = env.CONTROL_DB.withSession('first-primary');
-    ctx.waitUntil((async () => {
-      await expireProductWorkloads(db, { limit: 25, cleanupDeadlineSeconds: 300 });
-      if (env.WORKLOAD_CREDENTIALS) {
+    const consumers = env as ConsumerEnv;
+    const run = (name: string, task: Promise<unknown>) => task.catch((error) => console.error('Scheduled consumer failed:', name, error));
+    ctx.waitUntil(Promise.all([
+      run('outbox', dispatchOutboxEvents(db, consumers, { limit: 25 })),
+      run('builds', dispatchPendingBuilds(db, consumers, { limit: 10 })),
+      run('expiry', pollExpiredWorkloads(db, consumers, { limit: 25 })),
+      run('renewals', scheduleRenewals(db, consumers, { limit: 10 })),
+      run('cleanup', cleanupOrphanResources(db, consumers, { limit: 25 })),
+      run('credential-cleanup', (async () => {
+        if (!env.WORKLOAD_CREDENTIALS) return;
         const stopped = await db.prepare("SELECT id,account_id,desired_generation FROM product_workloads w WHERE desired_state='stopped' AND network='akash-sandbox' AND NOT EXISTS(SELECT 1 FROM workload_credential_cleanup c WHERE c.workload_id=w.id AND c.generation=w.desired_generation) ORDER BY id LIMIT 25").all<{id:string;account_id:string;desired_generation:number}>();
         for (const w of stopped.results) {
           try {
@@ -241,9 +248,7 @@ export default {
             // No success marker: retry this scoped revocation on the next poll.
           }
         }
-      }
-    })());
-    if (env.STORAGE_RENEWAL) ctx.waitUntil(renewStorageGenerations(db, env.STORAGE_RENEWAL, { owner: crypto.randomUUID() }));
-    if (env.OUTBOX_EVENTS) ctx.waitUntil(dispatchOutbox(db, { owner: crypto.randomUUID(), leaseSeconds: 60, limit: 25, send: event => env.OUTBOX_EVENTS!.send(event) }));
+      })()),
+    ]));
   },
 };

@@ -8,6 +8,7 @@ import { v2Router } from '../src/modules/control-plane/router';
 import { ControlError,authenticateRequest,executeDomainCommand } from '../src/modules/control-plane/commands';
 import { dispatchForgeBackupEvent } from '../src/modules/products/forge-backup';
 import { claimOutbox } from '../src/modules/control-plane/delivery';
+import { pollExpiredWorkloads, type ConsumerEnv } from '../src/modules/control-plane/consumers';
 import { createRepo } from '../src/modules/products/domain';
 import { resolveSiteByHost } from '../src/modules/products/serving';
 import worker from '../src/index';
@@ -639,6 +640,13 @@ describe('trusted observation persistence and expiry safety',()=>{
   const f=await runningFixture();await result(await post(f.app,f.k,`/workloads/${f.workload}/renew`,'workloads.renew',{...fields(1),release_id:f.release,network:'akash-sandbox',expires_at:f.expiry+100}),202);
   const report=await expireProductWorkloads(db.withSession('first-primary'),{now:f.expiry});expect(report.stopped).toBe(0);expect(await count('product_workloads')).toBe(1);
   await expireProductWorkloads(db.withSession('first-primary'),{now:f.expiry+100});expect(await count('product_workloads')).toBe(1);expect((await db.prepare('SELECT desired_generation,desired_state FROM product_workloads').first())).toMatchObject({desired_generation:3,desired_state:'stopped'});
+ });
+ it('expiry consumer emits stop intent for an expired Sandbox workload through D1',async()=>{
+  const f=await runningFixture();
+  const report=await pollExpiredWorkloads(db.withSession('first-primary'),{} as ConsumerEnv,{now:f.expiry,limit:10});
+  expect(report.stopped).toBe(1);
+  expect(await db.prepare("SELECT w.desired_state,o.type FROM product_workloads w JOIN outbox o ON o.resource_id=w.id JOIN commands c ON c.id=o.command_id WHERE w.id=? AND c.type='workloads.expire'").bind(f.workload).first())
+   .toMatchObject({desired_state:'stopped',type:'workloads.stop'});
  });
  it('fences a stop racing an adapter read, rolling back observation journal/audit/outbox together',async()=>{
   const f=await runningFixture(),base=observationPort(),session=db.withSession('first-primary'),before=await count('audit_events');

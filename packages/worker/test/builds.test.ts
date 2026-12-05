@@ -8,6 +8,7 @@ import { policy, sourceLimits, tar } from '../../builds/test/fixtures';
 import { applyTrustedBuildObservation, createBuildsRouter, dispatchBuildEvent, reconcileBuild, type BuildPipeline } from '../src/modules/builds';
 import { v2Router } from '../src/modules/control-plane/router';
 import { claimOutbox, type OutboxEvent } from '../src/modules/control-plane/delivery';
+import { dispatchPendingBuilds, type ConsumerEnv } from '../src/modules/control-plane/consumers';
 import type { Env } from '../src/core';
 
 const runtime = { ...env, CONTROL_ENVIRONMENT: 'local' as const } as Env & { CONTROL_DB: D1Database };
@@ -127,6 +128,16 @@ describe('Worker owned source/build integration with D1 and signed commands', ()
     expect(row.state).toBe('queued'); expect(row.dispatch_state).toBe('submitted'); expect(row.observation_sequence).toBe(1); expect(f.actions).toEqual(['submit']);
     expect((await db.prepare('SELECT reserved FROM usage_counters').first<{ reserved: number }>())!.reserved).toBeGreaterThan(0);
     expect(await count('inbox')).toBe(1);
+  });
+  it('scheduled build consumer submits an authorized D1 build and persists the builder phase', async () => {
+    const f = await admitted();
+    const dispatched = await dispatchPendingBuilds(session(), { BUILD_PIPELINE: f.pipeline } as ConsumerEnv, { limit: 10, now: seconds() });
+    expect(dispatched).toMatchObject({ claimed: 1, submitted: 1, running: 0 });
+    expect(f.actions).toEqual(['submit']);
+    expect(await db.prepare('SELECT dispatch_state,state FROM source_builds WHERE id=?').bind(f.build.resource_id).first())
+      .toMatchObject({ dispatch_state: 'submitted', state: 'queued' });
+    expect(await db.prepare("SELECT delivered_at FROM outbox WHERE command_id=? AND type='builds.submit'").bind(f.build.operation_id).first())
+      .toMatchObject({ delivered_at: expect.any(Number) });
   });
   it('PH-21 persists created, authorized, submitted, running and completed dispatch phases', async () => {
     const f = await admitted();
