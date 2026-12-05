@@ -3,13 +3,14 @@ import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { verifyEnvelope, OWNER_RE, NAME_RE, SHA1_RE, base64url, parseTree, decoder, normalizeDomain, type Envelope } from '@permahub/shared';
 import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
-import { catalog, repoStub, rpc, object, pathManifest, storedContent, repoAsset, verifyObject, HttpError, requireValue, type Env } from './core';
+import { catalog, repoStub, rpc, object, objectOwner, accountForLegacyOwner, pathManifest, storedContent, repoAsset, verifyObject, HttpError, QuotaExceededError, requireValue, type Env } from './core';
 import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
 import { dispatchOutbox } from './modules/control-plane/delivery';
 import { createProductsRouter, expireProductWorkloads, renewStorageGenerations } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
+import { consumeEgress } from './modules/products/quota';
 import { buildsRouter } from './modules/builds';
 export { RepoCoordinator, ObjectCoordinator } from './coordinators';
 const app = new Hono<{ Bindings: Env }>();
@@ -28,7 +29,18 @@ export async function rewriteGatewayHtml(content: Uint8Array, fqdn: string): Pro
 }
 app.use('*', cors({ origin: '*', allowMethods: ['GET', 'HEAD', 'POST', 'OPTIONS'], allowHeaders: ['Content-Type'], maxAge: 86400 }));
 app.use('*', bodyLimit({ maxSize: 1_000_000, onError: c => c.json({ error: 'Request body exceeds 1 MB' }, 413) }));
-app.onError((e, c) => { if (!(e instanceof HttpError)) console.error(e); return c.json({ error: e instanceof HttpError || e instanceof SyntaxError ? e.message : 'Internal server error' }, (e instanceof HttpError ? e.status : e instanceof SyntaxError ? 400 : 500) as 400); });
+app.onError((e, c) => { if (!(e instanceof HttpError)) console.error(e); if (e instanceof QuotaExceededError) return c.json({ error: { code: e.code, message: e.message, scope: e.scope, limit: e.limit } }, 429); return c.json({ error: e instanceof HttpError || e instanceof SyntaxError ? e.message : 'Internal server error' }, (e instanceof HttpError ? e.status : e instanceof SyntaxError ? 400 : 500) as 400); });
+async function chargeContentEgress(c: { req: { method: string }; env: Env }, owner: string | null, response: Response): Promise<void> {
+  if (c.req.method !== 'GET' || response.status === 304) return;
+  if (!c.env.CONTROL_DB) throw new HttpError(503, 'Egress quota accounting is not configured');
+  const db = c.env.CONTROL_DB.withSession('first-primary');
+  const accountId = owner ? await accountForLegacyOwner(db, owner) : null;
+  const header = response.headers.get('Content-Length');
+  const declared = header === null ? Number.NaN : Number(header);
+  const bytes = Number.isSafeInteger(declared) && declared >= 0 ? declared : (await response.clone().arrayBuffer()).byteLength;
+  const charge = await consumeEgress(db, accountId, bytes);
+  if (!charge.allowed) throw new QuotaExceededError(charge.scope, charge.limit);
+}
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   const forwardedHost = url.hostname === 'api.permahub.click' ? c.req.header('X-Permahub-Host') : undefined;
@@ -69,6 +81,14 @@ app.use('*', async (c, next) => {
         asset = generation.assets.find((item) => item.path === path);
       }
       requireValue(asset, 'Site generation has no matching asset or index.html', 404);
+      const etag = '"' + asset.locator + '"';
+      if (c.req.header('If-None-Match') === etag)
+        return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'public, max-age=0, s-maxage=31536000' } });
+      const chargeEgress = async () => {
+        if (!c.env.CONTROL_DB) throw new HttpError(503, 'Egress quota accounting is not configured');
+        const charge = await consumeEgress(c.env.CONTROL_DB.withSession('first-primary'), siteRoute.account_id, asset.size);
+        if (!charge.allowed) throw new QuotaExceededError(charge.scope, charge.limit);
+      };
 
       const cacheURL = new URL(c.req.url);
       cacheURL.pathname = `/__immutable/${gateway ? `gateway-v2/${label}/` : ''}${asset.locator}/${encodeURIComponent(path)}`;
@@ -76,12 +96,16 @@ app.use('*', async (c, next) => {
       const cacheKey = new Request(cacheURL, { method: 'GET' });
       const cache = caches.default;
       const hit = await cache.match(cacheKey);
-      if (hit) return c.req.method === 'HEAD' ? new Response(null, hit) : hit;
+      if (hit) {
+        if (c.req.method === 'GET') await chargeEgress();
+        return c.req.method === 'HEAD' ? new Response(null, hit) : hit;
+      }
 
       const content = await storedContent(asset.locator, false, c.env, {
         backend: 'irys',
         network: generation.network,
       });
+      if (c.req.method === 'GET') await chargeEgress();
       const ext = path.split('.').pop()?.toLowerCase() ?? '';
       const types: Record<string, string> = {
         html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
@@ -140,7 +164,7 @@ app.use('*', async (c, next) => {
   const cacheURL = new URL(c.req.url); cacheURL.pathname = `/__immutable/${gateway ? `gateway-html-v1/${label}/` : ''}${id}/${encodeURIComponent(path)}`; cacheURL.search = '';
   const cacheKey = new Request(cacheURL, { method: 'GET' });
   const cache = caches.default, hit = await cache.match(cacheKey);
-  if (hit) return c.req.method === 'HEAD' ? new Response(null, hit) : hit;
+  if (hit) { const response = c.req.method === 'HEAD' ? new Response(null, hit) : hit; await chargeContentEgress(c, domain.owner, response); return response; }
   const rawContent = data ?? await storedContent(id, chunked, c.env);
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   const content = gateway && ext === 'html' ? await rewriteGatewayHtml(rawContent, label) : rawContent;
@@ -149,7 +173,9 @@ app.use('*', async (c, next) => {
   if (gateway) response.headers.set('Content-Security-Policy', "sandbox allow-scripts; worker-src 'none'");
   c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
   if (c.req.header('If-None-Match') === `"${id}"`) return new Response(null, { status: 304, headers: response.headers });
-  return c.req.method === 'HEAD' ? new Response(null, response) : response;
+  const served = c.req.method === 'HEAD' ? new Response(null, response) : response;
+  await chargeContentEgress(c, domain.owner, served);
+  return served;
 });
 app.route('/api/v2', createProductsRouter(createRuntimeProductPorts));
 app.route('/api/v2', buildsRouter);
@@ -182,11 +208,14 @@ app.post('/api/v1/bucket/objects/register', async c => c.json(await rpc(catalog(
 app.get('/api/v1/bucket/objects/:sha', async c => {
   const sha = c.req.param('sha'); requireValue(SHA1_RE.test(sha), 'Invalid Git object ID');
   const result = await object(c.env, sha);
+  const uploader = await objectOwner(c.env, sha);
   if (c.req.query('format') === 'json') {
     const type = result.mapping.object_type;
-    return c.json({ git_sha1: sha, type, size: result.data.length, ...(type === 'tree' ? { entries: parseTree(result.data) } : type === 'commit' || type === 'tag' ? { text: decoder.decode(result.data) } : { base64: base64url(result.data) }) }, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
+    const response = c.json({ git_sha1: sha, type, size: result.data.length, ...(type === 'tree' ? { entries: parseTree(result.data) } : type === 'commit' || type === 'tag' ? { text: decoder.decode(result.data) } : { base64: base64url(result.data) }) }, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
+    await chargeContentEgress(c, uploader, response); return response;
   }
-  return new Response(result.data, { headers: { 'Content-Type': 'application/octet-stream', 'X-Git-Object-Type': result.mapping.object_type, 'Cache-Control': 'public, max-age=31536000, immutable' } });
+  const response = new Response(result.data, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(result.data.length), 'X-Git-Object-Type': result.mapping.object_type, 'Cache-Control': 'public, max-age=31536000, immutable' } });
+  await chargeContentEgress(c, uploader, response); return response;
 });
 app.get('/api/v1/deploy/:owner', async c => c.json(await rpc(catalog(c.env), '/deployments', { owner: owner(c.req.param('owner')) })));
 app.get('/api/v1/deploy/:owner/:project', async c => c.json(await rpc(catalog(c.env), '/deployments', { owner: owner(c.req.param('owner')), project: repo(c.req.param('project')) })));

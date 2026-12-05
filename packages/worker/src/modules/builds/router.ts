@@ -22,6 +22,7 @@ import {
   loadBuild,
 } from './domain';
 import type { BuildsPorts } from './ports';
+import { consumeBuildLogRate } from '../products/quota';
 
 export function createBuildsRouter(ports: BuildsPorts = {}) {
   const router = new Hono<{ Bindings: Env }>();
@@ -180,6 +181,10 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
     if (!results[0]!.results.length) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Build not found');
     assertPipelineConfigured(ports.pipeline);
     const stored = await loadBuild(ctx.db, buildId, ctx.envelope.account_id);
+    const buildCreatedAt = Date.parse(stored.request.created_at);
+    const maxRetentionAt = buildCreatedAt + 7 * 86400_000;
+    if (Date.now() > maxRetentionAt)
+      throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Build logs expired (retention limit 7 days).');
     const policy = buildPolicySchema.parse(ports.pipeline.configuration.policy);
     if ((await hashJSON(policy)) !== stored.row.policy_sha256)
       throw new ControlError(
@@ -188,7 +193,19 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
         'Historical build log policy/transport is not configured',
         true,
       );
-    const page = await createBuildClient(ports.pipeline.configuration).readBuildLog(stored.request, p.cursor);
+    const logConfiguration = {
+      ...ports.pipeline.configuration,
+      policy: {
+        ...policy,
+        maxLogBytes: Math.min(policy.maxLogBytes, 1_048_576),
+        maxLogBytesPerSecond: Math.min(policy.maxLogBytesPerSecond, 102_400),
+        logRetentionMs: Math.min(policy.logRetentionMs, 7 * 86400_000),
+      },
+    };
+    const page = await createBuildClient(logConfiguration).readBuildLog(stored.request, p.cursor);
+    const pageBytes = page.chunks.reduce((total, chunk) => total + new TextEncoder().encode(chunk.text).length, 0);
+    if (pageBytes > 1_048_576)
+      throw new ControlError('QUOTA_EXCEEDED', 429, 'Free-v1 log stream byte limit exceeded (limit 1048576 bytes).');
     // Revocation/auth-version changes during a slow log read stop disclosure.
     const principal = await currentPrincipal(ctx.db, ctx.envelope);
     if (principal.auth_version !== ctx.authVersion)
@@ -198,9 +215,11 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
     } catch {
       throw new ControlError('FORBIDDEN', 403, 'Authorization changed during log read');
     }
+    if (!(await consumeBuildLogRate(ctx.db, ctx.envelope.account_id, buildId, pageBytes)))
+      throw new ControlError('QUOTA_EXCEEDED', 429, 'Free-v1 log rate exceeded (limit 102400 bytes per second).');
     const bookmark = ctx.db.getBookmark();
     if (bookmark) c.header('X-D1-Bookmark', bookmark);
-    return c.json(page);
+    return c.json({ ...page, retention_until: new Date(Math.min(Date.parse(page.retention_until), maxRetentionAt)).toISOString() });
   });
   return router;
 }

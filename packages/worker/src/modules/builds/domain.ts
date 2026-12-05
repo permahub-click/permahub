@@ -30,6 +30,7 @@ import {
 } from '../control-plane/commands';
 import * as C from './contracts';
 import type { BuildPipeline, BuildRow, BuildsPorts, StoredBuildRequest } from './ports';
+import { buildQuotaGuards } from '../products/quota';
 
 const seconds = () => Math.floor(Date.now() / 1000);
 const notFound = () => new ControlError('RESOURCE_NOT_FOUND', 404, 'Resource not found');
@@ -393,10 +394,13 @@ export async function createBuild(ctx: ControlContext, ports: BuildsPorts) {
     await verifyBuildRequest(request, approved.policy, Date.now());
     const duration = Date.parse(request.deadline_at) - Date.parse(request.created_at);
     const deadline = Math.ceil(Date.parse(request.deadline_at) / 1000);
+    const utcNow = new Date();
+    const monthStart = Math.floor(Date.UTC(utcNow.getUTCFullYear(), utcNow.getUTCMonth(), 1) / 1000);
     const active = "state NOT IN ('ready','failed','cancelled','expired')";
     const guards = [
       ...projectGuards(ctx, p.project_id, p.expected_version),
       policyGuard(ctx.envelope.account_id, approved),
+      ...buildQuotaGuards(ctx.envelope.account_id, duration, monthStart),
       guard(
         'build-deadline',
         "strftime('%Y-%m-%dT%H:%M:%fZ','now')<?",

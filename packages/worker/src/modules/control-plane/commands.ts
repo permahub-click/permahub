@@ -11,6 +11,7 @@ import type { Env } from '../../core';
 import { catalog, repoStub, rpc } from '../../core';
 import { OWNER_RE, NAME_RE } from '@permahub/shared';
 import { strictObject, text, enumeration, opaqueId } from '@permahub/shared/contracts/v2';
+import { dailyWriteQuotaGuard } from '../products/quota';
 
 const legacyAliasPayload = strictObject({
   idempotency_key: opaqueId,
@@ -261,6 +262,7 @@ export async function executeDomainCommand(
   const reservationPlans = await Promise.all((p.reservations ?? []).map((r) => prepareReservation(ctx, id, r)));
   const guards = [
     ...(ctx.bootstrap ? [] : [authorizationGuard(ctx)]),
+    dailyWriteQuotaGuard(ctx),
     ...(p.guards ?? []),
     ...reservationPlans.flatMap((r) => r.guards),
   ];

@@ -20,6 +20,12 @@ export class DurableKV {
   }
 }
 export class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class QuotaExceededError extends HttpError {
+  readonly code = 'QUOTA_EXCEEDED';
+  constructor(public scope: 'account' | 'global', public limit: number) {
+    super(429, `Free-v1 ${scope} monthly egress quota exceeded (limit ${limit} bytes).`);
+  }
+}
 export function requireValue(condition: unknown, message: string, status = 400): asserts condition { if (!condition) throw new HttpError(status, message); }
 export function catalog(env: Env): DurableObjectStub { return env.OBJECTS.get(env.OBJECTS.idFromName('catalog-v1')); }
 export function repoStub(env: Env, owner: string, repo: string): DurableObjectStub { return env.REPOS.get(env.REPOS.idFromName(`${owner}/${repo}`)); }
@@ -88,6 +94,13 @@ export async function object(env: Env, sha: string): Promise<{ mapping: ObjectMa
   const mapping = await rpc(catalog(env), '/object', { sha });
   requireValue(mapping, 'Git object not found', 404);
   return { mapping, data: await verifyObject(mapping, env) };
+}
+export async function objectOwner(env: Env, sha: string): Promise<string | null> {
+  return rpc(catalog(env), '/object-owner', { sha });
+}
+export async function accountForLegacyOwner(db: D1DatabaseSession, owner: string): Promise<string | null> {
+  const row = await db.prepare('SELECT account_id FROM legacy_owners WHERE owner=?').bind(owner).first<{ account_id: string }>();
+  return row?.account_id ?? null;
 }
 export function validatePathManifest(value: unknown): PathManifest {
   const m = value as PathManifest;

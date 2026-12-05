@@ -18,7 +18,7 @@ import {
 } from '../control-plane/commands';
 import * as C from './contracts';
 import { readbackEvidenceStatements, type ReadbackSummary } from './readback';
-import { productCountQuota, repositoryCountQuota } from './quota';
+import { generationStorageGuards, previewEscrowGuard, previewQuotaGuards, productCountQuota, repositoryCountQuota } from './quota';
 
 type Kind = 'bucket' | 'site' | 'service' | 'forge_app';
 type Content = ReturnType<typeof C.content>;
@@ -253,7 +253,9 @@ export async function createGeneration(ctx: ControlContext, id: string, kind: Ki
   return executeDomainCommand(ctx, p, async (commandId) => {
     const gen = crypto.randomUUID(),
       scope = kind === 'bucket' ? 'objects' : kind === 'site' ? 'site-assets' : 'metadata-manifest-references';
-    const guards = [ownerGuard(ctx, id, kind), versionGuard(ctx, id, p.expected_version)];
+    const bytes = p.contents.reduce((total, content) => total + content.size, 0);
+    const guards = [ownerGuard(ctx, id, kind), versionGuard(ctx, id, p.expected_version),
+      ...generationStorageGuards(ctx.envelope.account_id, id, bytes)];
     if (p.predecessor_id)
       guards.push(
         guard(
@@ -746,6 +748,11 @@ async function admission(ctx: ControlContext, ports: ProductPorts, intent: Previ
     !a.guards.length
   )
     throw unavailable('Trusted Preview admission did not supply bounded policy guards and reservations');
+  const escrowWindow = new Date().toISOString().slice(0, 7);
+  const escrow = a.reservations.find((r) => r.meter === 'preview_escrow_uakt' && r.window === escrowWindow && r.creditKind === 'COMPUTE_CREDIT');
+  if (!escrow || escrow.amount <= 0)
+    throw unavailable('Trusted Preview admission must quote monthly escrow in integer uAKT units');
+  a.guards.push(previewEscrowGuard(ctx.envelope.account_id, escrowWindow, escrow.amount));
   return a;
 }
 export async function createWorkload(ctx: ControlContext, id: string, run: boolean, ports: ProductPorts) {
@@ -769,7 +776,7 @@ export async function createWorkload(ctx: ControlContext, id: string, run: boole
       resourceId: workload,
       resourceVersion: 1,
       status: run ? 'accepted' : 'succeeded',
-      guards: [ownerGuard(ctx, id, 'service'), versionGuard(ctx, id, p.expected_version), ...(a?.guards ?? [])],
+      guards: [ownerGuard(ctx, id, 'service'), versionGuard(ctx, id, p.expected_version), ...(a ? previewQuotaGuards(ctx.envelope.account_id, p.expires_at) : []), ...(a?.guards ?? [])],
       reservations: a?.reservations,
       statements: [
         ...cas(ctx, id, p.expected_version, commandId),
@@ -834,6 +841,7 @@ export async function updateWorkload(ctx: ControlContext, id: string, renew: boo
           "EXISTS(SELECT 1 FROM product_workloads WHERE id=? AND account_id=? AND version=? AND desired_state='running' AND expires_at>?)",
           [id, ctx.envelope.account_id, p.expected_version, now()],
         ),
+        ...previewQuotaGuards(ctx.envelope.account_id, p.expires_at, id),
         ...a.guards,
       ],
       reservations: a.reservations,
@@ -1080,6 +1088,7 @@ export async function deployForgePreview(ctx: ControlContext, id: string, ports:
           404,
           'Release not found',
         ),
+        ...previewQuotaGuards(ctx.envelope.account_id, p.expires_at),
         ...a.guards,
       ],
       reservations: a.reservations,

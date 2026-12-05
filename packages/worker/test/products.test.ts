@@ -41,7 +41,7 @@ function fixturePorts(options:{badDigest?:boolean;missingLocator?:string}={}):Pr
   return{manifestSha256:options.badDigest?'0'.repeat(64):h,evidenceRef:'fixture-storage-evidence',verifiedAt:Math.floor(Date.now()/1000)};
  },
  verifyForge:async input=>({manifestSha256:await sha256(new TextEncoder().encode(canonicalize(input.manifest))),evidenceRef:'fixture-reference-evidence',verifiedAt:Math.floor(Date.now()/1000)}),
- admitPreview:async(ctx,intent)=>({network:'akash-sandbox',chainId:'isolated-fixture-chain',policyVersion:'fixture-policy-1',artifactEvidenceRef:'fixture-oci-pull-evidence',guards:[{name:'fixture-policy',predicate:"EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='preview' AND window='sandbox' AND version=1 AND approved_by='test-fixture')",values:[ctx.envelope.account_id],code:'POLICY_UNCONFIGURED',status:503,message:'Fixture policy absent'}],reservations:[{meter:'preview',window:'sandbox',amount:1,creditKind:'COMPUTE_CREDIT',expiresAt:intent.expiresAt}]}),
+ admitPreview:async(ctx,intent)=>({network:'akash-sandbox',chainId:'isolated-fixture-chain',policyVersion:'fixture-policy-1',artifactEvidenceRef:'fixture-oci-pull-evidence',guards:[{name:'fixture-policy',predicate:"EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='preview' AND window='sandbox' AND version=1 AND approved_by='test-fixture')",values:[ctx.envelope.account_id],code:'POLICY_UNCONFIGURED',status:503,message:'Fixture policy absent'}],reservations:[{meter:'preview',window:'sandbox',amount:1,creditKind:'COMPUTE_CREDIT',expiresAt:intent.expiresAt},{meter:'preview_escrow_uakt',window:new Date().toISOString().slice(0,7),amount:1,creditKind:'COMPUTE_CREDIT',expiresAt:intent.expiresAt}]}),
 };}
 async function setupActiveSite(app: App, seed: string) {
  const site = await setup('sites', app, seed);
@@ -57,7 +57,7 @@ async function setupActiveSite(app: App, seed: string) {
  }));
  return site;
 }
-async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();}
+async function policy(k:KeyFile){await db.prepare("INSERT INTO meter_policies VALUES(?,'preview','sandbox','COMPUTE_CREDIT',1,10,'test-fixture',1)").bind(acct(k)).run();await db.prepare("INSERT INTO meter_policies VALUES(?,'preview_escrow_uakt',?,'COMPUTE_CREDIT',1,10000000,'test-fixture',1)").bind(acct(k),new Date().toISOString().slice(0,7)).run();}
 
 describe('four products actual D1 persistence',()=>{
  it('enforces the free-v1 workspace and product-kind caps with numeric 429 responses', async () => {
@@ -138,7 +138,11 @@ describe('four products actual D1 persistence',()=>{
   const first=await publish('A'.repeat(43),'v1',1);
   await result(await post(app,f.k,`/sites/${f.id}/activate`,'sites.activate',{...fields(0),branch:'main',release_id:first.release}));
   await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(host,f.id,'main').run();
+  const egressWindow=new Date().toISOString().slice(0,7);
+  const egressBefore=(await db.prepare('SELECT used_bytes FROM quota_usage_account WHERE account_id=? AND window=?').bind(acct(f.k),egressWindow).first<{used_bytes:number}>())?.used_bytes??0;
   const initial=await request();expect(await initial.text()).toBe(first.body);expect(initial.headers.get('Content-Security-Policy')).toBeNull();
+  expect(await db.prepare('SELECT used_bytes FROM quota_usage_account WHERE account_id=? AND window=?').bind(acct(f.k),egressWindow).first())
+   .toMatchObject({used_bytes:egressBefore+new TextEncoder().encode(first.body).length});
   const resolverURL=`https://${host}/api/v1/flashns/resolve/${host}/`;
   const resolver=await request(resolverURL);
   expect(await resolver.text()).toBe(first.body);expect(resolver.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts; worker-src \'none\'');
@@ -167,6 +171,12 @@ describe('four products actual D1 persistence',()=>{
    expect(await resolveSiteByHost(runtime,reserved)).toBeNull();
   }
   await db.prepare('UPDATE site_channels SET fqdn=? WHERE site_id=? AND branch=?').bind(host,f.id,'main').run();
+  const month=new Date().toISOString().slice(0,7),accountLimit=10737418240,globalLimit=107374182400;
+  await db.prepare('INSERT OR REPLACE INTO quota_usage_account(account_id,window,used_bytes,updated_at) VALUES(?,?,?,?)').bind(acct(f.k),month,accountLimit-1,Math.floor(Date.now()/1000)).run();
+  const accountCapped=await request();expect(accountCapped.status).toBe(429);expect(await accountCapped.text()).toContain(String(accountLimit));
+  await db.prepare('UPDATE quota_usage_account SET used_bytes=0 WHERE account_id=? AND window=?').bind(acct(f.k),month).run();
+  await db.prepare('INSERT OR REPLACE INTO quota_usage_global(window,used_bytes,updated_at) VALUES(?,?,?)').bind(month,globalLimit-1,Math.floor(Date.now()/1000)).run();
+  const globalCapped=await request();expect(globalCapped.status).toBe(429);expect(await globalCapped.text()).toContain(String(globalLimit));
  });
  it('binds assigned site hostnames with legacy collision checks, channel CAS, rollback and unbind',async()=>{
   const nativeGateway='https://site-bindings.fixture';fetchMock.activate();fetchMock.disableNetConnect();
@@ -384,14 +394,14 @@ describe('four products actual D1 persistence',()=>{
   const app=makeApp(fixturePorts()),f=await setup('fullstack',app);await policy(f.k);
   const release=await result(await post(app,f.k,`/services/${f.id}/releases`,'services.releases.create',{...fields(1),label:'v1',image,spec})),expiry=Math.floor(Date.now()/1000)+600;
   const workload=await result(await post(app,f.k,`/services/${f.id}/preview`,'services.preview',{...fields(2),release_id:release.resource_id,network:'akash-sandbox',expires_at:expiry}),202);
-  expect(await count('reservations')).toBe(1);expect(await count('reconcile_jobs')).toBe(1);
+  expect(await count('reservations')).toBe(2);expect(await count('reconcile_jobs')).toBe(1);
   // Authenticated adapter receipt persistence belongs to delivery; fixture seeds
   // an old observation to prove stop never manufactures confirmed closure.
   await db.prepare("INSERT INTO product_workload_observations VALUES(?,1,'isolated-fixture-chain','deployment','provider','lease','confirmed','active','ready','https://fixture.invalid',1,?,'fixture-observation')").bind(workload.resource_id,Math.floor(Date.now()/1000)).run();
   await db.prepare('UPDATE meter_policies SET approved_by=NULL WHERE account_id=?').bind(acct(f.k)).run();
   await result(await post(app,f.k,`/workloads/${workload.resource_id}/stop`,'workloads.stop',{...fields(1),reason:'user'}),202);
   const w=(await query(app,f.k,'/workloads/query','workloads.query')).items[0]!;expect(w).toMatchObject({desired_state:'stopped',desired_generation:2,observed_generation:1,lease_state:'active',observation_status:'previous-generation'});
-  expect(await count('reservations')).toBe(1);expect((await db.prepare('SELECT reserved FROM usage_counters').first<{reserved:number}>())!.reserved).toBe(1);
+  expect(await count('reservations')).toBe(2);expect((await db.prepare('SELECT reserved FROM usage_counters').first<{reserved:number}>())!.reserved).toBe(1);
   const update=await post(app,f.k,`/workloads/${workload.resource_id}/update`,'workloads.update',{...fields(2),release_id:release.resource_id,network:'akash-sandbox',expires_at:expiry});expect(update.status).toBe(409);
  });
  it('updates pinned releases and renews only with explicit new admission while version conflicts roll back reservations',async()=>{
@@ -401,9 +411,20 @@ describe('four products actual D1 persistence',()=>{
   const payload={...fields(1),release_id:r2.resource_id,network:'akash-sandbox',expires_at:expiry};
   expect((await post(app,f.k,`/workloads/${workload.resource_id}/update`,'workloads.update',{...payload,expires_at:expiry+10})).status).toBe(400);
   await result(await post(app,f.k,`/workloads/${workload.resource_id}/update`,'workloads.update',payload),202);
-  expect((await post(app,f.k,`/workloads/${workload.resource_id}/update`,'workloads.update',{...payload,idempotency_key:'stale-update'})).status).toBe(409);expect(await count('reservations')).toBe(2);
+  expect((await post(app,f.k,`/workloads/${workload.resource_id}/update`,'workloads.update',{...payload,idempotency_key:'stale-update'})).status).toBe(409);expect(await count('reservations')).toBe(4);
   await result(await post(app,f.k,`/workloads/${workload.resource_id}/renew`,'workloads.renew',{...fields(2),release_id:r2.resource_id,network:'akash-sandbox',expires_at:expiry+100}),202);
-  const row=(await query(app,f.k,'/workloads/query','workloads.query')).items[0]!;expect(row).toMatchObject({desired_release_id:r2.resource_id,desired_generation:3,expires_at:expiry+100,version:3,observation_status:'unknown'});expect(await count('reservations')).toBe(3);
+  const row=(await query(app,f.k,'/workloads/query','workloads.query')).items[0]!;expect(row).toMatchObject({desired_release_id:r2.resource_id,desired_generation:3,expires_at:expiry+100,version:3,observation_status:'unknown'});expect(await count('reservations')).toBe(6);
+ });
+ it('enforces the monthly 5 AKT escrow ceiling before admitting a preview',async()=>{
+  const base=fixturePorts(),ports={...base,admitPreview:async(ctx:Parameters<NonNullable<ProductPorts['admitPreview']>>[0],intent:Parameters<NonNullable<ProductPorts['admitPreview']>>[1])=>{
+   const admitted=await base.admitPreview!(ctx,intent);
+   return {...admitted,reservations:admitted.reservations.map(r=>r.meter==='preview_escrow_uakt'?{...r,amount:5000001}:r)};
+  }};
+  const app=makeApp(ports),f=await setup('fullstack',app);await policy(f.k);
+  const release=await result(await post(app,f.k,'/services/'+f.id+'/releases','services.releases.create',{...fields(1),label:'v1',image,spec}));
+  const response=await post(app,f.k,'/services/'+f.id+'/preview','services.preview',{...fields(2),release_id:release.resource_id,network:'akash-sandbox',expires_at:Math.floor(Date.now()/1000)+600});
+  expect(response.status).toBe(429);expect(await response.json()).toMatchObject({error:{code:'QUOTA_EXCEEDED',message:'Free-v1 monthly preview escrow quota exceeded (limit 5000000 uAKT / 5 AKT).'}});
+  expect(await count('reservations')).toBe(0);expect(await count('product_workloads')).toBe(0);
  });
  it('rejects Mainnet even from a mistaken trusted admission port before any transaction side effect',async()=>{
   const f=await setup('fullstack'),ports=fixturePorts();await policy(f.k);
@@ -478,7 +499,7 @@ describe('four products actual D1 persistence',()=>{
    const deployed=await result(await post(app,f.k,`/appforge/releases/${release.resource_id}/deploy-preview`,'appforge.preview.deploy',payload),202);
    expect(await(await post(app,f.k,`/appforge/releases/${release.resource_id}/deploy-preview`,'appforge.preview.deploy',payload)).json()).toEqual(deployed);
   const links=(await query(app,f.k,'/appforge/links/query','appforge.links.query',{resource_id:release.resource_id})).items;expect(links).toHaveLength(1);expect(links[0]!.workload_id).toBe(deployed.resource_id);
-  const sr=(await query(app,f.k,'/services/releases/query','services.releases.query',{resource_id:service.resource_id})).items[0]!;expect(sr.image).toBe(image);expect(sr.digest).toBe('a'.repeat(64));expect(await count('product_workloads')).toBe(1);expect(await count('reservations')).toBe(1);
+  const sr=(await query(app,f.k,'/services/releases/query','services.releases.query',{resource_id:service.resource_id})).items[0]!;expect(sr.image).toBe(image);expect(sr.digest).toBe('a'.repeat(64));expect(await count('product_workloads')).toBe(1);expect(await count('reservations')).toBe(2);
  });
  it('returns clear missing policy/provider errors for renewal and backup without changing pointers or reserving',async()=>{
   const f=await setup('bucket'),before=await count('commands');
@@ -592,7 +613,7 @@ describe('trusted observation persistence and expiry safety',()=>{
   for(const chainId of ['akashnet','akashnet-3','AKASHNET-99'])await expect(recordTrustedWorkloadObservation(session,acct(f.k),f.workload,{...observationPort(),chainId})).rejects.toMatchObject({code:'NETWORK_DISABLED'});
   await result(await post(f.app,f.k,`/workloads/${f.workload}/stop`,'workloads.stop',{...fields(1),reason:'user'}),202);
   await expect(recordTrustedWorkloadObservation(session,acct(f.k),f.workload,observationPort({observed_generation:1}))).rejects.toMatchObject({code:'VERSION_CONFLICT'});expect(await count('product_observation_evidence')).toBe(1);
-  await expect(db.prepare("UPDATE product_observation_evidence SET payload_json='{}'").run()).rejects.toThrow();expect(await count('reservations')).toBe(1);
+  await expect(db.prepare("UPDATE product_observation_evidence SET payload_json='{}'").run()).rejects.toThrow();expect(await count('reservations')).toBe(2);
  });
  it('orders unknown/closed observations independently and never treats closure as financial settlement',async()=>{
   const f=await runningFixture(),session=db.withSession('first-primary'),at=Math.floor(Date.now()/1000);
@@ -641,6 +662,6 @@ describe('trusted observation persistence and expiry safety',()=>{
     }});
    };
   }});
-  const report=await expireProductWorkloads(racing,{now:f.expiry});expect(report).toMatchObject({stopped:0,raced:1});expect((await db.prepare('SELECT desired_generation,desired_state,version FROM product_workloads').first())).toMatchObject({desired_generation:2,desired_state:'running',version:2});expect((await db.prepare("SELECT count(*) AS n FROM commands WHERE type='workloads.expire'").first<{n:number}>())!.n).toBe(0);expect(await count('reservations')).toBe(2);
+  const report=await expireProductWorkloads(racing,{now:f.expiry});expect(report).toMatchObject({stopped:0,raced:1});expect((await db.prepare('SELECT desired_generation,desired_state,version FROM product_workloads').first())).toMatchObject({desired_generation:2,desired_state:'running',version:2});expect((await db.prepare("SELECT count(*) AS n FROM commands WHERE type='workloads.expire'").first<{n:number}>())!.n).toBe(0);expect(await count('reservations')).toBe(4);
  });
 });

@@ -269,6 +269,45 @@ describe('Authentication and global object catalog', () => {
     gateway(mapping.tx_id, 'hello'); const response = await SELF.fetch(`https://api.permahub.click/api/v1/bucket/objects/${mapping.git_sha1}`); expect(new TextDecoder().decode(await response.arrayBuffer())).toBe('hello'); expect(response.headers.get('X-Git-Object-Type')).toBe('blob');
     gateway(mapping.tx_id, 'corrupt'); const bad = await signed(k, 'objects.register', '/api/v1/bucket/objects/register', { objects: [mapping] }); expect(bad.status).toBe(422);
   });
+  it('charges Git object and legacy bucket asset egress to the mapped account without charging cache metadata', async () => {
+    const seed = crypto.getRandomValues(new Uint8Array(1))[0]!.toString(16).padStart(2, '0');
+    const k = await key(seed), owner = `ed25519:${k.public_key}`, accountId = `acct_${k.public_key}`;
+    const db = env.CONTROL_DB.withSession('first-primary'), now = Math.floor(Date.now() / 1000);
+    await db.batch([
+      db.prepare("INSERT INTO accounts VALUES(?,'active',1,?)").bind(accountId, now),
+      db.prepare("INSERT INTO account_keys(id,account_id,public_key,role,status,created_at) VALUES(?,?,?,'owner','active',?)").bind(`key_${k.public_key}`, accountId, k.public_key, now),
+      db.prepare('INSERT INTO legacy_owners VALUES(?,?,2)').bind(owner, accountId),
+    ]);
+    const month = new Date().toISOString().slice(0, 7);
+    const gitData = 'egress-accounted-git-object';
+    const mapping = await register(k, gitData);
+    gateway(mapping.tx_id, gitData, 2);
+    const gitResponse = await SELF.fetch(`https://api.permahub.click/api/v1/bucket/objects/${mapping.git_sha1}`);
+    expect(await gitResponse.text()).toBe(gitData);
+    expect(await db.prepare('SELECT used_bytes FROM quota_usage_account WHERE account_id=? AND window=?').bind(accountId, month).first())
+      .toMatchObject({ used_bytes: encoder.encode(gitData).length });
+
+    const body = '<h1>legacy bucket egress</h1>';
+    const ids = await deployment(k, 'egress-bucket', body);
+    const manifestBody = JSON.stringify({ manifest: 'irys/paths', version: '0.1.0', index: { path: 'index.html' }, paths: { 'index.html': { id: ids.asset, chunked: false } } });
+    gateway(ids.manifest, manifestBody, 2);
+    const fqdn = `egress-${crypto.randomUUID().slice(0, 8)}.permahub.click`;
+    expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' })).status).toBe(200);
+    gateway(ids.asset, body);
+    const assetResponse = await SELF.fetch(`https://${fqdn}/`);
+    expect(await assetResponse.text()).toBe(body);
+    expect(await db.prepare('SELECT used_bytes FROM quota_usage_account WHERE account_id=? AND window=?').bind(accountId, month).first())
+      .toMatchObject({ used_bytes: encoder.encode(gitData).length + encoder.encode(body).length });
+
+    const cap = 10_737_418_240;
+    await db.prepare('UPDATE quota_usage_account SET used_bytes=? WHERE account_id=? AND window=?').bind(cap - encoder.encode(gitData).length + 1, accountId, month).run();
+    gateway(mapping.tx_id, gitData);
+    const rejected = await SELF.fetch(`https://api.permahub.click/api/v1/bucket/objects/${mapping.git_sha1}`);
+    expect(rejected.status).toBe(429);
+    expect(await rejected.json()).toMatchObject({ error: { code: 'QUOTA_EXCEEDED', scope: 'account', limit: cap } });
+    expect(await db.prepare('SELECT used_bytes FROM quota_usage_account WHERE account_id=? AND window=?').bind(accountId, month).first())
+      .toMatchObject({ used_bytes: cap - encoder.encode(gitData).length + 1 });
+  });
   it('reconstructs a chunked Git object and validates its Git SHA', async () => {
     const data = Uint8Array.from({ length: 95_001 }, (_, i) => i % 251), chunks = [];
     for (let i = 0; i < data.length; i += 90_000) { const c = data.slice(i, i + 90_000), tx_id = base64url(await digest('SHA-256', c)); chunks.push({ tx_id, size: c.length, sha256: await sha256(c) }); gateway(tx_id, c); }

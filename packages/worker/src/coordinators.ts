@@ -15,6 +15,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS nonces (owner TEXT NOT NULL, nonce TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(owner, nonce));
       CREATE INDEX IF NOT EXISTS nonce_expiration ON nonces(expires);
       CREATE TABLE IF NOT EXISTS objects (sha TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS object_owners (sha TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(sha, owner));
       CREATE TABLE IF NOT EXISTS commit_parents (sha TEXT PRIMARY KEY, parents TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS repos (owner TEXT NOT NULL, repo TEXT NOT NULL, PRIMARY KEY(owner, repo));
       CREATE TABLE IF NOT EXISTS deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, project TEXT NOT NULL, branch TEXT NOT NULL, manifest TEXT NOT NULL, created INTEGER NOT NULL);
@@ -149,6 +150,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
         } catch(error) { return errorResponse(error); }
       });
       if (path === '/object') { const row = sql.exec<{ data: string }>('SELECT data FROM objects WHERE sha = ?', body.sha).toArray()[0]; return Response.json(row ? JSON.parse(row.data) : null); }
+      if (path === '/object-owner') { const row = sql.exec<{ owner: string }>('SELECT owner FROM object_owners WHERE sha=? ORDER BY rowid LIMIT 1', body.sha).toArray()[0]; return Response.json(row?.owner ?? null); }
       if (path === '/ancestor') {
         requireValue(SHA1_RE.test(body.ancestor) && SHA1_RE.test(body.descendant), 'Invalid ancestry query');
         const queue = [body.descendant], seen = new Set<string>();
@@ -235,7 +237,10 @@ export class ObjectCoordinator extends DurableObject<Env> {
         await assertLegacyOwnerAuthorized(this.env, e.owner);
         this.ctx.storage.transactionSync(() => {
           this.consume(e);
-          for (const m of p.objects as ObjectMapping[]) sql.exec('INSERT OR IGNORE INTO objects VALUES (?, ?)', m.git_sha1, JSON.stringify(m));
+          for (const m of p.objects as ObjectMapping[]) {
+            sql.exec('INSERT OR IGNORE INTO objects VALUES (?, ?)', m.git_sha1, JSON.stringify(m));
+            sql.exec('INSERT OR IGNORE INTO object_owners VALUES (?, ?)', m.git_sha1, e.owner);
+          }
           for (const [sha, ids] of parents) sql.exec('INSERT OR IGNORE INTO commit_parents VALUES (?, ?)', sha, JSON.stringify(ids));
         });
         for (const m of p.objects as ObjectMapping[]) {

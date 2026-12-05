@@ -235,6 +235,11 @@ export async function applyTrustedBuildObservation(
 ): Promise<BuildRow> {
   const stored = await loadBuild(db, buildId);
   const policy = await storedPolicy(stored, pipeline);
+  const project = await db.prepare('SELECT kind FROM projects WHERE id=? AND account_id=?')
+    .bind(stored.request.project_id, stored.row.account_id).first<{ kind: string }>();
+  if (!project) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Build project not found');
+  const freeOutputLimit = project.kind === 'sites' ? 104_857_600 : 209_715_200;
+  const boundedPolicy = { ...policy, maxOutputBytes: Math.min(policy.maxOutputBytes, freeOutputLimit) };
   const evidenceHash = await hashJSON(observation);
   if (sequence === stored.row.observation_sequence && evidenceHash === stored.row.observation_sha256) return stored.row;
   let result: BuildObservation | VerifiedBuild;
@@ -242,7 +247,7 @@ export async function applyTrustedBuildObservation(
     result = await verifyCompletedBuild(
       observation,
       stored.request,
-      policy,
+      boundedPolicy,
       pipeline.configuration.publisher!,
       pipeline.configuration.registry!,
       Date.now(),
