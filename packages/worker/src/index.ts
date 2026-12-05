@@ -9,6 +9,7 @@ import { v2Router } from './modules/control-plane/router';
 import { createProductsRouter } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
 import { createRuntimeStorageRenewalPort } from './modules/products/renewal-port';
+import { recordTrustedWorkloadObservation } from './modules/products/reconciliation';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
 import { consumeEgress } from './modules/products/quota';
 import { buildsRouter } from './modules/builds';
@@ -18,14 +19,14 @@ const app = new Hono<{ Bindings: Env }>();
 export async function rewriteGatewayHtml(content: Uint8Array, fqdn: string): Promise<Uint8Array> {
   const prefix = `/api/v1/flashns/resolve/${fqdn}/`;
   const rewritten = new HTMLRewriter()
-    .on('head', { element(head) { head.prepend(`<base href="${prefix}">`, { html: true }); } })
-    .on('[href], [src]', { element(element) {
-      for (const attribute of ['href', 'src']) {
-        const value = element.getAttribute(attribute);
-        if (value?.startsWith('/') && !value.startsWith('//')) element.setAttribute(attribute, prefix + value.slice(1));
-      }
-    } })
-    .transform(new Response(content, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+  .on('head', { element(head) { head.prepend(`<base href="${prefix}">`, { html: true }); } })
+  .on('[href], [src]', { element(element) {
+    for (const attribute of ['href', 'src']) {
+      const value = element.getAttribute(attribute);
+      if (value?.startsWith('/') && !value.startsWith('//')) element.setAttribute(attribute, prefix + value.slice(1));
+    }
+  } })
+  .transform(new Response(content, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
   return new Uint8Array(await rewritten.arrayBuffer());
 }
 app.use('*', cors({ origin: '*', allowMethods: ['GET', 'HEAD', 'POST', 'OPTIONS'], allowHeaders: ['Content-Type'], maxAge: 86400 }));
@@ -73,7 +74,7 @@ app.use('*', async (c, next) => {
       }
       requireValue(
         !/[\x00-\x1f\\]/.test(path) && !path.split('/').some((p) => p === '..' || p === '.'),
-        'Invalid asset path',
+                   'Invalid asset path',
       );
       if (!path || path.endsWith('/')) path += 'index.html';
       let asset = generation.assets.find((item) => item.path === path);
@@ -83,31 +84,31 @@ app.use('*', async (c, next) => {
       }
       requireValue(asset, 'Site generation has no matching asset or index.html', 404);
       const etag = '"' + asset.locator + '"';
-      if (c.req.header('If-None-Match') === etag)
-        return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'public, max-age=0, s-maxage=31536000' } });
+if (c.req.header('If-None-Match') === etag)
+  return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'public, max-age=0, s-maxage=31536000' } });
       const chargeEgress = async () => {
         if (!c.env.CONTROL_DB) throw new HttpError(503, 'Egress quota accounting is not configured');
         const charge = await consumeEgress(c.env.CONTROL_DB.withSession('first-primary'), siteRoute.account_id, asset.size);
         if (!charge.allowed) throw new QuotaExceededError(charge.scope, charge.limit);
       };
 
-      const cacheURL = new URL(c.req.url);
-      cacheURL.pathname = `/__immutable/${gateway ? `gateway-v2/${label}/` : ''}${asset.locator}/${encodeURIComponent(path)}`;
-      cacheURL.search = '';
-      const cacheKey = new Request(cacheURL, { method: 'GET' });
-      const cache = caches.default;
-      const hit = await cache.match(cacheKey);
-      if (hit) {
-        if (c.req.method === 'GET') await chargeEgress();
-        return c.req.method === 'HEAD' ? new Response(null, hit) : hit;
-      }
+        const cacheURL = new URL(c.req.url);
+        cacheURL.pathname = `/__immutable/${gateway ? `gateway-v2/${label}/` : ''}${asset.locator}/${encodeURIComponent(path)}`;
+        cacheURL.search = '';
+        const cacheKey = new Request(cacheURL, { method: 'GET' });
+        const cache = caches.default;
+        const hit = await cache.match(cacheKey);
+        if (hit) {
+          if (c.req.method === 'GET') await chargeEgress();
+          return c.req.method === 'HEAD' ? new Response(null, hit) : hit;
+        }
 
-      const content = await storedContent(asset.locator, false, c.env, {
-        backend: 'irys',
-        network: generation.network,
-      });
-      if (c.req.method === 'GET') await chargeEgress();
-      const ext = path.split('.').pop()?.toLowerCase() ?? '';
+        const content = await storedContent(asset.locator, false, c.env, {
+          backend: 'irys',
+          network: generation.network,
+        });
+        if (c.req.method === 'GET') await chargeEgress();
+        const ext = path.split('.').pop()?.toLowerCase() ?? '';
       const types: Record<string, string> = {
         html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
         js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
@@ -120,17 +121,17 @@ app.use('*', async (c, next) => {
         headers: {
           'Content-Type': types[ext] ?? 'application/octet-stream',
           'Content-Length': String(content.length),
-          'Cache-Control': 'public, max-age=0, s-maxage=31536000',
-          ETag: `"${asset.locator}"`,
-          'X-Content-Type-Options': 'nosniff',
-          'Referrer-Policy': 'strict-origin-when-cross-origin',
+                                    'Cache-Control': 'public, max-age=0, s-maxage=31536000',
+                                    ETag: `"${asset.locator}"`,
+                                    'X-Content-Type-Options': 'nosniff',
+                                    'Referrer-Policy': 'strict-origin-when-cross-origin',
         },
       });
       if (gateway) response.headers.set('Content-Security-Policy', "sandbox allow-scripts; worker-src 'none'");
       c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
       if (c.req.header('If-None-Match') === `"${asset.locator}"`)
         return new Response(null, { status: 304, headers: response.headers });
-      return c.req.method === 'HEAD' ? new Response(null, response) : response;
+        return c.req.method === 'HEAD' ? new Response(null, response) : response;
     }
   }
   let domain = await resolveCloudDomain(c.env, label);
@@ -237,22 +238,35 @@ export default {
     const run = (name: string, task: Promise<unknown>) => task.catch((error) => console.error('Scheduled consumer failed:', name, error));
     ctx.waitUntil(Promise.all([
       run('outbox', dispatchOutboxEvents(db, consumers, { limit: 25 })),
-      run('builds', dispatchPendingBuilds(db, consumers, { limit: 10 })),
-      run('expiry', pollExpiredWorkloads(db, consumers, { limit: 25 })),
-      run('renewals', scheduleRenewals(db, consumers, { limit: 10 })),
-      run('cleanup', cleanupOrphanResources(db, consumers, { limit: 25 })),
-      run('credential-cleanup', (async () => {
-        if (!env.WORKLOAD_CREDENTIALS) return;
-        const stopped = await db.prepare("SELECT id,account_id,desired_generation FROM product_workloads w WHERE desired_state='stopped' AND network='akash-sandbox' AND NOT EXISTS(SELECT 1 FROM workload_credential_cleanup c WHERE c.workload_id=w.id AND c.generation=w.desired_generation) ORDER BY id LIMIT 25").all<{id:string;account_id:string;desired_generation:number}>();
-        for (const w of stopped.results) {
-          try {
-            await env.WORKLOAD_CREDENTIALS.revoke({accountId:w.account_id,workloadId:w.id,generation:w.desired_generation});
-            await db.prepare('INSERT INTO workload_credential_cleanup VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(w.id,w.desired_generation,Math.floor(Date.now()/1000)).run();
-          } catch {
-            // No success marker: retry this scoped revocation on the next poll.
-          }
-        }
-      })()),
+                              run('builds', dispatchPendingBuilds(db, consumers, { limit: 10 })),
+                              run('expiry', pollExpiredWorkloads(db, consumers, { limit: 25 })),
+                              run('renewals', scheduleRenewals(db, consumers, { limit: 10 })),
+                              run('cleanup', cleanupOrphanResources(db, consumers, { limit: 25 })),
+                              run('akash-observe', (async () => {
+                                if (!env.AKASH_OBSERVATION_ADAPTER) return;
+                                const running = await db
+                                .prepare("SELECT id, account_id FROM product_workloads WHERE desired_state='running' AND network='akash-sandbox' ORDER BY id LIMIT 25")
+                                .all<{ id: string; account_id: string }>();
+                                for (const w of running.results) {
+                                  try {
+                                    await recordTrustedWorkloadObservation(db, w.account_id, w.id, env.AKASH_OBSERVATION_ADAPTER);
+                                  } catch (error) {
+                                    console.error('Akash observation poll failed:', w.id, error);
+                                  }
+                                }
+                              })()),
+                              run('credential-cleanup', (async () => {
+                                if (!env.WORKLOAD_CREDENTIALS) return;
+                                const stopped = await db.prepare("SELECT id,account_id,desired_generation FROM product_workloads w WHERE desired_state='stopped' AND network='akash-sandbox' AND NOT EXISTS(SELECT 1 FROM workload_credential_cleanup c WHERE c.workload_id=w.id AND c.generation=w.desired_generation) ORDER BY id LIMIT 25").all<{id:string;account_id:string;desired_generation:number}>();
+                                for (const w of stopped.results) {
+                                  try {
+                                    await env.WORKLOAD_CREDENTIALS.revoke({accountId:w.account_id,workloadId:w.id,generation:w.desired_generation});
+                                    await db.prepare('INSERT INTO workload_credential_cleanup VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(w.id,w.desired_generation,Math.floor(Date.now()/1000)).run();
+                                  } catch {
+                                    // No success marker: retry this scoped revocation on the next poll.
+                                  }
+                                }
+                              })()),
     ]));
   },
 };
