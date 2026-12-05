@@ -8,6 +8,7 @@ import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
 import { createProductsRouter } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
+import { createRuntimeStorageRenewalPort } from './modules/products/renewal-port';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
 import { consumeEgress } from './modules/products/quota';
 import { buildsRouter } from './modules/builds';
@@ -229,7 +230,10 @@ export default {
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (!env.CONTROL_DB) return;
     const db = env.CONTROL_DB.withSession('first-primary');
-    const consumers = env as ConsumerEnv;
+    const consumers: ConsumerEnv = {
+      ...env,
+      STORAGE_RENEWAL: env.STORAGE_RENEWAL ?? createRuntimeStorageRenewalPort(db, env),
+    };
     const run = (name: string, task: Promise<unknown>) => task.catch((error) => console.error('Scheduled consumer failed:', name, error));
     ctx.waitUntil(Promise.all([
       run('outbox', dispatchOutboxEvents(db, consumers, { limit: 25 })),
