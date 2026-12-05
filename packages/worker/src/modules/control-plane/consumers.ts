@@ -78,7 +78,7 @@ export async function dispatchOutboxEvents(db: D1DatabaseSession, env: ConsumerE
 export async function dispatchPendingBuilds(db: D1DatabaseSession, env: ConsumerEnv, options: ConsumerOptions) {
   boundedLimit(options.limit, 100);
   if (!env.BUILD_PIPELINE) return { claimed: 0, submitted: 0, running: 0, failed: 0, skipped: 'trusted build pipeline unavailable' };
-  const filter = "type IN ('builds.submit','builds.cancel') AND EXISTS(SELECT 1 FROM source_builds b WHERE b.operation_id=outbox.command_id AND ((outbox.type='builds.submit' AND b.dispatch_state IN ('created','authorized')) OR (outbox.type='builds.cancel' AND b.dispatch_state IN ('authorized','submitted','running'))))";
+  const filter = "type IN ('builds.submit','builds.cancel') AND EXISTS(SELECT 1 FROM source_builds b WHERE ((outbox.type='builds.submit' AND b.operation_id=outbox.command_id AND b.dispatch_state IN ('created','authorized')) OR (outbox.type='builds.cancel' AND b.id=outbox.resource_id AND b.dispatch_state IN ('created','authorized','submitted','running'))))";
   const events = await claimOutboxBatch(db, options, filter, []);
   const result = { claimed: events.length, submitted: 0, running: 0, failed: 0 };
   for (const event of events) {
