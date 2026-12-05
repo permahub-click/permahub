@@ -138,7 +138,7 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
       }
       const columns =
         spec.table === 'source_builds'
-          ? 'id,account_id,project_id,source_snapshot_id,config_id,operation_id,request_sha256,policy_version,state,cancel_requested,version,observation_sequence,observed_at,reason_code,image_json,provenance_json,provenance_sha256,verified_at,created_at,deadline_at'
+          ? 'id,account_id,project_id,source_snapshot_id,config_id,operation_id,request_sha256,policy_version,state,dispatch_state,cancel_requested,version,observation_sequence,observed_at,reason_code,image_json,provenance_json,provenance_sha256,verified_at,created_at,deadline_at'
           : '*';
       const results = await executePrivateQuery<Record<string, unknown>>(ctx, [
         ctx.db

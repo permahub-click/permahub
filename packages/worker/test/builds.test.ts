@@ -121,12 +121,26 @@ describe('Worker owned source/build integration with D1 and signed commands', ()
     expect(await count('source_builds')).toBe(1); expect(await count('reservations')).toBe(1); expect(await count('reconcile_jobs')).toBe(1);
     expect(await (await post(f.app, f.k, '/builds', 'builds.create', f.payload)).json()).toEqual(f.build);
     const rows = await query(f.app, f.k, '/builds/query', 'builds.query');
-    expect(rows.items[0]).toMatchObject({ id: f.build.resource_id, state: 'queued', cancel_requested: false, image: null });
+    expect(rows.items[0]).toMatchObject({ id: f.build.resource_id, state: 'queued', dispatch_state: 'created', cancel_requested: false, image: null });
     expect(JSON.stringify(rows)).not.toContain('owned-build-capability-fixture'); expect(JSON.stringify(rows)).not.toContain('scoped-fixture-token');
     const row = await dispatchBuildEvent(session(), await event(f.build.resource_id), f.pipeline);
-    expect(row.state).toBe('queued'); expect(row.observation_sequence).toBe(1); expect(f.actions).toEqual(['submit']);
+    expect(row.state).toBe('queued'); expect(row.dispatch_state).toBe('submitted'); expect(row.observation_sequence).toBe(1); expect(f.actions).toEqual(['submit']);
     expect((await db.prepare('SELECT reserved FROM usage_counters').first<{ reserved: number }>())!.reserved).toBeGreaterThan(0);
     expect(await count('inbox')).toBe(1);
+  });
+  it('PH-21 persists created, authorized, submitted, running and completed dispatch phases', async () => {
+    const f = await admitted();
+    f.setHandler(async () => {
+      expect((await db.prepare('SELECT dispatch_state FROM source_builds WHERE id=?').bind(f.build.resource_id).first<{ dispatch_state: string }>())!.dispatch_state).toBe('authorized');
+      return json(await f.observation(f.request));
+    });
+    expect((await db.prepare('SELECT dispatch_state FROM source_builds WHERE id=?').bind(f.build.resource_id).first<{ dispatch_state: string }>())!.dispatch_state).toBe('created');
+    let row = await dispatchBuildEvent(session(), await event(f.build.resource_id), f.pipeline);
+    expect(row.dispatch_state).toBe('submitted');
+    row = await applyTrustedBuildObservation(session(), f.build.resource_id, 2, await f.observation(f.request, 'building'), f.pipeline);
+    expect(row.dispatch_state).toBe('running');
+    row = await applyTrustedBuildObservation(session(), f.build.resource_id, 3, await f.observation(f.request, 'failed'), f.pipeline);
+    expect(row.dispatch_state).toBe('completed');
   });
   it('rejects missing source, cross-tenant source/config, unknown fields, replay and pagination errors', async () => {
     const f = await setup(); const other = await setup(f.app, '62');

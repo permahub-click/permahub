@@ -50,6 +50,7 @@ export interface BuildRow {
   policy_sha256: string;
   source_evidence_ref: string;
   state: string;
+  dispatch_state: 'created' | 'authorized' | 'submitted' | 'running' | 'completed';
   cancel_requested: number;
   version: number;
   observation_sequence: number;

@@ -124,6 +124,14 @@ async function persistResult(
           ? 'outcome_unknown'
           : 'waiting_external';
   const time = nowSeconds();
+  const dispatchState =
+    result.state === 'queued'
+      ? 'submitted'
+      : ['fetching', 'building', 'scanning', 'publishing'].includes(result.state)
+        ? 'running'
+        : terminal(result.state)
+          ? 'completed'
+          : row.dispatch_state;
   try {
     await db.batch([
       ...guards.map((g) =>
@@ -137,10 +145,11 @@ async function persistResult(
       ),
       db
         .prepare(
-          'UPDATE source_builds SET state=?,version=version+1,observation_sequence=?,observation_sha256=?,observed_at=?,reason_code=?,image_json=?,provenance_json=?,provenance_sha256=?,verified_at=? WHERE id=? AND version=?',
+          'UPDATE source_builds SET state=?,dispatch_state=?,version=version+1,observation_sequence=?,observation_sha256=?,observed_at=?,reason_code=?,image_json=?,provenance_json=?,provenance_sha256=?,verified_at=? WHERE id=? AND version=?',
         )
         .bind(
           result.state,
+          dispatchState,
           sequence,
           evidenceHash,
           at,
@@ -255,8 +264,9 @@ export async function applyTrustedBuildObservation(
   return persistResult(db, stored, sequence, result, evidenceHash, pipeline);
 }
 
-/** Existing outbox dispatcher passes a fenced claimed event. Inbox is durable BEFORE
- * remote effects. Duplicate/ambiguous submit deliveries QUERY, never blindly resubmit.
+/** Existing outbox dispatcher passes a fenced claimed event. Build dispatch phase and
+ * submit-attempt journal are persisted before remote effects; inbox is recorded only
+ * after a confirmed builder observation. Duplicate/ambiguous submits QUERY, never blindly resubmit.
  * This module does not claim unrelated domains' events or release uncertain usage.
  */
 export async function dispatchBuildEvent(
@@ -284,13 +294,12 @@ export async function dispatchBuildEvent(
   if (!ownedEvent) throw new ControlError('VERSION_CONFLICT', 409, 'Build outbox lease is stale');
   const stored = await loadBuild(db, event.resource_id, event.account_id);
   await storedPolicy(stored, pipeline);
-  const delivery = await admitInbox(db, 'source-builds-v1', event, event.type === 'builds.cancel' ? 'cancel' : 'build');
   if (event.type === 'builds.submit') {
-    // A durable preflight phase proves that no submit has been attempted. Old
-    // inbox-only deliveries remain conservative: their remote outcome is unknown.
+    // Persist the preflight phase before authorization or transport. The receipt
+    // marker moves to attempted atomically with the authorized dispatch transition.
     await db.prepare(
       "INSERT INTO operation_steps(command_id,step,state,version,updated_at,receipt_ref) VALUES(?,'submit-dispatch','pending',1,?,?) ON CONFLICT DO NOTHING",
-    ).bind(event.command_id, nowSeconds(), delivery === 'new' ? 'prepared' : 'attempted').run();
+    ).bind(event.command_id, nowSeconds(), 'prepared').run();
   }
   if (terminal(stored.row.state)) {
     await markOutboxDelivered(db, event);
@@ -313,9 +322,30 @@ export async function dispatchBuildEvent(
     if (latest.row.cancel_requested) result = await client.cancel(stored.request);
     else {
       await assertCommandAuthorization(db, stored.row.operation_id);
-      const claimed = await db.prepare(
-        "UPDATE operation_steps SET receipt_ref='attempted',version=version+1,updated_at=? WHERE command_id=? AND step='submit-dispatch' AND receipt_ref='prepared' AND EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) RETURNING command_id",
-      ).bind(nowSeconds(), event.command_id, event.event_id, event.version, event.lease_owner, nowSeconds()).first();
+      const claimId = crypto.randomUUID();
+      if (stored.row.dispatch_state === 'created') {
+        await db.batch([
+          db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)")
+            .bind(claimId, event.event_id, event.command_id, event.version, event.lease_owner, nowSeconds()),
+          db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-phase',CASE WHEN EXISTS(SELECT 1 FROM source_builds WHERE id=? AND dispatch_state='created') THEN 1 ELSE 0 END)")
+            .bind(claimId, stored.row.id),
+          db.prepare("UPDATE source_builds SET dispatch_state='authorized' WHERE id=? AND dispatch_state='created'")
+            .bind(stored.row.id),
+          db.prepare("INSERT INTO command_guards VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)")
+            .bind(claimId, 'dispatch-phase-update'),
+        ]);
+      }
+      await db.batch([
+        db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-attempt-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)")
+          .bind(claimId, event.event_id, event.command_id, event.version, event.lease_owner, nowSeconds()),
+        db.prepare("INSERT INTO command_guards VALUES(?,'dispatch-attempt-phase',CASE WHEN EXISTS(SELECT 1 FROM source_builds WHERE id=? AND dispatch_state='authorized') THEN 1 ELSE 0 END)")
+          .bind(claimId, stored.row.id),
+        db.prepare("UPDATE operation_steps SET receipt_ref='attempted',version=version+1,updated_at=? WHERE command_id=? AND step='submit-dispatch' AND receipt_ref='prepared'")
+          .bind(nowSeconds(), event.command_id),
+        db.prepare("INSERT INTO command_guards VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)")
+          .bind(claimId, 'dispatch-attempt-claim'),
+      ]);
+      const claimed = true;
       result = claimed ? await client.submit(stored.request) : await client.getStatus(stored.request);
     }
   }
@@ -330,6 +360,8 @@ export async function dispatchBuildEvent(
     await hashJSON(result),
     pipeline,
   );
+  if (result.state !== 'unknown')
+    await admitInbox(db, 'source-builds-v1', event, event.type === 'builds.cancel' ? 'cancel' : 'build');
   await markOutboxDelivered(db, event);
   return row;
 }
