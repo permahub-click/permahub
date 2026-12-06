@@ -1,5 +1,7 @@
 ---
 import '../styles/global.css';
+const dashboardUrl = import.meta.env.PUBLIC_PERMAHUB_DASHBOARD_URL || 'https://dashboard.permahub.click';
+const siteUrl = import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.click';
 ---
 <!doctype html>
 <html lang="en">
@@ -7,130 +9,315 @@ import '../styles/global.css';
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#070908" />
-    <meta name="description" content="Learn how to install Permahub, publish public Git repositories and static sites, and create FlashNS links." />
-    <link rel="canonical" href="https://permahub.click/docs/" />
+    <meta name="description" content="Start using Permahub: install the CLI, protect your keys, connect your account, and work with Bucket, Static Sites, Fullstack, and AppForge. Includes current beta limits and troubleshooting." />
+    <link rel="canonical" href={new URL('/docs/', siteUrl).href} />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='13' fill='%23B8FF3B'/%3E%3Cpath d='M13 11h8v5c2-4 5-6 10-6 8 0 13 6 13 15S39 40 31 40c-4 0-7-2-9-5v12h-9V11Zm16 22c4 0 6-3 6-8s-2-8-6-8-7 3-7 8 3 8 7 8Z' fill='%23070908'/%3E%3C/svg%3E" />
-    <title>Permahub Docs — Get started</title>
+    <title>Permahub Docs — Beginner’s guide</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to documentation</a>
     <header class="site-header">
       <a class="wordmark" href="/" aria-label="Permahub home"><span class="wordmark-mark" aria-hidden="true">p/</span><span>permahub</span><span class="wordmark-period" aria-hidden="true">.</span></a>
       <nav class="site-nav docs-nav" aria-label="Documentation navigation">
-        <a href="#quickstart">Quickstart</a>
-        <a href="#git">Git</a>
-        <a href="#deploy">Deploy</a>
-        <a href="#flashns">FlashNS</a>
-        <a href="https://github.com/permahub-click/documentation/blob/main/quickstart.vi.md">Tiếng Việt</a>
+        <a href="#quickstart">Get started</a>
+        <a href="#dashboard">Dashboard</a>
+        <a href="#deploy">Static Sites</a>
+        <a href="#limits">Troubleshooting</a>
+        <a href="https://github.com/permahub-click/documentation/blob/main/quickstart.vi.md" hreflang="vi">Tiếng Việt</a>
       </nav>
-      <a class="button button-nav" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a>
+      <a class="button button-nav" href={dashboardUrl}>Open Dashboard <span aria-hidden="true">→</span></a>
     </header>
     <main id="main" class="docs-main">
       <div class="docs-layout">
         <aside class="docs-sidebar" aria-label="On this page">
           <p class="eyebrow">PERMAHUB / DOCS</p>
-          <a href="#quickstart">Quickstart</a>
-          <a href="#identity">Identity &amp; safety</a>
-          <a href="#git">Git repositories</a>
-          <a href="#deploy">Static deployments</a>
+          <a href="#start">Understand Permahub</a>
+          <a href="#quickstart">Install &amp; create an identity</a>
+          <a href="#identity">Protect your keys</a>
+          <a href="#dashboard">Connect &amp; create a project</a>
+          <a href="#git">Bucket &amp; Git</a>
+          <a href="#deploy">Static Sites</a>
           <a href="#flashns">FlashNS names</a>
-          <a href="#dashboard">Dashboard</a>
-          <a href="#limits">Limits &amp; troubleshooting</a>
+          <a href="#fullstack">Fullstack Preview</a>
+          <a href="#appforge">AppForge releases</a>
+          <a href="#builds">Build from source</a>
+          <a href="#usage">Usage &amp; operation status</a>
+          <a href="#recovery">Account recovery</a>
+          <a href="#limits">Troubleshooting</a>
           <a href="https://github.com/permahub-click/documentation">More documentation ↗</a>
         </aside>
         <article class="docs-content">
           <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> THE USER GUIDE</p>
-          <h1>Make something <em>that stays.</em></h1>
-          <p class="docs-lede">A practical guide to your Permahub identity, permanent public Git, static-site releases, and FlashNS links. Start with the quickstart, then jump to the workflow you need.</p>
-          <div class="docs-warning"><strong>Before you publish</strong><p>Treat everything you upload as public and permanent. Never upload secrets, private repositories, personal data, or files you would not want to share. Expiring a name or rolling back a release does not erase uploaded content.</p></div>
+          <h1>Get started <em>with Permahub.</em></h1>
+          <p class="docs-lede">New to Permahub? Start by creating a local signing identity, connect it to the dashboard, and create your first project. This guide explains what each product does, which steps change your data, and how to tell whether an operation actually finished.</p>
+          <div class="docs-warning"><strong>Use non-sensitive test content first</strong><p>Permahub is under active development. Beta records may be reset, and storage or compute features depend on the services configured for your installation. Never publish secrets, private repositories, personal data, or irreplaceable content. Deleting a record, expiring a link, or rolling back a release does not erase content already uploaded to external storage.</p></div>
 
-          <section id="quickstart" class="docs-section">
-            <p class="docs-kicker">01 / FIRST STEPS</p>
-            <h2>Quickstart</h2>
-            <p>Install the local tools, create your identity, then deploy a built static site. You need Git, Bun, Rust/Cargo, and the build tools required by your operating system.</p>
+          <section id="start" class="docs-section" aria-labelledby="start-title">
+            <p class="docs-kicker">01 / BEFORE YOU BEGIN</p>
+            <h2 id="start-title">Understand the workspace</h2>
+            <p>Permahub combines signed project management with tools for storing code, publishing websites, and managing application releases. You authorize changes with an Ed25519 key stored on your machine, rather than an account password.</p>
+            <ul>
+              <li><strong>Bucket:</strong> organize repository records and storage generations, and explore existing public Git repositories.</li>
+              <li><strong>Static Sites:</strong> manage built website files, verified releases, branch channels, and assigned hostnames.</li>
+              <li><strong>Fullstack:</strong> describe container-based services and explicitly request time-limited Akash Sandbox Previews.</li>
+              <li><strong>AppForge:</strong> maintain application metadata, artifact references, and immutable release snapshots.</li>
+            </ul>
+            <p>These four products appear in the Free workspace. That does not mean unlimited storage, free provider funding, or that every backend service is available. Check <strong>Usage</strong> and the result of each request before relying on a workflow.</p>
+            <h3>A few terms you will see</h3>
+            <ul>
+              <li><strong>Identity:</strong> your signing key pair. Its public owner address starts with <code>ed25519:</code>.</li>
+              <li><strong>Account → workspace → project:</strong> your authorization boundary, a group of projects, and a project assigned to one product.</li>
+              <li><strong>Generation:</strong> a set of stored-content references. Registering one does not upload or verify the files.</li>
+              <li><strong>Release:</strong> a snapshot you can refer to later. An active channel chooses which Site release to serve.</li>
+              <li><strong>Operation:</strong> a tracked request. An accepted request is not necessarily a finished upload, a running application, or a confirmed stop.</li>
+            </ul>
+            <p><strong>Your first milestone:</strong> finish <a href="#quickstart">installation</a> and <a href="#dashboard">account setup</a> until you can select a workspace and a project. You do not need to configure storage providers or deploy compute to reach that point.</p>
+          </section>
+
+          <section id="quickstart" class="docs-section" aria-labelledby="quickstart-title">
+            <p class="docs-kicker">02 / LOCAL SETUP</p>
+            <h2 id="quickstart-title">Install the tools and create your identity</h2>
+            <h3>1. Check the prerequisites</h3>
+            <p>The source installer uses Bash, Git, Bun, and Rust/Cargo. Install these first, along with any native compiler tools required by your operating system.</p>
+            <pre><code>git --version
+bun --version
+cargo --version</code></pre>
+            <p>Each command should print a version. If one is not found, install it before continuing.</p>
+            <h3>2. Install the CLI and Git helper</h3>
+            <p>Run these commands in a terminal. If you already have the Permahub source, enter that directory instead of cloning it again.</p>
             <pre><code>git clone https://github.com/permahub-click/permahub.git
 cd permahub
 bash scripts/install-local.sh
 export PATH="$HOME/.local/bin:$PATH"
+command -v permahub
+command -v git-remote-permahub</code></pre>
+            <p>The installer installs dependencies and builds two executables into <code>~/.local/bin</code>: <code>permahub</code> for CLI commands and <code>git-remote-permahub</code> for Git transport. The last two commands should print their installed paths. Add the PATH setting to your shell configuration if you want it to persist in new terminals.</p>
+            <h3>3. Create encrypted local keys</h3>
+            <p>New key files require a passphrase. In Bash, use a hidden prompt so the passphrase itself is not saved in your command history:</p>
+            <pre><code>read -r -s -p 'Permahub key passphrase: ' PERMAHUB_KEY_PASSPHRASE
+printf '\n'
+export PERMAHUB_KEY_PASSPHRASE
 permahub init</code></pre>
-            <p>The installer builds <code>permahub</code> and <code>git-remote-permahub</code> into <code>~/.local/bin</code>. The initialization command creates local identity and upload keys and prints your public <code>ed25519:</code> identity. Back up both private key files securely; see <a href="#identity">Identity &amp; safety</a>.</p>
-            <p>Build your site with its normal framework command, then deploy the output directory containing <code>index.html</code>:</p>
-            <pre><code>permahub deploy ./dist --project my-site</code></pre>
-            <p>Choose an available lowercase DNS-safe name in place of <code>my-site</code>. The CLI prints the HTTPS URL and manifest ID.</p>
+            <p><strong>Expected result:</strong> the CLI prints <code>ed25519:</code> followed by 64 lowercase hexadecimal characters. Save this full public address. It is safe to share; your key files and passphrase are not.</p>
+            <p>Initialization creates <code>~/.permahub/key.json</code> and <code>~/.permahub/upload-key.json</code> if they are missing. Existing valid files are preserved. Running <code>init</code> again is not a key rotation and does not encrypt an older plaintext key.</p>
+            <h3>4. Back up before continuing</h3>
+            <p>Keep secure backups of both key files and store the passphrase separately. You need the file <em>and</em> its passphrase to unlock an encrypted key. When you finish using the CLI in this terminal, clear the environment variable:</p>
+            <pre><code>unset PERMAHUB_KEY_PASSPHRASE</code></pre>
+            <p>Repeat the hidden prompt when a later CLI command needs to sign with an encrypted key. The dashboard asks for the passphrase separately.</p>
           </section>
 
-          <section id="identity" class="docs-section">
-            <p class="docs-kicker">02 / OWNERSHIP</p>
-            <h2>Your identity, your keys</h2>
-            <p><code>~/.permahub/key.json</code> signs Git, deployment, and FlashNS changes. <code>~/.permahub/upload-key.json</code> signs uploaded content. Keep both private and backed up. The printed <code>ed25519:…</code> public identity is safe to share and is used to explore your records.</p>
+          <section id="identity" class="docs-section" aria-labelledby="identity-title">
+            <p class="docs-kicker">03 / KEY SAFETY</p>
+            <h2 id="identity-title">Know which key to use</h2>
             <ul>
-              <li>Never commit, upload, or send either key file.</li>
-              <li>On the dashboard, load only <code>key.json</code> when you need to sign. Never choose <code>upload-key.json</code>.</li>
-              <li>Only load a key on the trusted HTTPS dashboard. The key stays in page memory until you forget it or close the page.</li>
-              <li>There is no account password, key recovery, or implemented ownership transfer. A new key is a new identity.</li>
+              <li><strong><code>key.json</code> — identity signing key.</strong> Use this to authorize account and project changes. This is the file to load in the dashboard.</li>
+              <li><strong><code>upload-key.json</code> — separate upload key.</strong> Keep it backed up, but do not load it as your dashboard identity. Native storage also needs a separately configured storage signer; this file alone does not enable uploads.</li>
+              <li><strong><code>ed25519:…</code> — public owner address.</strong> Use this to explore historical public records. It is not an Account ID or a private key.</li>
             </ul>
+            <p>Only import keys into a trusted Permahub dashboard over HTTPS, or your own local development installation. Key import and encrypted-key unlocking happen locally in the browser. The imported signing identity is held in page memory; use <strong>Forget signing key</strong> when finished. Disconnecting an account is not the same as forgetting its key.</p>
+            <p>Never commit key files, paste them into support messages, include them in a site build, or upload them as source artifacts. Do not put a passphrase in a command, screenshot, or shared environment file.</p>
+            <h3>If you have an older plaintext key</h3>
+            <p>The CLI can still read legacy version 1 keys. After setting your passphrase with the prompt above, create an encrypted copy:</p>
+            <pre><code>permahub key encrypt key.json
+export PERMAHUB_KEY_FILE=key.encrypted.json</code></pre>
+            <p>The original remains unchanged; the CLI will not overwrite an existing destination. <code>PERMAHUB_KEY_FILE</code> selects a filename inside <code>~/.permahub</code>, not an arbitrary path. Load the encrypted copy in the dashboard if you want to use that copy there. This protects the same identity; it does not create a new owner.</p>
           </section>
 
-          <section id="git" class="docs-section">
-            <p class="docs-kicker">03 / PUBLIC REPOSITORIES</p>
-            <h2>Use Git like you already do</h2>
-            <p>From an existing Git repository, add a Permahub remote using the public key printed by <code>permahub init</code>:</p>
+          <section id="dashboard" class="docs-section" aria-labelledby="dashboard-title">
+            <p class="docs-kicker">04 / YOUR FIRST PROJECT</p>
+            <h2 id="dashboard-title">Connect your account and create a project</h2>
+            <h3>1. Load your identity</h3>
+            <ol>
+              <li>Open <a href={dashboardUrl}>the Permahub dashboard</a>.</li>
+              <li>Select <strong>Load signing key</strong>.</li>
+              <li>Choose <code>~/.permahub/key.json</code>, or the encrypted identity copy you explicitly selected for CLI use. Your file picker may hide the <code>.permahub</code> folder; use its hidden-files option or enter the path directly.</li>
+              <li>Enter the encrypted key passphrase, then select <strong>Load selected key</strong>. Leave the passphrase field empty only for a legacy plaintext key.</li>
+            </ol>
+            <h3>2. Choose the matching API environment</h3>
+            <p>In <strong>Account and workspace</strong>, check <strong>API signing environment</strong>. It must match the API installation you are using: <strong>Local</strong>, <strong>Sandbox</strong>, or <strong>Production control plane</strong>. Use the value provided for that installation; a production-looking hostname does not establish the signing environment. Selecting Production does not enable Mainnet compute.</p>
+            <h3>3. Claim a new account or connect an existing one</h3>
+            <p><strong>First time with this identity:</strong> expand <strong>Claim this legacy identity</strong>, enter a name for your first workspace, and select <strong>Sign account claim</strong>. This proves key ownership and creates the account and first workspace. You do not need an existing public repository.</p>
+            <p><strong>Already claimed:</strong> select <strong>Connect account</strong>. For the original claiming key, the dashboard fills Account ID as <code>acct_</code> plus your public-key hex, and Key ID as <code>key_</code> plus that hex. For a key added later, use the existing account’s assigned IDs instead of these defaults.</p>
+            <p><strong>Expected result:</strong> a connected-account message appears and the <strong>Workspace</strong> and <strong>Project</strong> selectors become available. Keep a record of your Account ID for later connection or recovery.</p>
+            <h3>4. Create a project for the product you need</h3>
+            <ol>
+              <li>Select your workspace.</li>
+              <li>Expand <strong>Create workspace or project</strong>.</li>
+              <li>Enter a lowercase <strong>Project slug</strong>, such as <code>my-first-site</code>. Use letters, numbers, and internal hyphens, up to 63 characters; start and end with a letter or number.</li>
+              <li>Choose <strong>Bucket</strong>, <strong>Static Sites</strong>, <strong>Fullstack</strong>, or <strong>AppForge</strong>, then select <strong>Create project</strong>.</li>
+              <li>Select the new project and open its matching product page from the sidebar.</li>
+            </ol>
+            <p>You now have a project container, not a published website or running service. Each product page has a separate creation step for its resource: a Bucket, Site, Fullstack service, or AppForge application. If a form stays disabled, check that you selected a project of the matching product type.</p>
+            <h3>Point the CLI at the same installation</h3>
+            <p>The CLI defaults to <code>https://api.permahub.click</code>. If you use a beta or another installation, set <code>PERMAHUB_API_URL</code> to the API origin provided by its operator, not the dashboard URL. Replace the placeholder before running:</p>
+            <pre><code>export PERMAHUB_API_URL="https://YOUR_API_HOST"</code></pre>
+            <p>Signed account and product CLI commands also require <code>--environment local</code>, <code>--environment sandbox</code>, or <code>--environment production</code> to match that API. For the public test beta, use <code>sandbox</code>. This setting binds the signature to an installation; it does not enable provider services. Do not assume loading a key in the dashboard configures your terminal.</p>
+            <h3>Browse public records without signing in</h3>
+            <p>On Bucket or Static Sites, expand <strong>Explore legacy public owner records</strong>, enter a full <code>ed25519:…</code> address, and select <strong>Explore owner</strong>. No private key is needed for public reads. Exploring an owner does not connect their account or authorize changes.</p>
+          </section>
+
+          <section id="git" class="docs-section" aria-labelledby="git-title">
+            <p class="docs-kicker">05 / BUCKET &amp; GIT</p>
+            <h2 id="git-title">Organize repositories and read public Git</h2>
+            <p>Select a Bucket project, open <strong>Bucket</strong>, enter a Bucket name, and select <strong>Create Bucket</strong>. Select that Bucket to access repository and generation actions.</p>
+            <p>Under <strong>Create repository metadata</strong>, enter a repository name and default branch, then select <strong>Create repository</strong>. This creates a record only: it does not upload Git objects, move existing refs, or import a repository.</p>
+            <div class="docs-warning"><strong>“Private” is not private Git hosting</strong><p>The requested visibility field records metadata intent. The historical Git transport remains public. Do not push confidential code or rely on this field for access control.</p></div>
+            <h3>Clone an existing public repository</h3>
+            <p>Install both local tools first. Replace <code>OWNER_PUBLIC_KEY</code> with the owner’s 64-character public-key hex and <code>my-repo</code> with the existing repository name:</p>
+            <pre><code>git clone permahub://ed25519:OWNER_PUBLIC_KEY/my-repo</code></pre>
+            <p>Run this from the directory where you want the clone to be created. The <code>permahub://</code> URL uses the Git helper; it is not a browser URL.</p>
+            <h3>Before attempting a push</h3>
+            <p>The Git helper supports signed push workflows, but publishing new objects requires the configured native storage uploader, signer, policy, and server-side acceptance. A default installation is not a ready-to-use public write service. Confirm availability with the installation operator before relying on it.</p>
+            <p>On a configured installation, add a remote from inside your local repository, using the public key of your own signing identity:</p>
             <pre><code>git remote add permahub permahub://ed25519:YOUR_PUBLIC_KEY/my-repo
 git push permahub main</code></pre>
-            <p>Replace <code>YOUR_PUBLIC_KEY</code> with the 64-character lowercase hex key, and <code>my-repo</code> with a lowercase DNS-safe repository name. Your signing key must match the owner in the URL. The first successful push registers the repository.</p>
-            <p>Clone a public repository with its owner's public identity:</p>
-            <pre><code>git clone permahub://ed25519:OWNER_PUBLIC_KEY/my-repo</code></pre>
-            <p>The Permahub Git transport helper must be installed on the machine using this URL. Repositories are public; Permahub does not currently provide private-repository access control. A Git push stores source objects but does not run a framework build.</p>
+            <p>Use your actual branch if it is not <code>main</code>, and unlock your encrypted signing key in the terminal first. The remote owner must match that key. A push does not run your framework’s build or automatically deploy a website. If a provider or activation check fails, inspect the error; do not assume your objects or refs were published.</p>
           </section>
 
-          <section id="deploy" class="docs-section">
-            <p class="docs-kicker">04 / STATIC HOSTING</p>
-            <h2>Ship a static site</h2>
-            <p>Run your framework's build locally first. Deploy the generated folder, not the app source, and make sure it contains a root <code>index.html</code>.</p>
-            <pre><code>permahub deploy ./dist --project my-site
-permahub deploy ./dist --project my-site --branch feature-demo</code></pre>
-            <p>The <code>main</code> branch serves at <code>https://my-site.permahub.click</code>. Other branches get a sanitized preview name and an ephemeral route, typically expiring after 24 hours. Check the exact URL printed by the CLI.</p>
-            <p>The CLI uploads every file under the selected directory, including hidden files; <code>.gitignore</code> does not filter them. It rejects symbolic links. Review your build output before deployment and exclude credentials or private data.</p>
-            <p>To switch an active branch back to a previous deployment, open the dashboard, explore your owner, select <strong>Deployments</strong>, load your matching <code>key.json</code>, then choose <strong>Signed rollback</strong> beside the desired release. Rollback changes the active route; it does not delete uploaded content.</p>
+          <section id="deploy" class="docs-section" aria-labelledby="deploy-title">
+            <p class="docs-kicker">06 / STATIC SITES</p>
+            <h2 id="deploy-title">Prepare a site, then publish a verified release</h2>
+            <p>A static site is a folder of browser-ready HTML, CSS, JavaScript, and assets. Build your application locally with its own framework command, and locate the output folder, often <code>dist</code>. It must contain <code>index.html</code> at its root. Apps that need a server process belong in Fullstack instead.</p>
+            <div class="docs-warning"><strong>Local-folder CLI deployment is currently blocked</strong><p>The command <code>permahub deploy ./dist --project my-site</code> exists, but this codebase stops new Site uploads with <code>NATIVE_ACTIVATION_UNAVAILABLE</code>. Native publication must be connected to verified-generation activation before this path can work. Rebuilding the folder or choosing another name will not remove that blocker.</p></div>
+            <h3>Use the dashboard’s release workflow</h3>
+            <p>The dashboard can manage Site records and release requests. To serve new content, your installation also needs working storage publication, verification, gateway access, and hostname routing. If these are not configured, stop at project and Site setup; you have not published a site.</p>
+            <ol>
+              <li>Create and select a <strong>Static Sites</strong> project. On Static Sites, enter a name and select <strong>Create Site</strong>.</li>
+              <li>When an authorized publisher has uploaded your files, use <strong>Register a generation of existing Devnet references</strong>. Supply each file’s path, existing locator, SHA-256, and byte size. Include <code>index.html</code>. This form records references; it is not a file uploader.</li>
+              <li>Use <strong>Verify or renew storage</strong> to request verification for the generation. Refresh resource history and wait for verified evidence before proceeding.</li>
+              <li>Use <strong>Create a release from a verified generation</strong>, entering a label and the verified generation ID.</li>
+              <li>Under <strong>Activate or roll back a Site channel</strong>, choose a branch such as <code>main</code>, enter the release ID and current channel version, review the confirmation, then select <strong>Sign channel change</strong>. Use version <code>0</code> only when the channel has no active pointer.</li>
+              <li>For the active <code>main</code> channel, open <strong>Assigned Site hostname</strong>, enter an available subdomain, and select <strong>Bind assigned hostname</strong>. The assigned address is under <code>permahub.click</code>.</li>
+              <li>Refresh the history and binding state, then open the assigned HTTPS address. Confirm that it serves the intended release; release creation alone is not a live-site check.</li>
+            </ol>
+            <p>Hostname serving depends on that installation’s routing and gateway configuration. A beta dashboard URL does not imply that it owns production hostnames or has provider access.</p>
+            <h3>Update or roll back</h3>
+            <p>For an update, prepare a new verified generation and release, then activate it on the same channel using the latest channel version. For a rollback, choose <strong>Roll back to a previously active release</strong> and supply a release previously activated on that branch. Neither action deletes older content.</p>
+            <p>Historical deployments remain in the public owner explorer. Their <strong>Signed rollback</strong> action requires the matching owner key and changes the historical route. Historical manifests and new Site generations are different record formats; do not interchange their IDs.</p>
           </section>
 
-          <section id="flashns" class="docs-section">
-            <p class="docs-kicker">05 / READABLE NAMES</p>
-            <h2>Give content a FlashNS name</h2>
-            <p>Link the manifest ID from a deployment to a readable name:</p>
+          <section id="flashns" class="docs-section" aria-labelledby="flashns-title">
+            <p class="docs-kicker">07 / READABLE LINKS</p>
+            <h2 id="flashns-title">Point a FlashNS name at an existing manifest</h2>
+            <p>FlashNS maps an accepted name to content referenced by a historical path manifest. It does not upload your website or register a domain with a public DNS registrar. Use this workflow when you already have a compatible manifest transaction ID, not a new Site release or generation ID.</p>
+            <p>With your identity unlocked in the terminal, replace <code>MANIFEST_ID</code> with that manifest’s 43-character transaction ID:</p>
             <pre><code>permahub flashns link myapp.bernie --manifest MANIFEST_ID --mode permanent
 permahub flashns link preview.permahub --manifest MANIFEST_ID --mode ephemeral --ttl 3600</code></pre>
-            <p>Custom suffixes such as <code>.bernie</code> are FlashNS names, not public DNS registrations. Permahub currently supports <code>.bernie</code>, <code>.hackon</code>, <code>.web3</code>, <code>.permahub</code>, and names under <code>.permahub.click</code>. It refuses public or delegated DNS suffixes; there is no DNS TXT ownership challenge for public domains. Permahub maps accepted names to a Cloud HTTPS alias. Use the exact <strong>Live HTTPS</strong> URL printed by the CLI or shown in the dashboard for ordinary browser access.</p>
-            <p>Registration and routing independently check the public DNS delegation state of custom suffixes and fail closed when that check is unavailable. Public DNS queries without an eligible FlashNS record continue upstream; a Permahub TXT marker is not proof of ownership.</p>
-            <p>Ephemeral names expire after the selected TTL (60–31,536,000 seconds; default 86,400). Permanent names do not expire. Expiration disables the route but does not delete the referenced content. Names must be DNS-safe and available to your owner.</p>
-          </section>
-
-          <section id="dashboard" class="docs-section">
-            <p class="docs-kicker">06 / BROWSER WORKSPACE</p>
-            <h2>Explore in the dashboard</h2>
-            <ol>
-              <li>Open <a href="https://dashboard.permahub.click">dashboard.permahub.click</a>.</li>
-              <li>Enter your full public <code>ed25519:…</code> owner identity and select <strong>Explore owner</strong>.</li>
-              <li>Browse repositories, deployments, and FlashNS records without loading a key.</li>
-              <li>Load the matching <code>key.json</code> only when you need to link a FlashNS record or roll back a deployment.</li>
-            </ol>
-            <p>Public browsing does not require a private key. The dashboard is not a Git client and does not upload site files; use the CLI for those tasks.</p>
-          </section>
-
-          <section id="limits" class="docs-section">
-            <p class="docs-kicker">07 / PRACTICAL DETAILS</p>
-            <h2>Limits &amp; troubleshooting</h2>
             <ul>
-              <li>Project and repository names must be lowercase DNS-safe labels of 1–63 characters.</li>
-              <li>Deployments need a root <code>index.html</code>; build output locally first.</li>
-              <li>Each uploaded content item is limited to 64 MiB. A 95,000-byte direct-upload threshold triggers chunking; it is not the maximum asset size.</li>
-              <li>A path manifest must fit within 95,000 bytes, so extremely large file lists or long paths may fail.</li>
-              <li>If commands are not found, add <code>~/.local/bin</code> to <code>PATH</code> and verify with <code>command -v permahub</code>.</li>
-              <li>If a name or alias is unavailable, choose a different one; Permahub will not take another owner's active name.</li>
+              <li><strong>Permanent mode:</strong> the name has no expiry. This is a routing setting, not a storage-retention guarantee.</li>
+              <li><strong>Ephemeral mode:</strong> the route expires after the TTL in seconds. The example lasts one hour. Allowed TTLs are 60–31,536,000 seconds; the default is 86,400 seconds, or 24 hours.</li>
             </ul>
-            <p>Storage uploads depend on ArDrive Turbo, and routing depends on the Permahub API and edge services. Permanent storage does not promise an unlimited free tier, custom-name URLs do not become DNS-registered domains, and the current service does not publish an availability SLA.</p>
+            <p><strong>Expected result:</strong> the CLI prints <strong>Custom FQDN</strong> and <strong>Live HTTPS</strong>. Share the exact Live HTTPS URL with visitors. A name such as <code>myapp.bernie</code> is a FlashNS name, not a universally resolvable public DNS address; visitors should use the cloud HTTPS alias.</p>
+            <p>Accepted custom namespaces are <code>.bernie</code>, <code>.hackon</code>, <code>.web3</code>, and <code>.permahub</code>; eligible names under <code>.permahub.click</code> are also supported. A bare name such as <code>myapp</code> is normalized under <code>permahub.click</code>. Names must pass syntax, availability, ownership, and reserved-name checks.</p>
+            <p>Public or delegated DNS suffixes are not supported, and adding a TXT record does not establish ownership here. Custom-suffix registration and routing check live DNS delegation and refuse the route if that check fails or the suffix is delegated.</p>
+            <p>You can also manage historical bindings in Static Sites: explore the owner, load the matching identity key, enter the name and manifest in <strong>Site bindings</strong>, then select <strong>Sign binding update</strong>. Expiring or replacing a name never erases the referenced content.</p>
           </section>
-          <footer class="docs-footer"><a href="/">← Back to Permahub</a><a href="https://github.com/permahub-click/documentation">Full documentation repository ↗</a><a href="https://github.com/permahub-click/permahub/issues">Report a problem ↗</a></footer>
+
+          <section id="fullstack" class="docs-section" aria-labelledby="fullstack-title">
+            <p class="docs-kicker">08 / CONTAINER PREVIEWS</p>
+            <h2 id="fullstack-title">Prepare a Fullstack service</h2>
+            <p>Fullstack manages container releases and time-limited Akash Sandbox Preview requests. You need an existing OCI image pinned by digest, such as <code>registry.example/team/app@sha256:…</code>. A mutable tag such as <code>:latest</code> is not a digest-pinned release.</p>
+            <ol>
+              <li>Create and select a <strong>Fullstack</strong> project. Open Fullstack and select <strong>Create Fullstack service</strong> after entering a service name.</li>
+              <li>Expand <strong>Register a digest-pinned OCI release</strong>. Enter a release label, image reference, CPU, memory, ephemeral disk, replicas, runtime port, and platform. Register the service release.</li>
+              <li>Expand <strong>Prepare workload metadata or explicitly request Preview</strong>. Enter the release ID and a future expiry.</li>
+              <li>Choose <strong>Create stopped workload metadata</strong> to record a workload without requesting compute. Choose <strong>Deploy Preview</strong> only when you intend to provision a Preview and the installation has the necessary capabilities.</li>
+              <li>Review the intent and expiry, submit, and inspect <strong>Resource history and evidence</strong> for the operation and observed workload state.</li>
+            </ol>
+            <p><strong>Deploy Preview is conditional:</strong> it needs approved finite compute and sponsorship policy, verified registry/provenance, and an authorized provider lifecycle executor. The presence of a Preview form or a service record does not establish that these are configured. Mainnet is not enabled by this workflow.</p>
+            <h3>Check what is actually running</h3>
+            <p>The Sandbox monitor separates the desired state from chain, lease, and runtime observations. A desired state of <code>running</code> is not proof that the application is ready. Look for current runtime evidence and an observed endpoint, then open the endpoint to check the application.</p>
+            <p>Use <strong>Update or explicitly renew a live Preview</strong> for a new release or a deliberate expiry extension. Renewal keeps the current release and rechecks admission. Expired or stopped workloads are not automatically redeployed.</p>
+            <p><strong>Stop Preview</strong> requests termination, not suspension. It cannot resume the same deployment later. An accepted stop is not confirmed chain closure or settled escrow; inspect operation and provider observations before assuming compute has ended.</p>
+          </section>
+
+          <section id="appforge" class="docs-section" aria-labelledby="appforge-title">
+            <p class="docs-kicker">09 / APPLICATION RELEASES</p>
+            <h2 id="appforge-title">Keep application releases in AppForge</h2>
+            <p>AppForge stores application descriptions and typed references to artifacts. It is not a general-purpose binary uploader or an automatic deployment service.</p>
+            <ol>
+              <li>Create and select an <strong>AppForge</strong> project. Enter an application name and select <strong>Create AppForge application</strong>.</li>
+              <li>Open <strong>Edit versioned metadata and artifact references</strong>. Enter the application details and artifact-reference JSON. Supported kinds are <code>document</code>, <code>source</code>, <code>archive</code>, and digest-pinned <code>oci-image</code>. Storage references use Irys Devnet.</li>
+              <li>Use expected draft version <code>0</code> for a new draft; otherwise use its current version. Select <strong>Save metadata draft</strong>.</li>
+              <li>Under <strong>Publish an immutable release</strong>, enter a unique release version and the exact draft version to freeze. Select <strong>Publish release metadata</strong>.</li>
+              <li>Inspect history for the new release. Later draft edits do not change this snapshot.</li>
+            </ol>
+            <p>Saving an artifact reference does not prove its bytes exist. <strong>Verify references or request a scoped backup</strong> requires the installation’s trusted verification or backup capabilities. A backup of metadata, manifests, and supported references is not a complete backup of every referenced binary.</p>
+            <p>If a release contains a supported, verified OCI artifact, you can use <strong>Link a verified OCI release to Fullstack Preview</strong>. You must select an owned Fullstack service, the exact artifact path, resource specification, and expiry. This still goes through normal Fullstack admission; publishing AppForge metadata alone never starts compute.</p>
+          </section>
+
+          <section id="builds" class="docs-section" aria-labelledby="builds-title">
+            <p class="docs-kicker">10 / OPTIONAL SOURCE BUILDS</p>
+            <h2 id="builds-title">Request a build only when the builder is available</h2>
+            <p>Static Sites and Fullstack include <strong>Build from an immutable source</strong>. This is an advanced workflow for installations with an isolated builder, trusted source verifier, approved recipes and limits, and a publisher or registry.</p>
+            <ol>
+              <li>Register source snapshot metadata using an owned archive reference, digests, and sizes. The archive reference is an opaque storage ID, not a URL. Registration does not fetch, upload, or certify the archive.</li>
+              <li>Register an immutable build configuration with its definition and lockfile digests, recipe version and digest, and pinned builder image digest.</li>
+              <li>Request a source build using the snapshot ID, configuration ID, and deadline.</li>
+              <li>Refresh source and build history. Use the build ID to query logs or request cancellation.</li>
+            </ol>
+            <p>Accepted means the request was admitted or queued, not that an image or site is ready. A completed build does not automatically deploy, publish a Site channel, or start a Preview. Continue with the appropriate product workflow after verifying the output.</p>
+            <p>Build logs and runtime logs are separate. Treat logs as sensitive and review them before sharing. An accepted cancellation prevents late completion from being adopted, but does not by itself prove the external builder stopped or released its reservation.</p>
+          </section>
+
+          <section id="usage" class="docs-section" aria-labelledby="usage-title">
+            <p class="docs-kicker">11 / VERIFY THE RESULT</p>
+            <h2 id="usage-title">Read usage and operation status</h2>
+            <p>Open <strong>Usage</strong> for the connected account to inspect plan quotas, observed meters, reservations, and policy status. Storage, build execution, compute, and provider funding are separate measurements. Use the values returned for your account rather than assuming a fixed allowance from the Free label.</p>
+            <ul>
+              <li><strong>Used:</strong> recorded usage for the displayed meter and window.</li>
+              <li><strong>Reserved:</strong> capacity held for an admitted operation; it is not necessarily settled consumption.</li>
+              <li><strong>Plan limits not configured:</strong> affected chargeable operations remain blocked. It does not mean unlimited capacity.</li>
+              <li><strong>No usage meters observed:</strong> no observations were returned. It is not proof of zero external usage.</li>
+            </ul>
+            <p>Open <strong>Activity</strong> and the relevant resource history to inspect operations. Save any operation ID or request ID shown with a failure. Refresh after an accepted asynchronous request and check the resulting resource evidence as well as the command response.</p>
+            <p>If a request times out or returns an unknown outcome, do not immediately submit a new intent. The server may already have accepted the first request. Inspect operation history first. Advanced CLI mutations use an explicit idempotency key in the input JSON; retain the same command file when retrying the same intent.</p>
+            <p>Forms that ask for an <strong>expected version</strong> protect against stale edits. Use the current version from the resource or channel history, not an arbitrary higher number. After a version conflict, refresh and review the current state before signing again.</p>
+          </section>
+
+          <section id="recovery" class="docs-section" aria-labelledby="recovery-title">
+            <p class="docs-kicker">12 / PLAN FOR LOST ACCESS</p>
+            <h2 id="recovery-title">Enroll recovery before you need it</h2>
+            <p>Account recovery is separate from decrypting a lost key file. It requires an independent recovery key enrolled while you still control the account. It cannot recover a forgotten passphrase or reconstruct deleted private-key bytes.</p>
+            <ol>
+              <li>Connect with your current owner key and open <strong>Settings</strong>.</li>
+              <li>In <strong>Account recovery (1-of-1 · 14-day timelock)</strong>, inspect the current policy.</li>
+              <li>If no key is enrolled, enter an independent recovery key’s 64-character public-key hex and select <strong>Enroll recovery key</strong>. Do not enter the <code>ed25519:</code> prefix or private-key material.</li>
+              <li>Keep that recovery key’s private file and passphrase securely backed up, separately from the owner key. The key must be independent and not already registered. Do not overwrite your existing identity to create it; arrange a separate identity through an isolated setup.</li>
+            </ol>
+            <h3>If the owner key is lost</h3>
+            <p>Load the already-enrolled recovery key in the dashboard, enter the target <strong>Account ID</strong> in Account and workspace, and select the matching signing environment. In Settings, expand <strong>Recovery key actions (if owner key is lost)</strong>, enter the current <strong>Expected auth version</strong>, then select <strong>Request recovery</strong>.</p>
+            <p>Recovery has a 14-day waiting period. The current owner can veto a pending request with <strong>Cancel pending recovery (Owner veto)</strong>; some requests also need administrator review. After the waiting period and any required review, use <strong>Finalize recovery</strong> with the current auth version. Finalization makes the enrolled recovery key an active owner and revokes the previously active owner keys.</p>
+            <p>Reconnect using the target account’s ID and the newly active key’s ID; the default Account ID derived from the recovery key is not the recovered account. Do not assume recovery transfers historical <code>ed25519:</code>-addressed records, provider wallets, or external credentials. Without an enrolled recovery key or a usable owner-key backup, creating a new identity does not restore old authority.</p>
+          </section>
+
+          <section id="limits" class="docs-section" aria-labelledby="limits-title">
+            <p class="docs-kicker">13 / WHEN SOMETHING GOES WRONG</p>
+            <h2 id="limits-title">Troubleshooting</h2>
+            <h3>The terminal says “command not found”</h3>
+            <p>Confirm installation completed and add <code>~/.local/bin</code> to PATH. Check both <code>command -v permahub</code> and <code>command -v git-remote-permahub</code>. Git clone needs the helper as well as the CLI.</p>
+            <h3>The CLI requires a passphrase or cannot decrypt a key</h3>
+            <p>Set <code>PERMAHUB_KEY_PASSPHRASE</code> using the hidden Bash prompt in <a href="#quickstart">local setup</a>. Check that you are opening the intended file and using its passphrase. A corrupted file or wrong passphrase cannot be fixed by claiming the account again. Do not delete your key directory or regenerate your identity to troubleshoot.</p>
+            <h3>The CLI rejects key-file permissions</h3>
+            <p>On non-Windows systems, the CLI requires the key directory to be mode <code>0700</code> and key files to be <code>0600</code>. It rejects symlinks. Check the specific path in the error and correct permissions only on your own intended key directory and files.</p>
+            <h3>The dashboard will not connect, or a form is disabled</h3>
+            <p>Load the identity key, not the upload key. Check the API signing environment and assigned Account ID and Key ID. Claim once if this identity has never claimed an account. For product forms, select a workspace, a project of the matching product type, and, when needed, a resource.</p>
+            <h3>A request says policy or provider capability is unavailable</h3>
+            <p>This is an installation prerequisite, not a missing form field. The operator must configure the approved policy and trusted backend service. Do not bypass verification, switch to Mainnet, or assume changing the signing environment enables it.</p>
+            <h3>Deploy returns NATIVE_ACTIVATION_UNAVAILABLE</h3>
+            <p>New local-folder Site publication is intentionally blocked in the current CLI. Keep your build output locally and use the configured verified-generation workflow when available. There is no client-side flag that turns this error into a successful deployment.</p>
+            <h3>A name is unavailable, or a link does not open</h3>
+            <p>Choose an eligible, available name; another owner’s active name cannot be taken over. For FlashNS, use the exact <strong>Live HTTPS</strong> alias and check record expiry. For Sites, inspect the active release, generation evidence, and assigned binding. An active name cannot make unavailable content retrievable.</p>
+            <h3>A version conflict or unknown outcome appears</h3>
+            <p>Refresh resource and operation history. For a version conflict, review the latest version before signing a new change. For an unknown outcome, determine whether the original intent was accepted before retrying; preserve the same idempotency key for the same CLI intent.</p>
+            <h3>Understand upload and retention limits</h3>
+            <p>Do not confuse a direct-upload threshold with a plan allowance. The CLI uses a 95,000-byte direct-content threshold and chunks larger content; its generated manifests must also fit that threshold. Legacy retrieval applies a 64 MiB reconstructed-item bound. Provider policy, approved quotas, and the selected workflow can impose additional limits. None of these numbers means new Site publishing is enabled.</p>
+            <p>Historical permanent-storage records and current native Irys Devnet generations have different retention models. The generation workflow targets 56 days with renewal preparation around day 52; it is not a provider-retention guarantee. A non-expiring binding does not make Devnet content permanent. Inspect renewal and verification evidence before relying on availability.</p>
+            <h3>Ask for help safely</h3>
+            <p>Report the product, action, exact error code, time, relevant software version, and any request or operation ID at <a href="https://github.com/permahub-click/permahub/issues">the issue tracker</a>. Review screenshots and logs first. Never attach key files, passphrases, tokens, private source, or sensitive build output.</p>
+            <p>For advanced command payloads and installation details, consult the <a href="https://github.com/permahub-click/permahub/blob/main/DEVELOPMENT.md">development guide</a>, <a href="https://github.com/permahub-click/permahub/blob/main/packages/worker/src/modules/products/API.md">product API contracts</a>, and <a href="https://github.com/permahub-click/permahub/blob/main/packages/worker/src/modules/builds/API.md">build API contracts</a>. These describe interfaces; they are not a guarantee that a deployed installation has every external capability configured.</p>
+          </section>
+          <footer class="docs-footer"><a href="/">← Back to Permahub</a><a href="https://github.com/permahub-click/documentation">Documentation repository ↗</a><a href="https://github.com/permahub-click/permahub/issues">Report a problem ↗</a></footer>
         </article>
       </div>
     </main>

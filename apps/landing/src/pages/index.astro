@@ -1,5 +1,8 @@
 ---
 import '../styles/global.css';
+const dashboardUrl = import.meta.env.PUBLIC_PERMAHUB_DASHBOARD_URL || 'https://dashboard.permahub.click';
+const siteUrl = import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.click';
+const apiHost = new URL(import.meta.env.PUBLIC_PERMAHUB_API_URL || 'https://api.permahub.click').host;
 ---
 <!doctype html>
 <html lang="en">
@@ -8,7 +11,7 @@ import '../styles/global.css';
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#070908" />
     <meta name="description" content="Permanent Git and static hosting with instant custom TLDs. Keep your code, ship a site, and give it an address that lasts." />
-    <link rel="canonical" href="https://permahub.click/" />
+    <link rel="canonical" href={new URL('/', siteUrl).href} />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='13' fill='%23B8FF3B'/%3E%3Cpath d='M13 11h8v5c2-4 5-6 10-6 8 0 13 6 13 15S39 40 31 40c-4 0-7-2-9-5v12h-9V11Zm16 22c4 0 6-3 6-8s-2-8-6-8-7 3-7 8 3 8 7 8Z' fill='%23070908'/%3E%3C/svg%3E" />
     <title>Permahub — Permanent by design</title>
   </head>
@@ -30,7 +33,7 @@ import '../styles/global.css';
         <a href="/docs/">Docs</a>
         <a href="https://github.com/permahub-click/permahub" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
-      <a class="button button-nav" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a>
+      <a class="button button-nav" href={dashboardUrl}>Open Dashboard <span aria-hidden="true">→</span></a>
     </header>
 
     <main id="main">
@@ -40,7 +43,7 @@ import '../styles/global.css';
           <h1 id="hero-title">Permanent Git &amp; static hosting <span>with instant custom TLDs.</span></h1>
           <p class="hero-lede">Push code. Ship a site. Give it a name that feels like yours. Permahub brings sovereign Git, permanent storage, and zero-install HTTPS together in one quiet little workflow.</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a>
+            <a class="button button-primary" href={dashboardUrl}>Open Dashboard <span aria-hidden="true">→</span></a>
             <a class="button button-ghost" href="https://github.com/permahub-click/permahub" target="_blank" rel="noreferrer">Explore the code <span aria-hidden="true">↗</span></a>
           </div>
           <div class="hero-proof" aria-label="Permahub capabilities">
@@ -111,7 +114,7 @@ import '../styles/global.css';
             <div class="preview-note"><span class="preview-check" aria-hidden="true">✓</span><span>Zero install. Your visitor opens a link.</span></div>
           </div>
         </div>
-        <p class="playground-footnote"><span aria-hidden="true">↳</span> The live check asks <code>api.permahub.click</code> whether a FlashNS record is active. The preview is generated locally.</p>
+        <p class="playground-footnote"><span aria-hidden="true">↳</span> The live check asks <code>{apiHost}</code> whether a FlashNS record is active. The preview is generated locally.</p>
       </section>
 
       <section class="architecture-section" id="architecture" aria-labelledby="architecture-title">
@@ -190,7 +193,7 @@ import '../styles/global.css';
               <div><h3>Deploy, then name it</h3><p>Publish your build and link a readable name to its manifest.</p><div class="quick-command quick-command-multi"><code id="quick-command-3">permahub deploy ./dist --project my-site<br />permahub flashns link myapp.bernie --manifest &lt;manifest-id&gt;</code><button class="copy-button" type="button" data-copy-target="quick-command-3" aria-label="Copy deploy and FlashNS commands">Copy</button></div></div>
             </article>
           </div>
-          <div class="quickstart-cta"><span>Built for the internet you want to leave behind.</span><a class="button button-primary" href="https://dashboard.permahub.click">Open Dashboard <span aria-hidden="true">→</span></a></div>
+          <div class="quickstart-cta"><span>Built for the internet you want to leave behind.</span><a class="button button-primary" href={dashboardUrl}>Open Dashboard <span aria-hidden="true">→</span></a></div>
         </div>
       </section>
     </main>
@@ -198,7 +201,7 @@ import '../styles/global.css';
     <footer class="site-footer">
       <a class="wordmark footer-wordmark" href="#top" aria-label="Permahub home"><span class="wordmark-mark" aria-hidden="true">p/</span><span>permahub</span><span class="wordmark-period" aria-hidden="true">.</span></a>
       <p>Keep the code.<br />Lose the expiration date.</p>
-      <div class="footer-links"><a href="https://dashboard.permahub.click">Dashboard <span aria-hidden="true">↗</span></a><a href="https://github.com/permahub-click">GitHub <span aria-hidden="true">↗</span></a></div>
+      <div class="footer-links"><a href={dashboardUrl}>Dashboard <span aria-hidden="true">↗</span></a><a href="https://github.com/permahub-click">GitHub <span aria-hidden="true">↗</span></a></div>
       <span class="footer-note">BUILT TO STAY · PERMAHUB.CLICK</span>
     </footer>
     <script>import '../scripts/app';</script>
