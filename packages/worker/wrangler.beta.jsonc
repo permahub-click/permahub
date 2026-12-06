@@ -1,0 +1,48 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "permahub-api-beta",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-03-10",
+	"workers_dev": true,
+	"routes": [],
+	"vars": {
+		"CONTROL_ENVIRONMENT": "sandbox"
+	},
+	"kv_namespaces": [
+		{
+			"binding": "PERMAHUB_KV",
+			"id": "a29de7e033b942f28408d1055c5fe91a"
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "CONTROL_DB",
+			"database_name": "permahub-beta-control",
+			"database_id": "2a28092f-8916-4107-af1f-3a616994a373"
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "REPOS",
+				"class_name": "RepoCoordinator"
+			},
+			{
+				"name": "OBJECTS",
+				"class_name": "ObjectCoordinator"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"RepoCoordinator",
+				"ObjectCoordinator"
+			]
+		}
+	],
+	"observability": {
+		"enabled": true
+	}
+}
