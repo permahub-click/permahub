@@ -1,4 +1,5 @@
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const apiUrl = new URL(import.meta.env.PUBLIC_PERMAHUB_API_URL || 'https://api.permahub.click');
 
 function normalizeDomain(value: string): string {
   const name = value.toLowerCase().replace(/\.$/, '');
@@ -117,10 +118,10 @@ domainForm.addEventListener('submit', async event => {
   domainInput.disabled = true;
   routeButton.textContent = 'Checking…';
   routeStatus.dataset.state = 'preview';
-  routeStatus.textContent = `Checking ${fqdn} with api.permahub.click…`;
+  routeStatus.textContent = `Checking ${fqdn} with ${apiUrl.host}…`;
   try {
     const query = new URLSearchParams({ name: fqdn, type: 'TXT' });
-    const response = await fetch(`https://api.permahub.click/dns-query?${query}`, { headers: { Accept: 'application/dns-json' }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const response = await fetch(new URL(`/dns-query?${query}`, apiUrl), { headers: { Accept: 'application/dns-json' }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error(`Resolver returned HTTP ${response.status}`);
     const answer = await response.json() as { Status?: number; Answer?: { data?: string; TTL?: number }[] };
     const record = answer.Answer?.find(entry => entry.data?.includes('permahub-manifest='));
@@ -136,7 +137,7 @@ domainForm.addEventListener('submit', async event => {
     }
   } catch {
     routeStatus.dataset.state = 'error';
-    routeStatus.textContent = 'Could not reach api.permahub.click. Check your connection and try again.';
+    routeStatus.textContent = `Could not reach ${apiUrl.host}. Check your connection and try again.`;
   } finally {
     domainInput.disabled = false;
     routeButton.disabled = !currentDomain;
