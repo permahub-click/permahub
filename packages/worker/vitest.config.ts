@@ -1,2 +1,2 @@
-import { defineWorkersConfig } from '@cloudflare/vitest-pool-workers/config';
-export default defineWorkersConfig({ test: { testTimeout: 20_000, include: ['test/**/*.test.ts'], poolOptions: { workers: { wrangler: { configPath: './wrangler.jsonc' }, miniflare: { compatibilityFlags: ['nodejs_compat'], bindings: { PERMAHUB_SYSTEM_OWNER: 'ed25519:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c' } } } } } });
+import { defineWorkersConfig, readD1Migrations } from '@cloudflare/vitest-pool-workers/config';
+export default defineWorkersConfig(async () => ({ test: { testTimeout: 20_000, include: ['test/**/*.test.ts'], setupFiles: ['./test/setup.ts'], poolOptions: { workers: { wrangler: { configPath: './wrangler.local.jsonc' }, miniflare: { compatibilityFlags: ['nodejs_compat'], bindings: { TEST_MIGRATIONS: await readD1Migrations('./migrations'), PERMAHUB_SYSTEM_OWNER: 'ed25519:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c' } } } } } }));

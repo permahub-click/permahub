@@ -1,5 +1,7 @@
 import { GATEWAY, TX_RE, DIRECT_LIMIT, reconstruct, encoder, hex, type ObjectMapping, type PathManifest, SHA1_RE, parseTree } from '@permahub/shared';
-export interface Env { PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
+import type { StorageRenewalPort, TrustedObservationPort } from './modules/products/reconciliation';
+import type { OutboxEvent } from './modules/control-plane/delivery';
+export interface Env { STORAGE_RENEWAL?: StorageRenewalPort; AKASH_OBSERVATION_ADAPTER?: TrustedObservationPort; RENEWAL_PUBLISHER_URL?: string; RENEWAL_PUBLISHER_TOKEN?: string; OUTBOX_EVENTS?: { send(event: OutboxEvent): Promise<void> }; WORKLOAD_CREDENTIALS?: { revoke(input: { accountId: string; workloadId: string; generation: number }): Promise<void> }; ENABLE_V2_IRYS_WRITE?: string; PERMAHUB_ENV?: string; ALLOW_LEGACY_FALLBACK?: string; IRYS_DEVNET_GATEWAY?: string; IRYS_DEVNET_URL?: string; IRYS_DEVNET_API_KEY?: string; RECOVERY_ADMIN_PUBLIC_KEY?: string; CONTROL_DB?: D1Database; CONTROL_ENVIRONMENT?: 'local' | 'sandbox' | 'production'; PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
 export class DurableKV {
   private queues = new Map<string, Promise<void>>();
   constructor(private ctx: DurableObjectState, private env: Env) { ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS kv_writes (key TEXT PRIMARY KEY, written INTEGER NOT NULL)'); }
@@ -18,6 +20,12 @@ export class DurableKV {
   }
 }
 export class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class QuotaExceededError extends HttpError {
+  readonly code = 'QUOTA_EXCEEDED';
+  constructor(public scope: 'account' | 'global', public limit: number) {
+    super(429, `Free-v1 ${scope} monthly egress quota exceeded (limit ${limit} bytes).`);
+  }
+}
 export function requireValue(condition: unknown, message: string, status = 400): asserts condition { if (!condition) throw new HttpError(status, message); }
 export function catalog(env: Env): DurableObjectStub { return env.OBJECTS.get(env.OBJECTS.idFromName('catalog-v1')); }
 export function repoStub(env: Env, owner: string, repo: string): DurableObjectStub { return env.REPOS.get(env.REPOS.idFromName(`${owner}/${repo}`)); }
@@ -32,14 +40,22 @@ export async function boundedBody(response: Response, limit: number): Promise<Ui
   try { while (true) { const { done, value } = await reader.read(); if (done) break; size += value.length; requireValue(size <= limit, 'Gateway content exceeds size limit', 502); chunks.push(value); } } finally { await reader.cancel(); }
   const result = new Uint8Array(size); let offset = 0; for (const c of chunks) { result.set(c, offset); offset += c.length; } return result;
 }
-export async function gateway(id: string): Promise<Uint8Array> {
+export async function gateway(id: string, nativeGateway?: string): Promise<Uint8Array> {
   requireValue(TX_RE.test(id), 'Invalid transaction ID');
-  let url = new URL(`${GATEWAY}/${id}`);
+  let origin = GATEWAY;
+  if (nativeGateway) {
+    let configured: URL;
+    try { configured = new URL(nativeGateway); } catch { throw new HttpError(503, 'Native Devnet gateway configuration is invalid'); }
+    requireValue(configured.protocol === 'https:' && !configured.username && !configured.password && !configured.search && !configured.hash && configured.pathname === '/', 'Native Devnet gateway must be a trusted HTTPS origin', 503);
+    origin = configured.origin;
+  }
+  let url = new URL(`${origin}/${id}`);
   const signal = AbortSignal.timeout(30_000);
   for (let redirects = 0; ; redirects++) {
     const response = await fetch(url.href, { redirect: 'manual', signal });
     if (![301, 302, 303, 307, 308].includes(response.status)) return boundedBody(response, DIRECT_LIMIT);
     await response.body?.cancel();
+    requireValue(!nativeGateway, 'Native Devnet gateway redirects are not permitted', 502);
     requireValue(redirects < 3, 'Gateway exceeded redirect limit', 502);
     const location = response.headers.get('Location');
     requireValue(location, 'Gateway redirect missing Location', 502);
@@ -49,19 +65,24 @@ export async function gateway(id: string): Promise<Uint8Array> {
     url = target;
   }
 }
-export async function storedContent(id: string, chunked: boolean, env: Env): Promise<Uint8Array> {
-  const data = await gateway(id);
+export async function storedContent(id: string, chunked: boolean, env: Env, location?: Pick<ObjectMapping, 'backend' | 'network'>): Promise<Uint8Array> {
+  const native = location?.backend === 'irys';
+  requireValue(!location?.backend || native && location.network === 'irys-devnet' || location.backend === 'legacy-arweave' && location.network === 'arweave', 'Unsupported explicit storage network', 422);
+  requireValue(!!location?.backend || !location?.network, 'Storage network requires an explicit backend', 422);
+  if (native) requireValue(env.IRYS_DEVNET_GATEWAY, 'Verified native Devnet gateway is not configured', 503);
+  const data = await gateway(id, native ? env.IRYS_DEVNET_GATEWAY : undefined);
   if (!chunked) return data;
   let manifest: unknown; try { manifest = JSON.parse(new TextDecoder().decode(data)); } catch { throw new HttpError(502, 'Invalid chunk manifest JSON'); }
   try {
     return await reconstruct(manifest, async tx => {
+      if (native) return gateway(tx, env.IRYS_DEVNET_GATEWAY);
       const relay = env.REPOS.get(env.REPOS.idFromName(`chunk-v1:${tx}`));
       return boundedBody(await relay.fetch(`https://chunk/chunk/${tx}`), 90_000);
     });
   } catch (e) { throw new HttpError(502, (e as Error).message); }
 }
 export async function verifyObject(mapping: ObjectMapping, env: Env): Promise<Uint8Array> {
-  const data = await storedContent(mapping.tx_id, mapping.chunked, env);
+  const data = await storedContent(mapping.tx_id, mapping.chunked, env, mapping);
   const stream = new crypto.DigestStream('SHA-1'), writer = stream.getWriter();
   await writer.write(encoder.encode(`${mapping.object_type} ${data.length}\0`));
   await writer.write(data); await writer.close();
@@ -73,6 +94,13 @@ export async function object(env: Env, sha: string): Promise<{ mapping: ObjectMa
   const mapping = await rpc(catalog(env), '/object', { sha });
   requireValue(mapping, 'Git object not found', 404);
   return { mapping, data: await verifyObject(mapping, env) };
+}
+export async function objectOwner(env: Env, sha: string): Promise<string | null> {
+  return rpc(catalog(env), '/object-owner', { sha });
+}
+export async function accountForLegacyOwner(db: D1DatabaseSession, owner: string): Promise<string | null> {
+  const row = await db.prepare('SELECT account_id FROM legacy_owners WHERE owner=?').bind(owner).first<{ account_id: string }>();
+  return row?.account_id ?? null;
 }
 export function validatePathManifest(value: unknown): PathManifest {
   const m = value as PathManifest;

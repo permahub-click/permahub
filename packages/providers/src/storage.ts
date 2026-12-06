@@ -1,0 +1,255 @@
+import { boundedBody, digest, https, integer, ProviderError, record, sha256, text } from './validation';
+export { ProviderError, sha256 } from './validation';
+
+export const IRYS_SDK = '@irys/upload@0.0.15+@irys/upload-solana@0.1.8';
+export const DEVNET_BUNDLER = 'https://devnet.irys.xyz';
+export type StorageLocator =
+  | { backend: 'irys'; network: 'irys-devnet'; tx_id: string }
+  | { backend: 'legacy-arweave'; network: 'arweave'; tx_id: string };
+export function parseLocator(value: unknown): StorageLocator {
+  const r = record(value, ['backend', 'network', 'tx_id']);
+  if (typeof r.tx_id !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(r.tx_id))
+    throw new ProviderError('INVALID_ARGUMENT', 'Invalid transaction ID');
+  if (r.backend === 'irys' && r.network === 'irys-devnet')
+    return { backend: r.backend, network: r.network, tx_id: r.tx_id };
+  if (r.backend === 'legacy-arweave' && r.network === 'arweave')
+    return { backend: r.backend, network: r.network, tx_id: r.tx_id };
+  throw new ProviderError('NETWORK_DISABLED', 'Unsupported storage backend/network');
+}
+export function encodeLocator(locator: StorageLocator): string {
+  const l = parseLocator(locator);
+  return l.backend === 'irys' ? `irys:devnet:${l.tx_id}` : l.tx_id;
+}
+/** Bare historical IDs are explicitly legacy; their length never identifies a native network. */
+export function decodeLocator(value: string): StorageLocator {
+  return value.startsWith('irys:devnet:')
+    ? parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: value.slice(12) })
+    : parseLocator({ backend: 'legacy-arweave', network: 'arweave', tx_id: value });
+}
+export type NativeReceipt = {
+  id: string;
+  public: string;
+  signature: string;
+  deadlineHeight: number;
+  timestamp: number;
+  version: '1.0.0';
+};
+export type VerifiedWrite = {
+  schema_version: 1;
+  locator: StorageLocator;
+  sdk: string;
+  content_sha256: string;
+  size: number;
+  receipt: NativeReceipt;
+  receipt_sha256: string;
+  verified_at: string;
+  verification: 'receipt_signature_and_readback';
+};
+export interface NativeTransaction {
+  id: string;
+  sign(): Promise<unknown>;
+  getRaw(): Uint8Array;
+  getPrice(): Promise<{ toFixed(): string }>;
+  upload(): Promise<unknown>;
+}
+export interface NativeSdk {
+  url: URL;
+  token: string;
+  createTransaction(data: Buffer, opts: { tags: { name: string; value: string }[] }): NativeTransaction;
+  getBalance(): Promise<{ toFixed(): string }>;
+  verifyReceipt(receipt: NativeReceipt): Promise<boolean>;
+}
+export type PreparedWrite = {
+  request_sha256: string;
+  tx_id: string;
+  signed_transaction_base64: string;
+  content_sha256: string;
+  size: number;
+};
+export interface WriteJournal {
+  /** Must atomically claim the operation, persist signed bytes before I/O, and reject conflicting replays. */
+  claim(operation: string, prepared: PreparedWrite): Promise<void | VerifiedWrite>;
+  /** Return durable verified evidence before any SDK effect. */
+  verified?(operation: string, requestHash: string): Promise<VerifiedWrite | undefined>;
+  complete(operation: string, result: VerifiedWrite): Promise<void>;
+}
+export type NativePolicy = {
+  network: 'irys-devnet';
+  policy_version: string;
+  max_bytes: number;
+  max_price_atomic: string;
+  receipt_public_keys: readonly string[];
+  gateway: string;
+};
+function atomic(value: unknown): bigint {
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value))
+    throw new ProviderError('PROVIDER_FAILURE', 'Invalid atomic amount');
+  return BigInt(value);
+}
+export function validateNativePolicy(policy: NativePolicy): void {
+  if (policy.network !== 'irys-devnet')
+    throw new ProviderError('NETWORK_DISABLED', 'Only Irys Devnet writes are enabled');
+  text(policy.policy_version);
+  integer(policy.max_bytes, 1);
+  atomic(policy.max_price_atomic);
+  https(policy.gateway);
+  if (
+    !Array.isArray(policy.receipt_public_keys) ||
+    !policy.receipt_public_keys.length ||
+    policy.receipt_public_keys.some((k) => typeof k !== 'string' || !/^[A-Za-z0-9_-]{128,1024}$/.test(k))
+  )
+    throw new ProviderError('POLICY_UNCONFIGURED', 'Trusted Devnet receipt keys are required');
+}
+function receipt(value: unknown): NativeReceipt {
+  // SDK adds verify() and validatorSignatures; retain only the fields its signature verifier actually covers.
+  if (!value || typeof value !== 'object') throw new ProviderError('INTEGRITY_MISMATCH', 'Missing native receipt');
+  const r = value as Record<string, unknown>;
+  if (r.version !== '1.0.0') throw new ProviderError('INTEGRITY_MISMATCH', 'Unsupported receipt version');
+  const id = text(r.id);
+  parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: id });
+  return {
+    id,
+    public: text(r.public, 1024),
+    signature: text(r.signature, 2048),
+    deadlineHeight: integer(r.deadlineHeight),
+    timestamp: integer(r.timestamp),
+    version: r.version,
+  };
+}
+export class NativeIrysStorage {
+  constructor(
+    private sdk: NativeSdk,
+    private policy: NativePolicy,
+    private journal: WriteJournal,
+    private fetcher: typeof fetch = fetch,
+  ) {
+    validateNativePolicy(policy);
+    if (
+      sdk.url.origin !== DEVNET_BUNDLER ||
+      sdk.url.pathname !== '/' ||
+      sdk.url.search ||
+      sdk.url.hash ||
+      sdk.url.username ||
+      sdk.url.password ||
+      sdk.token !== 'solana'
+    )
+      throw new ProviderError('NETWORK_DISABLED', 'SDK must use the pinned native Devnet Solana endpoint');
+  }
+  async publish(
+    operation: string,
+    content: Uint8Array,
+    expectedDigest: string,
+    tags: Record<string, string>,
+  ): Promise<VerifiedWrite> {
+    text(operation);
+    digest(expectedDigest);
+    const data = Uint8Array.from(content);
+    if (data.length > this.policy.max_bytes)
+      throw new ProviderError('PAYLOAD_TOO_LARGE', 'Upload exceeds configured write bound');
+    if ((await sha256(data)) !== expectedDigest)
+      throw new ProviderError('INTEGRITY_MISMATCH', 'Input content hash mismatch');
+    if (
+      Object.keys(tags).length > 128 ||
+      Object.entries(tags).some(
+        ([k, v]) => typeof v !== 'string' || !k.length || Buffer.byteLength(k) + Buffer.byteLength(v) > 4096,
+      ) ||
+      Buffer.byteLength(JSON.stringify(tags)) > 16384
+    )
+      throw new ProviderError('INVALID_ARGUMENT', 'Invalid upload tags');
+    const normalized = Object.entries({
+      ...tags,
+      'App-Name': 'Permahub',
+      'Permahub-Network': 'irys-devnet',
+      'Content-SHA256': expectedDigest,
+    })
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, value]) => ({ name, value }));
+    const requestHash = await sha256(
+      Buffer.from(JSON.stringify({ expectedDigest, tags: normalized, policy: this.policy.policy_version })),
+    );
+    const verified = await this.journal.verified?.(operation, requestHash);
+    if (verified) return verified;
+    const transaction = this.sdk.createTransaction(Buffer.from(data), { tags: normalized });
+    await transaction.sign();
+    const locator = parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: transaction.id });
+    const price = atomic((await transaction.getPrice()).toFixed());
+    if (price > atomic(this.policy.max_price_atomic))
+      throw new ProviderError('POLICY_REJECTED', 'Quoted price exceeds approved write cap');
+    if (atomic((await this.sdk.getBalance()).toFixed()) < price)
+      throw new ProviderError(
+        'FUNDING_REQUIRED',
+        'Existing Devnet upload balance is insufficient; automatic funding is disabled',
+      );
+    const completed = await this.journal.claim(operation, {
+      request_sha256: requestHash,
+      tx_id: locator.tx_id,
+      signed_transaction_base64: Buffer.from(transaction.getRaw()).toString('base64'),
+      content_sha256: expectedDigest,
+      size: data.length,
+    });
+    if (completed) return completed;
+    try {
+      const proof = receipt(await transaction.upload());
+      if (
+        proof.id !== locator.tx_id ||
+        !this.policy.receipt_public_keys.includes(proof.public) ||
+        !(await this.sdk.verifyReceipt(proof))
+      )
+        throw new ProviderError('INTEGRITY_MISMATCH', 'Receipt ID, trusted key or signature mismatch');
+      const readback = await readStorage(
+        locator,
+        expectedDigest,
+        data.length,
+        { native: this.policy.gateway, legacy: 'https://turbo-gateway.com' },
+        this.fetcher,
+      );
+      if (readback.length !== data.length) throw new ProviderError('INTEGRITY_MISMATCH', 'Readback length mismatch');
+      const result: VerifiedWrite = {
+        schema_version: 1,
+        locator,
+        sdk: IRYS_SDK,
+        content_sha256: expectedDigest,
+        size: data.length,
+        receipt: proof,
+        receipt_sha256: await sha256(Buffer.from(JSON.stringify(proof))),
+        verified_at: new Date().toISOString(),
+        verification: 'receipt_signature_and_readback',
+      };
+      await this.journal.complete(operation, result);
+      return result;
+    } catch (error) {
+      throw new ProviderError(
+        error instanceof ProviderError ? error.code : 'PROVIDER_UNAVAILABLE',
+        'Native upload requires reconciliation; do not repeat the write',
+        'unknown',
+        encodeLocator(locator),
+      );
+    }
+  }
+}
+/** Read-only compatibility port. Never routes writes or falls back between networks. */
+export async function readStorage(
+  input: StorageLocator,
+  expectedDigest: string,
+  maximum: number,
+  gateways: { native: string; legacy: string },
+  fetcher: typeof fetch = fetch,
+): Promise<Uint8Array> {
+  const locator = parseLocator(input);
+  digest(expectedDigest);
+  integer(maximum);
+  const base = https(locator.backend === 'irys' ? gateways.native : gateways.legacy);
+  const response = await fetcher(`${base.href.replace(/\/$/, '')}/${locator.tx_id}`, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(30_000),
+    headers: { 'Accept-Encoding': 'identity' },
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new ProviderError('PROVIDER_UNAVAILABLE', `Storage read unavailable (${response.status})`);
+  }
+  const data = await boundedBody(response, maximum);
+  if ((await sha256(data)) !== expectedDigest)
+    throw new ProviderError('INTEGRITY_MISMATCH', 'Storage readback hash mismatch');
+  return data;
+}

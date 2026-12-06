@@ -1,0 +1,123 @@
+/* Stage B design artifact. Not imported by the application.
+   Canonical values referenced by design.md; theme attributes belong on <html>. */
+:root {
+  color-scheme: light;
+  --ph-bg: #f7f9f6;
+  --ph-surface: #ffffff;
+  --ph-surface-raised: #eef2ec;
+  --ph-surface-hover: #e8eee5;
+  --ph-text: #19211b;
+  --ph-text-muted: #526055;
+  --ph-border: #c9d2c7;
+  --ph-control-border: #6b796b;
+  --ph-accent: #d2ef9b;
+  --ph-on-accent: #182112;
+  --ph-link: #356211;
+  --ph-selected: #e5efd9;
+  --ph-focus: #356211;
+  --ph-info: #145ea8;
+  --ph-info-bg: #eaf3ff;
+  --ph-success: #166442;
+  --ph-success-bg: #e7f5eb;
+  --ph-warning: #805300;
+  --ph-warning-bg: #fff3d4;
+  --ph-danger: #ad2637;
+  --ph-danger-bg: #ffedf0;
+  --ph-overlay: rgb(8 14 9 / 65%);
+  --ph-font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ph-font-display: var(--ph-font-ui);
+  --ph-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --ph-text-xs: 0.75rem;
+  --ph-text-sm: 0.875rem;
+  --ph-text-md: 1rem;
+  --ph-text-lg: 1.125rem;
+  --ph-text-xl: 1.5rem;
+  --ph-text-2xl: 2rem;
+  --ph-text-hero: clamp(2.25rem, 5vw, 4rem);
+  --ph-leading-tight: 1.2;
+  --ph-leading-ui: 1.5;
+  --ph-leading-reading: 1.65;
+  --ph-weight-regular: 400;
+  --ph-weight-medium: 500;
+  --ph-weight-strong: 600;
+  --ph-space-0: 0;
+  --ph-space-1: 0.25rem;
+  --ph-space-2: 0.5rem;
+  --ph-space-3: 0.75rem;
+  --ph-space-4: 1rem;
+  --ph-space-5: 1.25rem;
+  --ph-space-6: 1.5rem;
+  --ph-space-8: 2rem;
+  --ph-space-10: 2.5rem;
+  --ph-space-12: 3rem;
+  --ph-radius-control: 0.25rem;
+  --ph-radius-panel: 0.5rem;
+  --ph-radius-dialog: 0.75rem;
+  --ph-rule: 1px;
+  --ph-focus-width: 2px;
+  --ph-focus-offset: 3px;
+  --ph-control-height: 2.5rem;
+  --ph-touch-target: 2.75rem;
+  --ph-row-height: 3rem;
+  --ph-sidebar-width: 15.5rem;
+  --ph-header-height: 4rem;
+  --ph-content-max: 80rem;
+  --ph-reading-max: 68ch;
+  --ph-duration-fast: 120ms;
+  --ph-duration-normal: 180ms;
+  --ph-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ph-layer-base: 0;
+  --ph-layer-sticky: 10;
+  --ph-layer-popover: 20;
+  --ph-layer-modal: 30;
+  --ph-layer-toast: 40;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ph-bg: #101211;
+    --ph-surface: #161917;
+    --ph-surface-raised: #20261f;
+    --ph-surface-hover: #293128;
+    --ph-text: #edf0e9;
+    --ph-text-muted: #a4aea5;
+    --ph-border: #3a443b;
+    --ph-control-border: #798879;
+    --ph-link: #d2ef9b;
+    --ph-selected: #293522;
+    --ph-focus: #d2ef9b;
+    --ph-info: #9ac8ff;
+    --ph-info-bg: #152b42;
+    --ph-success: #8cdeb1;
+    --ph-success-bg: #143524;
+    --ph-warning: #f2cd7a;
+    --ph-warning-bg: #382d16;
+    --ph-danger: #ffb4bc;
+    --ph-danger-bg: #401d25;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ph-bg: #101211;
+  --ph-surface: #161917;
+  --ph-surface-raised: #20261f;
+  --ph-surface-hover: #293128;
+  --ph-text: #edf0e9;
+  --ph-text-muted: #a4aea5;
+  --ph-border: #3a443b;
+  --ph-control-border: #798879;
+  --ph-link: #d2ef9b;
+  --ph-selected: #293522;
+  --ph-focus: #d2ef9b;
+  --ph-info: #9ac8ff;
+  --ph-info-bg: #152b42;
+  --ph-success: #8cdeb1;
+  --ph-success-bg: #143524;
+  --ph-warning: #f2cd7a;
+  --ph-warning-bg: #382d16;
+  --ph-danger: #ffb4bc;
+  --ph-danger-bg: #401d25;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --ph-duration-fast: 0ms; --ph-duration-normal: 0ms; }
+}

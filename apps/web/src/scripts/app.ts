@@ -1,141 +1,340 @@
-import { OWNER_RE, normalizeDomain, cloudAlias, HEX256_RE, previewName, fromBase64, hex, privateKey, signEnvelope, type KeyFile } from '@permahub/shared';
-const api = import.meta.env.PUBLIC_API_URL || 'https://api.permahub.click';
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-let key: KeyFile | null = null, currentOwner = '', currentRepo = '', rootTree = '', generation = 0;
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] { const node = document.createElement(tag); node.textContent = text; node.className = className; return node; }
-function notice(message: string, error = false): void { const node = $('notice'); node.textContent = message; node.hidden = false; node.dataset.error = String(error); }
-async function request(path: string, body?: unknown): Promise<any> {
-  const response = await fetch(new URL(path, api), { ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(120_000) });
-  const data = await response.json(); if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status})`); return data;
+import { OWNER_RE, normalizeDomain, cloudAlias, previewName, fromBase64, signEnvelope, type KeyFile } from '@permahub/shared';
+import { importIdentity } from './key-import';
+import { legacy, legacyRequest, type Binding, type Deployment, type DeploymentProject, type GitObject } from './legacy-api';
+import { destinations, destinationFromPath, type Destination } from './navigation';
+import { getWorkspaceScope, setWorkspaceKey } from './workspace';
+import './products';
+import './builds';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const ownerInput = $<HTMLInputElement>('owner');
+let key: KeyFile | null = null;
+let currentOwner = '', currentRepo = '', rootTree = '';
+let ownerRead = new AbortController(), repoRead = new AbortController(), refRead = new AbortController(), treeRead = new AbortController();
+let ownerGeneration = 0, repoGeneration = 0, refGeneration = 0, treeGeneration = 0, blobGeneration = 0;
+let mutationPending = false, identityGeneration = 0;
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag); node.textContent = text; node.className = className; return node;
 }
-async function mutate(action: string, path: string, payload: Record<string, unknown>): Promise<void> {
-  if (!key) { $<HTMLDialogElement>('identity-dialog').showModal(); throw new Error('Load your signing key before making changes'); }
-  if (`ed25519:${key.public_key}` !== currentOwner) throw new Error('The signing key does not match the owner being explored');
-  await request(path, await signEnvelope(key, action, path, payload));
+function notice(message: string, error = false): void {
+  const node = $('notice'); node.textContent = message; node.hidden = false; node.dataset.error = String(error);
 }
-async function busy(button: HTMLButtonElement | null, work: () => Promise<void>): Promise<void> { if (button) button.disabled = true; try { await work(); } catch (e) { notice(e instanceof Error ? e.message : String(e), true); } finally { if (button) button.disabled = false; } }
-function empty(id: string, message: string): void { const node = $(id); node.className = 'panel empty'; node.replaceChildren(element('p', message)); }
-const tabContent: Record<string, [string, string, string]> = { bucket: ['Bucket Explorer', 'Code that stays.', 'Your repositories, branches, and history. Stored for the long run.'], deployments: ['Deployments', 'Ship once. Stay live.', 'Every release, permanently addressable. Move forward or roll back.'], flashns: ['FlashNS', 'Permanent content. Human names.', 'Manage production addresses and short-lived branch previews.'] };
-document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => button.addEventListener('click', () => {
-  const active = button.dataset.tab!;
-  for (const tab of Object.keys(tabContent)) $(tab).hidden = tab !== active;
-  document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(b => { b.classList.toggle('selected', b === button); b.setAttribute('aria-pressed', String(b === button)); });
-  const [breadcrumb, title, description] = tabContent[active]!; $('breadcrumb').textContent = breadcrumb; $('page-title').textContent = title; $('page-description').textContent = description;
+function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+function isAbort(error: unknown): boolean { return error instanceof DOMException && error.name === 'AbortError'; }
+async function busy(button: HTMLButtonElement | null, work: () => Promise<void>): Promise<void> {
+  if (button) button.disabled = true;
+  try { await work(); } catch (error) { if (!isAbort(error)) notice(message(error), true); }
+  finally { if (button?.isConnected) button.disabled = false; updateSigningContext(); }
+}
+function panelMessage(id: string, text: string): void {
+  const node = $(id); node.className = 'panel empty'; node.replaceChildren(element('p', text));
+}
+function canSign(): boolean { return !!key && !!currentOwner && `ed25519:${key.public_key}` === currentOwner; }
+function updateSigningContext(): void {
+  const owner = key ? `ed25519:${key.public_key}` : '';
+  $('signing-context').textContent = key ? getWorkspaceScope() ? 'Signed account · key in memory' : canSign() ? 'Key matches explored owner' : 'Key loaded · connect account' : 'No signing key';
+  $('identity-open').textContent = key ? 'Manage signing key' : 'Load signing key';
+  $('settings-key-context').textContent = key ? `In-memory signing identity: ${owner}` : 'No signing key loaded.';
+  const reason = mutationPending ? 'A signed update is pending. Wait for its response before submitting another.' : canSign() ? 'Matching owner key loaded in memory. Server authorization is checked on submission.' : 'Explore an owner and load their matching signing key to authorize legacy changes.';
+  $('binding-signing-reason').textContent = reason;
+  $<HTMLButtonElement>('binding-submit').disabled = mutationPending || !canSign();
+  document.querySelectorAll<HTMLButtonElement>('[data-signed-action]').forEach(button => { button.disabled = mutationPending || !canSign(); });
+  document.querySelectorAll<HTMLElement>('[data-signing-reason]').forEach(node => { node.textContent = reason; });
+}
+window.addEventListener('permahub:workspace', updateSigningContext);
+
+// Real links remain usable without JS. Same-document route changes retain an imported
+// key only in this page's memory; no key is serialized into history or browser storage.
+function showDestination(destination: Destination, focus = false): void {
+  document.querySelectorAll<HTMLElement>('[data-surface]').forEach(node => { node.hidden = node.dataset.surface !== destination; });
+  document.querySelectorAll<HTMLAnchorElement>('[data-route]').forEach(link => {
+    if (link.dataset.route === destination) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+  });
+  $('breadcrumb').textContent = destinations[destination].label;
+  $('page-title').textContent = destinations[destination].label;
+  $('page-description').textContent = destinations[destination].description;
+  document.title = `${destinations[destination].label} · Permahub`;
+  window.dispatchEvent(new CustomEvent('permahub:destination', { detail: destination }));
+  $<HTMLDialogElement>('navigation-dialog').close();
+  if (focus) { $('workspace').focus(); window.scrollTo({ top: 0 }); }
+}
+document.querySelectorAll<HTMLAnchorElement>('[data-route]').forEach(link => link.addEventListener('click', event => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const destination = link.dataset.route as Destination;
+  const url = new URL(link.href); if (currentOwner) url.searchParams.set('owner', currentOwner);
+  history.pushState(null, '', url.pathname + url.search);
+  showDestination(destination, true);
 }));
-async function refresh(): Promise<void> {
-  const o = $<HTMLInputElement>('owner').value.trim(); if (!OWNER_RE.test(o)) throw new Error('Enter a valid ed25519 owner identity');
-  currentOwner = o; currentRepo = ''; $('repo-detail').hidden = true; const turn = ++generation;
-  const results = await Promise.allSettled([request(`/api/v1/bucket/${o}/repos`), request(`/api/v1/deploy/${o}`), request(`/api/v1/flashns/${o}`)]);
-  if (turn !== generation) return;
-  const ids = ['repositories', 'deployment-list', 'domain-list']; const render = [renderRepos, renderDeployments, renderDomains];
-  let failures = 0;
-  results.forEach((result, i) => { if (result.status === 'fulfilled') render[i]!(result.value); else { failures++; empty(ids[i]!, result.reason instanceof Error ? result.reason.message : 'Unable to load records'); } });
-  notice(failures ? `Loaded owner with ${failures} unavailable service${failures > 1 ? 's' : ''}. See the affected panels for details.` : 'Owner loaded. Public data is available without a signing key.', failures > 0);
+window.addEventListener('popstate', () => {
+  showDestination(destinationFromPath(location.pathname), true);
+  const owner = new URLSearchParams(location.search).get('owner') ?? '';
+  if (OWNER_RE.test(owner) && owner !== currentOwner) { ownerInput.value = owner; void busy(null, () => refresh(false)); }
+  else if (!owner && currentOwner) clearScope();
+});
+$('navigation-open').addEventListener('click', () => $<HTMLDialogElement>('navigation-dialog').showModal());
+
+const themeSelect = $<HTMLSelectElement>('theme-select');
+try { const saved = localStorage.getItem('permahub-theme'); if (saved === 'light' || saved === 'dark') themeSelect.value = saved; } catch { /* Optional convenience. */ }
+themeSelect.addEventListener('change', () => {
+  const theme = themeSelect.value;
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
+  try {
+    if (theme === 'system') localStorage.removeItem('permahub-theme'); else localStorage.setItem('permahub-theme', theme);
+    $('theme-status').textContent = `Appearance set to ${theme}.`;
+  } catch { $('theme-status').textContent = `Appearance set to ${theme} for this page. Browser storage is unavailable.`; }
+});
+
+function cancelRepoReads(): void {
+  repoRead.abort(); refRead.abort(); treeRead.abort(); ++repoGeneration; ++refGeneration; ++treeGeneration;
+  currentRepo = ''; rootTree = ''; $('repo-detail').hidden = true;
 }
-$('owner-form').addEventListener('submit', e => { e.preventDefault(); void busy((e as SubmitEvent).submitter as HTMLButtonElement, refresh); });
-function renderRepos(data: { repos: string[] }): void {
-  if (!data.repos.length) { empty('repositories', 'No repositories found for this owner. Push a repository with git-remote-permahub to create one.'); return; }
+function clearScope(): void {
+  ownerRead.abort(); ++ownerGeneration; cancelRepoReads(); key = null; setWorkspaceKey(null); ++identityGeneration;
+  currentOwner = ''; ownerInput.value = ''; $('workspace-context').textContent = 'No owner selected';
+  $<HTMLFormElement>('domain-form').reset();
+  for (const id of ['repositories', 'deployment-list', 'domain-list']) panelMessage(id, 'Explore an owner to load public records.');
+  $('key-status').textContent = 'Signing key cleared with owner scope.'; updateSigningContext();
+}
+async function refresh(updateUrl = true): Promise<void> {
+  const owner = ownerInput.value.trim();
+  if (!OWNER_RE.test(owner)) throw new Error('Enter a valid ed25519 owner identity');
+  const changed = currentOwner !== owner;
+  ownerRead.abort(); ownerRead = new AbortController(); cancelRepoReads();
+  if (changed) $<HTMLFormElement>('domain-form').reset();
+  currentOwner = owner; ownerInput.value = owner;
+  const turn = ++ownerGeneration, signal = ownerRead.signal;
+  if (!getWorkspaceScope()) $('workspace-context').textContent = `Public explorer · ${owner}`;
+  updateSigningContext();
+  if (updateUrl) { const url = new URL(location.href); url.searchParams.set('owner', owner); history.replaceState(null, '', url.pathname + url.search); }
+  const ids = ['repositories', 'deployment-list', 'domain-list'];
+  for (const id of ids) { panelMessage(id, 'Loading public owner records…'); $(id).setAttribute('aria-busy', 'true'); }
+  const results = await Promise.allSettled([legacy.repos(owner, signal), legacy.deployments(owner, signal), legacy.bindings(owner, signal)]);
+  if (turn !== ownerGeneration) return;
+  let failures = 0;
+  results.forEach((result, index) => {
+    const id = ids[index]!; $(id).removeAttribute('aria-busy');
+    try {
+      if (result.status === 'rejected') throw result.reason;
+      if (index === 0) renderRepos(result.value as string[]);
+      else if (index === 1) renderDeployments(result.value as DeploymentProject[]);
+      else renderBindings(result.value as Binding[]);
+    } catch (error) { failures++; panelMessage(id, `Records unavailable: ${message(error)}. Explore the owner again to retry.`); }
+  });
+  updateSigningContext();
+  notice(failures ? `Owner read completed with ${failures} unavailable service${failures > 1 ? 's' : ''}. See the affected panels.` : 'Public owner records loaded. This scope does not grant signing authority.', failures > 0);
+}
+$('owner-form').addEventListener('submit', event => {
+  event.preventDefault(); void busy((event as SubmitEvent).submitter as HTMLButtonElement, () => refresh());
+});
+
+function renderRepos(repos: string[]): void {
+  if (!repos.length) { panelMessage('repositories', 'No repositories returned for this owner. Push with git-remote-permahub to create a repository.'); return; }
   const list = $('repositories'); list.className = 'panel'; list.replaceChildren();
-  for (const repo of data.repos) {
-    const button = element('button', '', 'row'); const name = element('strong', repo); const detail = element('code', 'Explore repository →'); button.append(name, detail);
+  for (const repo of repos) {
+    const button = element('button', '', 'row'); button.append(element('strong', repo), element('span', 'Explore repository →', 'muted'));
     button.addEventListener('click', () => void busy(button, () => openRepo(repo))); list.append(button);
   }
 }
 async function openRepo(repo: string): Promise<void> {
-  const owner = currentOwner, snapshot = await request(`/api/v1/bucket/${owner}/${repo}/refs`);
-  if (owner !== currentOwner) return;
+  repoRead.abort(); refRead.abort(); treeRead.abort();
+  repoRead = new AbortController(); ++refGeneration; ++treeGeneration;
+  const turn = ++repoGeneration, owner = currentOwner;
   currentRepo = repo; $('repo-title').textContent = repo; $('repo-detail').hidden = false;
+  $('repo-state').textContent = 'Loading repository refs…';
+  $('repo-remote').textContent = `git clone permahub://${owner}/${repo}`;
   const select = $<HTMLSelectElement>('ref-select'); select.replaceChildren();
-  for (const [name, sha] of Object.entries(snapshot.refs as Record<string, string>)) { const option = element('option', name); option.value = sha; select.append(option); if (snapshot.head === name) option.selected = true; }
-  if (!select.options.length) { $('commits').textContent = 'This repository has no refs.'; $('tree').replaceChildren(); $('file-content').hidden = true; return; }
-  await loadRef(select.value);
+  $('commits').replaceChildren(); $('tree').replaceChildren(); $('file-content').hidden = true;
+  try {
+    const snapshot = await legacy.refs(owner, repo, repoRead.signal);
+    if (turn !== repoGeneration || owner !== currentOwner) return;
+    for (const [name, sha] of Object.entries(snapshot.refs)) { const option = element('option', name); option.value = sha; option.selected = snapshot.head === name; select.append(option); }
+    if (!select.options.length) { $('repo-state').textContent = 'This repository has no refs.'; return; }
+    await loadRef(select.value);
+  } catch (error) { if (turn === repoGeneration && !isAbort(error)) $('repo-state').textContent = `Repository unavailable: ${message(error)}`; throw error; }
 }
-$<HTMLSelectElement>('ref-select').addEventListener('change', e => void busy(null, () => loadRef((e.target as HTMLSelectElement).value)));
-async function gitObject(sha: string): Promise<any> { return request(`/api/v1/bucket/objects/${sha}?format=json`); }
+$<HTMLSelectElement>('ref-select').addEventListener('change', event => void busy(null, () => loadRef((event.target as HTMLSelectElement).value)));
 async function loadRef(sha: string): Promise<void> {
-  const repo = currentRepo, owner = currentOwner, commits = $('commits'); commits.replaceChildren(); $('tree').replaceChildren(); $('file-content').hidden = true;
-  let object = await gitObject(sha), depth = 0;
-  while (object.type === 'tag') { if (++depth > 16) throw new Error('Annotated tag nesting is too deep'); const target = /^object ([0-9a-f]{40})$/m.exec(object.text)?.[1]; if (!target) throw new Error('Invalid annotated tag'); object = await gitObject(target); }
-  if (object.type === 'tree') { rootTree = object.git_sha1; await loadTree(rootTree, ''); return; }
-  if (object.type === 'blob') { showBlob(object); return; }
-  if (object.type !== 'commit') throw new Error('Unsupported reference object');
-  rootTree = /^tree ([0-9a-f]{40})$/m.exec(object.text)?.[1] ?? '';
-  const tree = rootTree;
-  for (let i = 0; i < 20 && object; i++) {
-    if (owner !== currentOwner || repo !== currentRepo) return;
-    const [headers, ...message] = (object.text as string).split('\n\n'); const item = element('div', '', 'commit'); item.append(element('span', message.join('\n\n').trim().split('\n')[0] || '(empty commit message)'));
-    const author = /^author (.+) <[^>]*> ([0-9]+) [+-][0-9]{4}$/m.exec(headers!);
-    item.append(element('small', `${object.git_sha1.slice(0, 10)} · ${author?.[1] ?? 'Unknown author'}${author ? ` · ${new Date(Number(author[2]) * 1000).toLocaleDateString()}` : ''}`)); commits.append(item);
-    const parent = /^parent ([0-9a-f]{40})$/m.exec(headers!)?.[1]; object = parent ? await gitObject(parent) : null;
-    if (i === 19 && parent) { const more = element('button', 'Load older commits', 'button quiet'); more.addEventListener('click', () => void busy(more, () => loadRef(parent))); commits.append(more); }
-  }
-  if (tree) await loadTree(tree, '');
+  refRead.abort(); treeRead.abort(); refRead = new AbortController(); ++treeGeneration;
+  const turn = ++refGeneration, repoTurn = repoGeneration, signal = refRead.signal;
+  const valid = () => turn === refGeneration && repoTurn === repoGeneration;
+  const commits = $('commits'); commits.replaceChildren(); $('tree').replaceChildren(); $('file-content').hidden = true; $('tree-up').hidden = true; rootTree = '';
+  $('repo-state').textContent = 'Loading reference…';
+  try {
+    let object: GitObject = await legacy.object(sha, signal), depth = 0;
+    while (object.type === 'tag') {
+      if (++depth > 16) throw new Error('Annotated tag nesting is too deep');
+      const target = /^object ([0-9a-f]{40})$/m.exec(object.text!)?.[1];
+      if (!target) throw new Error('Invalid annotated tag');
+      object = await legacy.object(target, signal);
+    }
+    if (!valid()) return;
+    if (object.type === 'tree') { rootTree = object.git_sha1; await loadTree(rootTree, ''); return; }
+    if (object.type === 'blob') { showBlob(object); return; }
+    if (object.type !== 'commit') throw new Error('Unsupported reference object');
+    rootTree = /^tree ([0-9a-f]{40})$/m.exec(object.text!)?.[1] ?? '';
+    const tree = rootTree;
+    const renderHistory = async (start: GitObject | null, append: boolean): Promise<void> => {
+      let itemObject = start;
+      if (!append) commits.replaceChildren();
+      for (let index = 0; index < 20 && itemObject; index++) {
+        if (!valid()) return;
+        if (itemObject.type !== 'commit') throw new Error('Commit history contains an invalid object');
+        const [headers, ...body] = itemObject.text!.split('\n\n');
+        const item = element('div', '', 'commit'); item.append(element('span', body.join('\n\n').trim().split('\n')[0] || '(empty commit message)'));
+        const author = /^author (.+) <[^>]*> ([0-9]+) [+-][0-9]{4}$/m.exec(headers!);
+        const digest = element('code', itemObject.git_sha1.slice(0, 10)); digest.title = itemObject.git_sha1;
+        item.append(digest, element('small', `${author?.[1] ?? 'Unknown author'}${author ? ` · ${new Date(Number(author[2]) * 1000).toLocaleDateString()}` : ''}`)); commits.append(item);
+        const parent: string | undefined = /^parent ([0-9a-f]{40})$/m.exec(headers!)?.[1];
+        if (!parent) break;
+        if (index === 19) {
+          const more = element('button', 'Load older commits', 'button quiet');
+          more.addEventListener('click', () => void busy(more, async () => {
+            const previous = await legacy.object(parent, signal); if (!valid()) return;
+            more.remove(); await renderHistory(previous, true);
+          })); commits.append(more); break;
+        }
+        itemObject = await legacy.object(parent, signal);
+      }
+    };
+    await renderHistory(object, false);
+    if (valid() && tree) await loadTree(tree, '');
+  } catch (error) { if (valid() && !isAbort(error)) $('repo-state').textContent = `Reference unavailable: ${message(error)}`; throw error; }
+  finally { if (valid() && $('repo-state').textContent === 'Loading reference…') $('repo-state').textContent = 'Reference loaded from the legacy API.'; }
 }
 async function loadTree(sha: string, path: string): Promise<void> {
-  const object = await gitObject(sha); if (object.type !== 'tree') throw new Error('Expected a Git tree');
+  treeRead.abort(); treeRead = new AbortController();
+  const turn = ++treeGeneration, refTurn = refGeneration, repoTurn = repoGeneration;
+  const object = await legacy.object(sha, treeRead.signal);
+  if (turn !== treeGeneration || refTurn !== refGeneration || repoTurn !== repoGeneration) return;
+  if (object.type !== 'tree') throw new Error('Expected a Git tree');
   const list = $('tree'); list.replaceChildren(); $('file-content').hidden = true; $('tree-title').textContent = path || 'Files'; $('tree-up').hidden = !path;
-  for (const entry of object.entries as { mode: string; name: string; sha: string }[]) {
-    const dir = entry.mode === '40000', submodule = entry.mode === '160000'; const button = element('button', `${dir ? '/' : submodule ? '@' : '·'} ${entry.name}${dir ? '/' : ''}`, 'tree-item'); button.disabled = submodule;
-    button.addEventListener('click', () => void busy(button, async () => { if (dir) await loadTree(entry.sha, `${path}${entry.name}/`); else { const blob = await gitObject(entry.sha); showBlob(blob); } })); list.append(button);
+  for (const entry of object.entries!) {
+    const dir = entry.mode === '40000', submodule = entry.mode === '160000';
+    if (submodule) { list.append(element('p', `${entry.name} · Git submodule · use the Git client to inspect this reference`, 'muted')); continue; }
+    const button = element('button', `${entry.name}${dir ? '/' : ''}`, 'tree-item');
+    button.addEventListener('click', () => void busy(button, async () => {
+      const blobTurn = ++blobGeneration;
+      if (dir) await loadTree(entry.sha, `${path}${entry.name}/`);
+      else {
+        const blob = await legacy.object(entry.sha, treeRead.signal);
+        if (turn === treeGeneration && refTurn === refGeneration && repoTurn === repoGeneration && blobTurn === blobGeneration) showBlob(blob);
+      }
+    })); list.append(button);
   }
 }
-function showBlob(object: { type: string; base64?: string }): void {
+function showBlob(object: GitObject): void {
   if (object.type !== 'blob' || object.base64 === undefined) throw new Error('Expected file contents');
   const data = fromBase64(object.base64), pre = $('file-content'); pre.hidden = false;
-  try { if (data.includes(0)) throw new Error('Binary'); pre.textContent = new TextDecoder('utf-8', { fatal: true }).decode(data); } catch { pre.textContent = `Binary file · ${data.length.toLocaleString()} bytes`; }
+  try { if (data.includes(0)) throw new Error('Binary'); pre.textContent = new TextDecoder('utf-8', { fatal: true }).decode(data); }
+  catch { pre.textContent = `Binary file · ${data.length.toLocaleString()} bytes`; }
 }
 $('tree-up').addEventListener('click', () => void busy(null, () => loadTree(rootTree, '')));
-interface Deployment { id: number; project: string; branch: string; manifest_tx_id: string; created_at: number }
-function renderDeployments(data: { projects: { project: string; active: Deployment[]; history: Deployment[] }[] }): void {
-  if (!data.projects.length) { empty('deployment-list', 'No deployments found. Deploy a directory containing index.html with the Permahub CLI.'); return; }
+
+async function mutate(action: string, path: string, payload: Record<string, unknown>, expectedOwner: string): Promise<void> {
+  if (!key || !canSign() || currentOwner !== expectedOwner) throw new Error('Load the key matching the explored owner before making changes');
+  if (mutationPending) throw new Error('A signed update is already pending');
+  const signingKey = key;
+  mutationPending = true; updateSigningContext();
+  try {
+    const envelope = await signEnvelope(signingKey, action, path, payload);
+    if (key !== signingKey || currentOwner !== expectedOwner) throw new Error('Signing context changed. No update was submitted.');
+    await legacyRequest(path, envelope);
+  } finally { mutationPending = false; updateSigningContext(); }
+}
+function confirmRollback(release: Deployment): Promise<boolean> {
+  const dialog = $<HTMLDialogElement>('confirmation-dialog');
+  $('confirmation-description').textContent = `Project ${release.project}, branch ${release.branch}, release ${release.id}. Manifest: ${release.manifest_tx_id}. Owner: ${currentOwner}.`;
+  dialog.returnValue = ''; dialog.showModal();
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }));
+}
+function renderDeployments(projects: DeploymentProject[]): void {
+  if (!projects.length) { panelMessage('deployment-list', 'No static deployments returned for this owner. Publish local output with the Permahub CLI.'); return; }
   const list = $('deployment-list'); list.className = 'panel'; list.replaceChildren();
-  for (const project of data.projects) {
-    const group = element('div', '', 'deployment-project'); group.append(element('h3', project.project));
+  for (const project of projects) {
+    const group = element('section', '', 'deployment-project'); group.append(element('h3', project.project));
     for (const release of project.history) {
-      const active = project.active.some(a => a.id === release.id), row = element('div', '', 'row'), details = element('div');
-      details.append(element('strong', release.branch), element('small', new Date(release.created_at * 1000).toLocaleString()), element('code', release.manifest_tx_id)); row.append(details);
+      const active = project.active.some(item => item.id === release.id), row = element('div', '', 'row'), details = element('div');
+      details.append(element('strong', `${release.branch} · release ${release.id}`), element('small', new Date(release.created_at * 1000).toLocaleString()), element('code', release.manifest_tx_id)); row.append(details);
+      const controls = element('div', '', 'row-controls');
       if (active) {
-        const controls = element('div'), label = element('span', 'ACTIVE', 'badge');
         const domain = release.branch === 'main' ? release.project : previewName(release.branch, release.project);
-        const link = element('a', 'Open live site ↗', 'button quiet'); link.href = `https://${domain}.permahub.click`; link.target = '_blank'; link.rel = 'noopener noreferrer'; controls.append(label, link); row.append(controls);
+        const link = element('a', 'Open site ↗', 'button quiet'); link.href = `https://${normalizeDomain(domain)}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        controls.append(element('span', 'Active pointer · v1', 'state-label'), link);
       } else {
-        const rollback = element('button', 'Signed rollback', 'button quiet'); rollback.addEventListener('click', () => void busy(rollback, async () => { await mutate('deploy', '/api/v1/deploy', { project: release.project, branch: release.branch, rollback_id: release.id }); await refresh(); notice('Rollback signed and activated.'); })); row.append(rollback);
+        const reasonId = `rollback-reason-${release.id}`, reason = element('small', '', 'muted'); reason.id = reasonId; reason.dataset.signingReason = '';
+        const rollback = element('button', 'Signed rollback', 'button quiet'); rollback.dataset.signedAction = ''; rollback.setAttribute('aria-describedby', reasonId);
+        rollback.addEventListener('click', () => void busy(rollback, async () => {
+          const owner = currentOwner, scope = ownerGeneration;
+          if (!await confirmRollback(release)) return;
+          if (scope !== ownerGeneration) throw new Error('Owner scope changed. Reload the release before signing.');
+          await mutate('deploy', '/api/v1/deploy', { project: release.project, branch: release.branch, rollback_id: release.id }, owner);
+          if (currentOwner !== owner) { notice('Legacy rollback accepted for the previous owner. Explore that owner to inspect the active pointer.'); return; }
+          await refresh(); notice('Legacy rollback accepted by the API. Inspect the refreshed active pointer; asset retrievability was not independently checked.');
+        })); controls.append(rollback, reason);
       }
-      group.append(row);
+      row.append(controls); group.append(row);
     }
     list.append(group);
   }
 }
-function renderDomains(data: { domains: { fqdn: string; cloud_fqdn?: string; mode: string; expires_at: number | null; manifest_tx_id: string | null; repo?: string; branch?: string }[] }): void {
-  if (!data.domains.length) { empty('domain-list', 'No active FlashNS records found. Link a manifest below or deploy a project.'); return; }
+function renderBindings(bindings: Binding[]): void {
+  if (!bindings.length) { panelMessage('domain-list', 'No legacy binding records returned for this owner. Existing binding updates require a matching signing key.'); return; }
   const list = $('domain-list'); list.className = 'panel'; list.replaceChildren();
-  for (const record of data.domains) {
+  for (const record of bindings) {
     const row = element('div', '', 'row'), details = element('div');
     const fqdn = normalizeDomain(record.fqdn), cloud = normalizeDomain(record.cloud_fqdn ?? cloudAlias(fqdn));
-    const live = element('a', `https://${cloud}`); live.href = `https://${cloud}`; live.target = '_blank'; live.rel = 'noopener noreferrer';
-    details.append(element('strong', fqdn), live, element('small', record.manifest_tx_id ?? `${record.repo} · ${record.branch}`));
-    const label = element('span', record.mode === 'permanent' ? 'PERMANENT' : '', 'badge'); if (record.expires_at) label.dataset.expires = String(record.expires_at);
-    row.append(details, label); list.append(row);
+    const link = element('a', `https://${cloud}`); link.href = `https://${cloud}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    details.append(element('strong', fqdn), link, element('small', record.manifest_tx_id ?? `${record.repo ?? 'Unknown repository'} · ${record.branch ?? 'Unknown branch'}`));
+    const status = element('span', record.mode === 'permanent' ? 'Non-expiring legacy binding' : 'Expiry not reported', 'state-label');
+    if (record.expires_at !== null) { status.dataset.expires = String(record.expires_at); status.title = new Date(record.expires_at * 1000).toISOString(); }
+    row.append(details, status); list.append(row);
   }
   countdowns();
 }
-function countdowns(): void { document.querySelectorAll<HTMLElement>('[data-expires]').forEach(node => { const seconds = Math.max(0, Number(node.dataset.expires) - Math.floor(Date.now() / 1000)); node.textContent = seconds ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m ${seconds % 60}s remaining` : 'EXPIRED'; }); }
-setInterval(countdowns, 1000);
-$('domain-form').addEventListener('submit', e => { e.preventDefault(); void busy((e as SubmitEvent).submitter as HTMLButtonElement, async () => {
-  const data = new FormData(e.target as HTMLFormElement); await mutate('flashns', '/api/v1/flashns', { fqdn: normalizeDomain(String(data.get('subdomain'))), manifest_tx_id: String(data.get('manifest')), mode: String(data.get('mode')), ttl: Number(data.get('ttl')) }); await refresh(); notice('Domain link signed and saved.');
-}); });
-$('identity-open').addEventListener('click', () => $<HTMLDialogElement>('identity-dialog').showModal());
-$('key-file').addEventListener('change', e => void busy(null, async () => {
-  const input = e.target as HTMLInputElement, file = input.files?.[0]; if (!file) return;
+function countdowns(): void {
+  document.querySelectorAll<HTMLElement>('[data-expires]').forEach(node => {
+    const seconds = Math.max(0, Number(node.dataset.expires) - Math.floor(Date.now() / 1000));
+    node.textContent = seconds ? `Binding expires in ${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m` : 'Binding expired';
+  });
+}
+setInterval(countdowns, 30_000);
+$('domain-form').addEventListener('submit', event => {
+  event.preventDefault(); void busy((event as SubmitEvent).submitter as HTMLButtonElement, async () => {
+    const owner = currentOwner, data = new FormData(event.target as HTMLFormElement);
+    await mutate('flashns', '/api/v1/flashns', { fqdn: normalizeDomain(String(data.get('subdomain'))), manifest_tx_id: String(data.get('manifest')), mode: String(data.get('mode')), ttl: Number(data.get('ttl')) }, owner);
+    if (owner !== currentOwner) { notice('Legacy binding update accepted for the previous owner. Explore that owner to inspect its records.'); return; }
+    await refresh(); notice('Legacy binding update accepted. Inspect the refreshed mapping; DNS ownership, routing and TLS were not independently verified.');
+  });
+});
+
+for (const id of ['identity-open', 'settings-identity-open']) $(id).addEventListener('click', () => $<HTMLDialogElement>('identity-dialog').showModal());
+let identityImportPending = false;
+$('identity-import-form').addEventListener('submit', event => {
+  event.preventDefault(); if (identityImportPending) return;
+  void busy($<HTMLButtonElement>('key-import-submit'), async () => {
+  const input = $<HTMLInputElement>('key-file'), passphrase = $<HTMLInputElement>('key-passphrase'), file = input.files?.[0]; if (!file) return;
+  identityImportPending = true;
+  const turn = ++identityGeneration;
   try {
-    if (file.size > 4096) throw new Error('Key file is too large');
-    const candidate = JSON.parse(await file.text()) as KeyFile;
-    if (candidate.version !== 1 || candidate.algorithm !== 'ed25519' || !HEX256_RE.test(candidate.private_key) || !HEX256_RE.test(candidate.public_key)) throw new Error('Invalid Ed25519 key file');
-    const jwk = await crypto.subtle.exportKey('jwk', await privateKey(candidate.private_key));
-    if (!jwk.x || hex(fromBase64(jwk.x)) !== candidate.public_key) throw new Error('Key pair does not match');
-    key = candidate; $('key-status').textContent = `Loaded ed25519:${key.public_key}`; $('identity-open').textContent = 'Signing key loaded';
-    if (!$<HTMLInputElement>('owner').value) $<HTMLInputElement>('owner').value = `ed25519:${key.public_key}`;
-    $<HTMLDialogElement>('identity-dialog').close(); notice('Signing key loaded in memory. Explore your owner identity to manage records.');
-  } catch (e) { $('key-status').textContent = e instanceof Error ? e.message : String(e); throw e; } finally { input.value = ''; }
-}));
-$('forget-key').addEventListener('click', () => { key = null; $('key-status').textContent = 'Signing key cleared.'; $('identity-open').textContent = 'Load signing key'; });
+    if (file.size > 16384) throw new Error('Key file is too large');
+    $('key-status').textContent = 'Unlocking identity locally…';
+    const candidate = await importIdentity(JSON.parse(await file.text()), passphrase.value);
+    if (turn !== identityGeneration) return;
+    key = { version: 1, algorithm: 'ed25519', private_key: candidate.private_key, public_key: candidate.public_key };
+    setWorkspaceKey(key);
+    $('key-status').textContent = `Loaded ed25519:${key.public_key} in page memory only.`;
+    if (!ownerInput.value) ownerInput.value = `ed25519:${key.public_key}`;
+    $<HTMLDialogElement>('identity-dialog').close();
+    notice('Signing key loaded in memory. Connect or claim its account above. Legacy changes use the separate public owner explorer.');
+  } catch (error) { $('key-status').textContent = message(error); throw error; }
+  finally { input.value = ''; passphrase.value = ''; identityImportPending = false; updateSigningContext(); }
+}); });
+$('forget-key').addEventListener('click', () => { key = null; setWorkspaceKey(null); ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; $('key-status').textContent = 'Signing key cleared.'; updateSigningContext(); notice('Signing key cleared from page memory.'); });
+// Page disposal, including back/forward cache, must not retain an imported identity.
+window.addEventListener('pagehide', () => { key = null; ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; ownerRead.abort(); cancelRepoReads(); updateSigningContext(); });
+window.addEventListener('pageshow', event => { if (event.persisted) { $('key-status').textContent = 'Signing key cleared when this page was left.'; updateSigningContext(); } });
+showDestination(destinationFromPath(location.pathname)); updateSigningContext();
+const initialOwner = new URLSearchParams(location.search).get('owner');
+if (initialOwner && OWNER_RE.test(initialOwner)) { ownerInput.value = initialOwner; void busy(null, () => refresh(false)); }

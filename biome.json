@@ -1,0 +1,46 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "files": {
+    "includes": [
+      "packages/worker/src/modules/**",
+      "packages/providers/**",
+      "packages/builds/**",
+      "packages/akash-adapter/**",
+      "packages/cli/src/control.ts",
+      "packages/cli/src/control.test.ts",
+      "packages/cli/src/keys.ts",
+      "packages/cli/src/keys.test.ts",
+      "apps/web/src/scripts/v2-api.ts",
+      "apps/web/src/scripts/workspace.ts",
+      "apps/web/src/scripts/products.ts",
+      "apps/web/src/scripts/builds.ts",
+      "apps/web/src/scripts/key-import.ts",
+      "apps/web/src/scripts/navigation.ts",
+      "apps/web/src/scripts/legacy-api.ts",
+      "apps/web/e2e/**",
+      "apps/web/playwright.config.ts",
+      "scripts/test.ts",
+      "scripts/cli-lifecycle.ts"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
+  "javascript": { "formatter": { "quoteStyle": "single", "semicolons": "always" } },
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "noUnreachable": "error",
+        "noUnsafeFinally": "error",
+        "noUnusedLabels": "error"
+      },
+      "suspicious": {
+        "noDuplicateCase": "error",
+        "noDuplicateClassMembers": "error",
+        "noDuplicateObjectKeys": "error",
+        "noFocusedTests": "error",
+        "noSkippedTests": "error"
+      }
+    }
+  },
+  "assist": { "enabled": false }
+}

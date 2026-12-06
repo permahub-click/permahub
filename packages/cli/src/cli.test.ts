@@ -2,9 +2,11 @@ import { test, expect, afterEach, spyOn } from 'bun:test';
 import { mkdtemp, readFile, stat, chmod, mkdir, symlink, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { base64url, digest, hex, fromBase64, privateKey, reconstruct, verifyEnvelope, canonicalize, type KeyFile, type PathManifest } from '@permahub/shared';
+import { hex, fromBase64, privateKey, verifyEnvelope, type KeyFile } from '@permahub/shared';
 import { main } from './index';
-import { uploadContent, uploadItem } from './upload';
+import { storageUpload, uploadChunksDeduplicated, uploadContent, uploadItem } from './upload';
+import { NativeIrysStorage, sha256 as nativeSha256, encodeLocator } from '../../providers/src/storage';
+import { nativeFixture } from '../../providers/test/fixture';
 import { createSocket } from 'node:dgram';
 import { connect as connectTcp } from 'node:net';
 import { forwardDns as forwardResolverDns, resolverPort as parseResolverPort, startResolver } from './resolver';
@@ -16,6 +18,19 @@ async function cli(home: string, args: string[]): Promise<{ code: number; stdout
   const process = Bun.spawn([Bun.which('bun')!, new URL('./index.ts', import.meta.url).pathname, ...args], { env: { ...Bun.env, HOME: home }, stdout: 'pipe', stderr: 'pipe' });
   return { code: await process.exited, stdout: await new Response(process.stdout).text(), stderr: await new Response(process.stderr).text() };
 }
+test('PH-20 deduplicates equal chunk bytes concurrently while preserving both manifest positions', async () => {
+  const first = new Uint8Array(90_000).fill(7), same = Uint8Array.from(first), different = new Uint8Array(90_000).fill(8);
+  let uploads = 0;
+  const locators = await uploadChunksDeduplicated([first, same, different], async () => {
+    const id = ++uploads;
+    await Promise.resolve();
+    return 'locator-' + id;
+  });
+  expect(uploads).toBe(2);
+  expect(locators).toHaveLength(3);
+  expect(locators[0]).toBe(locators[1]);
+  expect(locators[2]).not.toBe(locators[0]);
+});
 test('init creates independent protected keys and never replaces an existing identity', async () => {
   const path = await home(), first = await cli(path, ['init']); expect(first.code).toBe(0); expect(first.stdout.trim()).toMatch(/^ed25519:[a-f0-9]{64}$/);
   const identity = await readFile(join(path, '.permahub/key.json'), 'utf8'), upload = await readFile(join(path, '.permahub/upload-key.json'), 'utf8'); expect(identity).not.toBe(upload);
@@ -29,61 +44,33 @@ test('deploy rejects missing index and symlink assets before any network request
   await writeFile(join(dist, 'index.html'), '<h1>Test fixture</h1>'); await symlink('/etc/passwd', join(dist, 'leak'));
   const linked = await cli(path, ['deploy', dist, '--project', 'site']); expect(linked.code).toBe(1); expect(linked.stderr).toContain('Symlinks');
 });
-test('deploy uploads a canonical path manifest and sends a verifiable API payload', async () => {
+test('deploy fails before publication or v1 activation until native reader integration exists', async () => {
   const path = await home(), dist = join(path, 'dist');
   await mkdir(dist);
   await writeFile(join(dist, 'index.html'), '<h1>Deploy regression</h1>');
   await writeFile(join(dist, '__proto__'), 'safe filename');
   expect((await cli(path, ['init'])).code).toBe(0);
   const originalHome = process.env.HOME;
-  const uploads = new Map<string, Uint8Array>();
-  let apiCalls = 0;
-  const fetch = mockFetch(async (url, init) => {
-    if (String(url) === 'https://upload.ardrive.io/v1/tx/solana') {
-      const raw = new Uint8Array(init!.body as ArrayBuffer), id = base64url(await digest('SHA-256', raw.slice(2, 66)));
-      const tagSize = Number(new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getBigUint64(108, true));
-      uploads.set(id, raw.slice(116 + tagSize));
-      return Response.json({ id });
-    }
-    expect(new URL(String(url)).pathname).toBe('/api/v1/deploy');
-    const envelope = JSON.parse(init!.body as string);
-    await verifyEnvelope(envelope, 'deploy', '/api/v1/deploy');
-    expect(envelope.payload).toEqual({ project: 'site', branch: 'main', manifest_tx_id: expect.any(String) });
-    const encoded = new TextDecoder().decode(uploads.get(envelope.payload.manifest_tx_id));
-    const manifest = JSON.parse(encoded) as PathManifest;
-    expect(encoded).toBe(canonicalize(manifest));
-    expect(Object.keys(manifest.paths)).toEqual(['__proto__', 'index.html']);
-    for (const entry of Object.values(manifest.paths)) { expect(uploads.has(entry.id)).toBe(true); expect(entry.chunked).toBe(false); }
-    apiCalls++;
-    return Response.json({ ok: true });
-  });
+  let calls = 0;
+  const fetch = mockFetch(async () => { calls++; throw new Error('Network must not be called'); });
   try {
     process.env.HOME = path;
-    await main(['deploy', dist, '--project', 'site']);
-    expect(apiCalls).toBe(1);
-    expect(uploads.size).toBe(3);
+    await expect(main(['deploy', dist, '--project', 'site'])).rejects.toThrow('NATIVE_ACTIVATION_UNAVAILABLE');
+    expect(calls).toBe(0);
   } finally {
     if (originalHome === undefined) delete process.env.HOME; else process.env.HOME = originalHome;
     fetch.mockRestore();
   }
 });
-test('zero-payment uploads enforce boundary, four-way concurrency and exact reconstruction', async () => {
+test('native controlled fixture returns an explicit locator only after receipt and readback verification', async () => {
   const jwk = await crypto.subtle.exportKey('jwk', await privateKey('07'.repeat(32))), key: KeyFile = { version: 1, algorithm: 'ed25519', private_key: '07'.repeat(32), public_key: hex(fromBase64(jwk.x!)) };
-  const store = new Map<string, Uint8Array>(); let active = 0, peak = 0;
-  const fetch = mockFetch(async (url, init) => {
-    expect(String(url)).toBe('https://upload.ardrive.io/v1/tx/solana'); expect(Object.keys(init!.headers!)).toEqual(['Content-Type']);
-    active++; peak = Math.max(peak, active); await Bun.sleep(2);
-    const raw = new Uint8Array(init!.body as ArrayBuffer), id = base64url(await digest('SHA-256', raw.slice(2, 66))), tagSize = Number(new DataView(raw.buffer).getBigUint64(108, true)), content = raw.slice(116 + tagSize);
-    expect(content.length).toBeLessThanOrEqual(95_000); store.set(id, content); active--; return Response.json({ id });
-  });
-  try {
-    const direct = await uploadContent(new Uint8Array(95_000), key, { Module: 'Deploy' }); expect(direct.chunked).toBe(false);
-    const data = Uint8Array.from({ length: 450_001 }, (_, i) => i % 251);
-    const split = await uploadContent(data, key, { Module: 'Deploy' }); expect(split.chunked).toBe(true);
-    expect(await reconstruct(JSON.parse(new TextDecoder().decode(store.get(split.id))), async id => store.get(id)!)).toEqual(data);
-    expect(peak).toBe(4);
-    await expect(uploadItem(new Uint8Array(95_001), key, {})).rejects.toThrow('95,000');
-  } finally { fetch.mockRestore(); }
+  const data = new Uint8Array([1, 2, 3]), fixture = nativeFixture(data);
+  const result = await new NativeIrysStorage(fixture.sdk, fixture.policy, fixture.journal, fixture.fetcher).publish('cli-fixture', data, await nativeSha256(data), {});
+  expect(encodeLocator(result.locator)).toBe('irys:devnet:' + 'a'.repeat(43));
+  expect(result.verification).toBe('receipt_signature_and_readback');
+  expect(fixture.events).toEqual(['sign', 'quote', 'balance', 'claim', 'upload', 'verify', 'readback', 'complete']);
+  await expect(uploadContent(new Uint8Array(450_001), key, { Module: 'Deploy' })).rejects.toThrow('NATIVE_ACTIVATION_UNAVAILABLE');
+  await expect(uploadItem(new Uint8Array(95_001), key, {})).rejects.toThrow('95,000');
 });
 test('FlashNS signs normalized domains and prints cloud HTTPS aliases', async () => {
   const path = await home(); expect((await cli(path, ['init'])).code).toBe(0);
@@ -204,13 +191,11 @@ test('HTTP proxy preserves streaming bytes, status, headers, redirects, Host nor
     expect(seen).toHaveLength(2);
   } finally { await resolver.close(); await upstream.stop(true); }
 });
-test('429 retries reuse the exact signed item and never add payment headers', async () => {
-  const jwk = await crypto.subtle.exportKey('jwk', await privateKey('07'.repeat(32))), key: KeyFile = { version: 1, algorithm: 'ed25519', private_key: '07'.repeat(32), public_key: hex(fromBase64(jwk.x!)) };
-  let attempts = 0, previous: Uint8Array<ArrayBuffer> | undefined;
-  const fetch = mockFetch(async (_url, init) => {
-    const raw = new Uint8Array(init!.body as ArrayBuffer); if (previous) expect(raw).toEqual(previous); previous = raw;
-    if (attempts++ === 0) return new Response('Rate limited', { status: 429 });
-    return Response.json({ id: base64url(await digest('SHA-256', raw.slice(2, 66))) });
-  });
-  try { await uploadItem(new Uint8Array([1]), key, {}); expect(attempts).toBe(2); } finally { fetch.mockRestore(); }
+test('ambiguous native uploads do not retry and the Rust bridge rejects seed or endpoint fields', async () => {
+  const data = new Uint8Array([1]), fixture = nativeFixture(data);
+  let attempts = 0;
+  fixture.transaction.upload = async () => { attempts++; throw new Error('429 or lost reply'); };
+  await expect(new NativeIrysStorage(fixture.sdk, fixture.policy, fixture.journal, fixture.fetcher).publish('ambiguous', data, await nativeSha256(data), {})).rejects.toMatchObject({ outcome: 'unknown', locator: 'irys:devnet:' + 'a'.repeat(43) });
+  expect(attempts).toBe(1);
+  await expect(storageUpload({ version: 1, content_base64: 'AQ==', content_sha256: '0'.repeat(64), tags: {}, private_key: 'secret' })).rejects.toThrow('Unknown field');
 });

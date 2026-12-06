@@ -47,7 +47,7 @@ export interface KeyFile { version: 1; algorithm: 'ed25519'; private_key: string
 export interface Envelope { owner: string; action: string; target: string; timestamp: number; nonce: string; payload: Record<string, unknown>; payload_sha256: string; signature: string }
 export interface ChunkManifest { version: 1; git_sha1?: string; total_size: number; content_sha256: string; chunks: { tx_id: string; size: number; sha256: string }[] }
 export interface PathManifest { manifest: 'irys/paths'; version: '0.1.0'; index: { path: string }; paths: Record<string, { id: string; chunked: boolean }> }
-export interface ObjectMapping { git_sha1: string; tx_id: string; object_type: 'commit' | 'tree' | 'blob' | 'tag'; size: number; chunked: boolean }
+export interface ObjectMapping { git_sha1: string; tx_id: string; object_type: 'commit' | 'tree' | 'blob' | 'tag'; size: number; chunked: boolean; backend?: 'irys' | 'legacy-arweave'; network?: 'irys-devnet' | 'arweave' }
 export interface RefUpdate { name: string; old: string; new: string; force: boolean }
 export function bytes(value: Uint8Array): ArrayBuffer {
   if (value.buffer instanceof ArrayBuffer && value.byteOffset === 0 && value.byteLength === value.buffer.byteLength) return value.buffer;

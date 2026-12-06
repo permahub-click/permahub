@@ -1,0 +1,27 @@
+<section class="panel detail account-panel" aria-labelledby="account-title">
+  <div class="section-heading"><h2 id="account-title">Account and workspace</h2><span>Free · all four products</span></div>
+  <p id="account-state" role="status">Load your Ed25519 key, then connect an existing account or claim its legacy identity. Keys stay in page memory.</p>
+  <form id="connect-form">
+    <div class="form-grid">
+      <label>Account ID<input name="account_id" id="account-id" autocomplete="off" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,127}" /></label>
+      <label>Key ID<input name="key_id" id="account-key-id" autocomplete="off" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,127}" /></label>
+      <label>API signing environment<select name="environment" id="account-environment"><option value="local">Local</option><option value="sandbox">Sandbox</option><option value="production">Production control plane</option></select></label>
+    </div>
+    <p class="muted">The signing environment must match your API installation. Production control plane does not enable Mainnet. IDs default to your legacy key; use assigned IDs for a subsequently added key.</p>
+    <button class="button primary" data-key-required type="submit" disabled>Connect account</button>
+  </form>
+  <details id="claim-details" class="section-block"><summary>Claim this legacy identity</summary>
+    <p>Prove ownership with the loaded key and create an owner-only account and first workspace. Existing public Git and site records keep their legacy owner address.</p>
+    <form id="claim-form" class="link-form"><label>First workspace name<input name="workspace_name" maxlength="128" required value="Personal workspace" /></label><button class="button quiet" data-key-required type="submit" disabled>Sign account claim</button></form>
+  </details>
+  <section id="connected-workspace" hidden>
+    <div class="form-grid"><label>Workspace<select id="workspace-select" aria-describedby="workspace-scope-help"></select></label><label>Project<select id="project-select"></select></label></div>
+    <p id="workspace-scope-help" class="muted">Signed owner-only workspace. Switching workspace cancels stale reads and clears secret inputs.</p>
+    <div class="actions"><button class="button quiet" id="workspace-refresh">Refresh workspace</button><button class="button quiet" id="account-disconnect">Disconnect account</button></div>
+    <details class="section-block"><summary>Create workspace or project</summary>
+      <form id="workspace-create-form" class="link-form"><label>Workspace name<input name="name" required maxlength="128" /></label><button class="button quiet" type="submit">Create workspace</button></form>
+      <form id="project-create-form" class="link-form"><div class="form-grid"><label>Project slug<input name="slug" required pattern="[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?" maxlength="63" /></label><label>Product<select name="kind"><option value="bucket">Bucket</option><option value="sites">Static Sites</option><option value="fullstack">Fullstack</option><option value="appforge">AppForge</option></select></label></div><p class="muted">Creates project metadata. Storage publication and compute remain separately authorized operations.</p><button class="button primary" type="submit">Create project</button></form>
+    </details>
+  </section>
+  <p id="account-feedback" role="status" aria-live="polite"></p>
+</section>

@@ -1,0 +1,9 @@
+---
+import Dashboard from '../components/Dashboard.astro';
+import { destinations, type Destination } from '../scripts/navigation';
+export function getStaticPaths() {
+  return Object.keys(destinations).map(destination => ({ params: { destination }, props: { destination } }));
+}
+const { destination } = Astro.props as { destination: Destination };
+---
+<Dashboard destination={destination} />

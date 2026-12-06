@@ -1,0 +1,42 @@
+name: Validate Permahub
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts-and-workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run typecheck
+      - run: bun run test
+      - run: cargo test --workspace --locked
+      - run: bun run build
+      - run: bun run build:landing
+      - run: bun run --cwd packages/cli build
+      - run: bun run test:cli:e2e
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-failure-evidence
+          path: |
+            /tmp/opencode/permahub-web-e2e-results
+            apps/web/test-results
+            apps/web/playwright-report
+          if-no-files-found: ignore
