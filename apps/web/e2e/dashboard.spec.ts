@@ -48,6 +48,21 @@ function encryptedIdentity(key: ReturnType<typeof identity>, password: string) {
   derived.fill(0);
   return file;
 }
+async function openAccount(page: Page) {
+  const dialog = page.locator('#account-dialog');
+  if (!(await dialog.isVisible())) await page.locator('.sidebar [data-account-open]').click();
+  await expect(dialog).toBeVisible();
+}
+async function closeAccount(page: Page) {
+  const dialog = page.locator('#account-dialog');
+  if (await dialog.isVisible())
+    await dialog.getByRole('button', { name: 'Close workspace settings', exact: true }).click();
+}
+async function openProjectControls(page: Page) {
+  await openAccount(page);
+  const details = page.locator('#project-create-form').locator('..');
+  if ((await details.getAttribute('open')) === null) await details.locator('summary').click();
+}
 async function claim(page: Page) {
   const key = identity();
   await page.goto('/overview');
@@ -57,20 +72,29 @@ async function claim(page: Page) {
     .setInputFiles({ name: 'key.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(key)) });
   await page.locator('#key-import-submit').click();
   await expect(page.locator('#identity-dialog')).not.toBeVisible();
+  await openAccount(page);
   await page.locator('#claim-form').locator('..').locator('summary').click();
   await page.locator('#claim-form button').click();
   await expect(page.locator('#account-state')).toContainText('Connected');
   await expect(page.locator('#workspace-select option')).toHaveCount(1);
+  await closeAccount(page);
   return key;
 }
 async function project(page: Page, kind: string) {
+  await openProjectControls(page);
   const form = page.locator('#project-create-form');
-  await form.locator('..').locator('summary').click();
   await form.locator('[name=slug]').fill(`${kind}-${randomBytes(4).toString('hex')}`);
   await form.locator('[name=kind]').selectOption(kind);
+  const created = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v2/projects' && response.request().method() === 'POST',
+  );
   await form.locator('button').click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const result = await response.json();
   await expect(page.locator('#account-feedback')).toContainText('Metadata command completed');
-  await expect(page.locator('#project-select')).not.toHaveValue('');
+  await expect(page.locator('#project-select')).toHaveValue(result.resource_id);
+  await closeAccount(page);
 }
 async function resource(root: Locator, name: string) {
   const form = root.locator('[data-product-command=create]');
@@ -87,7 +111,7 @@ async function captureProduct(page: Page, root: Locator, name: string, mobile = 
   await root.evaluate((item) => item.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: `/tmp/opencode/permahub-${name}-${mobile ? 'mobile' : 'desktop'}.png` });
 }
-test('assigned Site binding uses selected resource and channel version', async ({ page }) => {
+test('[UI fixture] assigned Site binding uses selected resource and channel version', async ({ page }) => {
   await claim(page);
   await project(page, 'sites');
   await page.route('**/api/v2/sites/channels/query', (route) =>
@@ -136,7 +160,7 @@ test('assigned Site binding uses selected resource and channel version', async (
   expect(envelope.payload.expected_version).toBe(7);
   await expect(site.locator('[data-product-feedback]')).toContainText('Metadata command completed');
 });
-test('build log viewer selects a build and redacts paginated fixture output', async ({ page }) => {
+test('[UI fixture] build log viewer selects a build and redacts paginated output', async ({ page }) => {
   await claim(page);
   await project(page, 'sites');
   await page.route('**/api/v2/builds/query', (route) =>
@@ -171,7 +195,7 @@ test('build log viewer selects a build and redacts paginated fixture output', as
 });
 test('signed account connect, workspace creation and explicit key forgetting', async ({ page }) => {
   const key = await claim(page);
-  await page.locator('#project-create-form').locator('..').locator('summary').click();
+  await openProjectControls(page);
   const create = page.locator('#workspace-create-form');
   await create.locator('[name=name]').fill('Second workspace');
   await create.locator('button').click();
@@ -180,6 +204,7 @@ test('signed account connect, workspace creation and explicit key forgetting', a
   await page.locator('#account-disconnect').click();
   await page.locator('#connect-form button').click();
   await expect(page.locator('#account-state')).toContainText(`Connected acct_${key.public_key}`);
+  await closeAccount(page);
   await page.locator('#identity-open').click();
   await page.locator('#forget-key').click();
   await expect(page.locator('#account-state')).toContainText('Account disconnected');
@@ -210,6 +235,7 @@ test('CLI-compatible encrypted v2 key unlock stays local and rejects a wrong pas
   await expect(page.locator('#identity-dialog')).not.toBeVisible();
   await expect(page.locator('#account-id')).toHaveValue(`acct_${key.public_key}`);
   await expect(page.locator('#key-passphrase')).toHaveValue('');
+  await openAccount(page);
   await page.locator('#claim-details summary').click();
   await page.locator('#claim-form button').click();
   await expect(page.locator('#account-state')).toContainText('Connected');
@@ -264,7 +290,9 @@ test('AppForge drafts and immutable releases work in Free; backup reports a real
   const draft = forge.locator('[data-product-command=draft]');
   await draft.locator('[name=name]').fill('Research viewer');
   await draft.locator('[name=description]').fill('<img src=x onerror=alert(1)>');
-  await draft.locator('[name=expected_version]').fill('0');
+  await expect(draft.locator('[name=expected_version]')).toHaveValue('0');
+  await expect(draft.locator('[name=expected_version]')).toHaveAttribute('readonly', '');
+  await draft.getByText('Advanced JSON references', { exact: true }).click();
   await draft.locator('[name=artifacts]').fill(
     JSON.stringify([
       {
@@ -278,7 +306,7 @@ test('AppForge drafts and immutable releases work in Free; backup reports a real
       },
     ]),
   );
-  await draft.locator('button').click();
+  await draft.locator('button[type=submit]').click();
   await expect(forge.locator('[data-product-feedback]')).toContainText('Metadata command completed');
   await expect(forge.locator('[data-product-records]')).toContainText('onerror=alert(1)');
   await expect(forge.locator('[data-product-records] img')).toHaveCount(0);
@@ -315,12 +343,7 @@ test('Site reference registration preserves unverified state; Fullstack Preview 
   await expect(site.locator('[data-product-feedback]')).toContainText('Metadata command completed');
   await expect(site.locator('[data-product-records]')).toContainText('preparing');
   await captureProduct(page, site, 'sites');
-  // Creation controls stay expanded, so avoid toggling their parent closed.
-  const projectForm = page.locator('#project-create-form');
-  await projectForm.locator('[name=slug]').fill(`fullstack-${randomBytes(4).toString('hex')}`);
-  await projectForm.locator('[name=kind]').selectOption('fullstack');
-  await projectForm.locator('button').click();
-  await expect(page.locator('#project-select option:checked')).toContainText('fullstack');
+  await project(page, 'fullstack');
   await page.locator('.sidebar [data-route=fullstack]').click();
   const service = page.locator('[data-product=fullstack]');
   await resource(service, 'Preview service');
@@ -353,7 +376,7 @@ test('Site reference registration preserves unverified state; Fullstack Preview 
 test('phone navigation and light/dark reflow keep all products usable', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/overview');
-  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('#navigation-dialog [data-route=settings]').click();
   await expect(page.locator('#page-title')).toHaveText('Settings');
   for (const theme of ['light', 'dark']) {

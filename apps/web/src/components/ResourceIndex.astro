@@ -1,0 +1,14 @@
+---
+import Icon from './Icon.astro';
+interface Props { kind: 'all' | 'bucket' | 'sites' | 'fullstack' | 'appforge' }
+const { kind } = Astro.props;
+---
+<section class="panel resource-index" data-resource-index={kind} aria-label={kind === 'all' ? 'Workspace resources' : 'Product resources'}>
+  <div class="toolbar"><div class="search"><Icon name="search" /><label class="sr-only" for={`resource-search-${kind}`}>Find resources by name</label><input id={`resource-search-${kind}`} data-index-search type="search" placeholder="Find a resource by name…" /></div>
+    {kind === 'all' && <label class="filter-label"><span class="sr-only">Filter by product</span><select data-index-filter><option value="all">All products</option><option value="bucket">Bucket</option><option value="sites">Static Sites</option><option value="fullstack">Fullstack</option><option value="appforge">AppForge</option></select></label>}
+    <div class="segment" role="group" aria-label="Resource view"><button data-index-view="list" aria-pressed="true" aria-label="List view"><Icon name="list" /></button><button data-index-view="grid" aria-pressed="false" aria-label="Grid view"><Icon name="overview" /></button></div>
+    <button class="button quiet icon-button" data-index-refresh aria-label="Refresh resources"><Icon name="activity" /></button>
+  </div>
+  <div data-index-results><div class="empty"><h3>Your resources belong here.</h3><p>Connect your identity to load your workspace. Public legacy records remain accessible separately.</p><button class="button primary" data-account-open>Connect workspace</button></div></div>
+  <p class="list-footer" data-index-count role="status">No authorized workspace loaded.</p>
+</section>
