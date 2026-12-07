@@ -55,18 +55,24 @@ function showDestination(destination: Destination, focus = false): void {
   $('page-title').textContent = destinations[destination].label;
   $('page-description').textContent = destinations[destination].description;
   document.title = `${destinations[destination].label} · Permahub`;
+  document.querySelectorAll<HTMLElement>('[data-legacy-explorer]').forEach(node => { node.hidden = !['buckets', 'sites'].includes(destination); });
   window.dispatchEvent(new CustomEvent('permahub:destination', { detail: destination }));
   $<HTMLDialogElement>('navigation-dialog').close();
   if (focus) { $('workspace').focus(); window.scrollTo({ top: 0 }); }
 }
-document.querySelectorAll<HTMLAnchorElement>('[data-route]').forEach(link => link.addEventListener('click', event => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  const destination = link.dataset.route as Destination;
-  const url = new URL(link.href); if (currentOwner) url.searchParams.set('owner', currentOwner);
-  history.pushState(null, '', url.pathname + url.search);
-  showDestination(destination, true);
-}));
+function navigate(value: string): void {
+  const url = new URL(value, location.href);
+  if (url.origin !== location.origin) return;
+  if (currentOwner && !url.searchParams.has('owner')) url.searchParams.set('owner', currentOwner);
+  history.pushState(null, '', url.pathname + url.search + url.hash);
+  showDestination(destinationFromPath(url.pathname), true);
+}
+document.addEventListener('click', event => {
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-route]');
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault(); navigate(link.href);
+});
+window.addEventListener('permahub:navigate', event => navigate((event as CustomEvent<string>).detail));
 window.addEventListener('popstate', () => {
   showDestination(destinationFromPath(location.pathname), true);
   const owner = new URLSearchParams(location.search).get('owner') ?? '';
@@ -91,11 +97,11 @@ function cancelRepoReads(): void {
   currentRepo = ''; rootTree = ''; $('repo-detail').hidden = true;
 }
 function clearScope(): void {
-  ownerRead.abort(); ++ownerGeneration; cancelRepoReads(); key = null; setWorkspaceKey(null); ++identityGeneration;
-  currentOwner = ''; ownerInput.value = ''; $('workspace-context').textContent = 'No owner selected';
+  ownerRead.abort(); ++ownerGeneration; cancelRepoReads();
+  currentOwner = ''; ownerInput.value = ''; if (!getWorkspaceScope()) $('workspace-context').textContent = 'No owner selected';
   $<HTMLFormElement>('domain-form').reset();
   for (const id of ['repositories', 'deployment-list', 'domain-list']) panelMessage(id, 'Explore an owner to load public records.');
-  $('key-status').textContent = 'Signing key cleared with owner scope.'; updateSigningContext();
+  $('key-status').textContent = key ? 'Signing key remains in page memory. Public owner scope cleared.' : 'No signing key loaded.'; updateSigningContext();
 }
 async function refresh(updateUrl = true): Promise<void> {
   const owner = ownerInput.value.trim();
@@ -250,7 +256,7 @@ function confirmRollback(release: Deployment): Promise<boolean> {
   return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }));
 }
 function renderDeployments(projects: DeploymentProject[]): void {
-  if (!projects.length) { panelMessage('deployment-list', 'No static deployments returned for this owner. Publish local output with the Permahub CLI.'); return; }
+  if (!projects.length) { panelMessage('deployment-list', 'No static deployments returned for this owner. New local-folder publication is unavailable while native activation is being connected.'); return; }
   const list = $('deployment-list'); list.className = 'panel'; list.replaceChildren();
   for (const project of projects) {
     const group = element('section', '', 'deployment-project'); group.append(element('h3', project.project));
@@ -309,7 +315,14 @@ $('domain-form').addEventListener('submit', event => {
   });
 });
 
-for (const id of ['identity-open', 'settings-identity-open']) $(id).addEventListener('click', () => $<HTMLDialogElement>('identity-dialog').showModal());
+function openIdentity(): void {
+  $<HTMLDialogElement>('account-dialog').close();
+  $<HTMLDialogElement>('identity-dialog').showModal();
+}
+for (const id of ['identity-open', 'settings-identity-open']) $(id).addEventListener('click', openIdentity);
+document.addEventListener('click', event => {
+  if ((event.target as Element).closest('[data-identity-open]')) openIdentity();
+});
 let identityImportPending = false;
 $('identity-import-form').addEventListener('submit', event => {
   event.preventDefault(); if (identityImportPending) return;
@@ -327,14 +340,18 @@ $('identity-import-form').addEventListener('submit', event => {
     $('key-status').textContent = `Loaded ed25519:${key.public_key} in page memory only.`;
     if (!ownerInput.value) ownerInput.value = `ed25519:${key.public_key}`;
     $<HTMLDialogElement>('identity-dialog').close();
-    notice('Signing key loaded in memory. Connect or claim its account above. Legacy changes use the separate public owner explorer.');
-  } catch (error) { $('key-status').textContent = message(error); throw error; }
+    $<HTMLDialogElement>('account-dialog').showModal();
+    $('account-feedback').textContent = 'Identity loaded locally. Connect this account, or set it up for the first time.';
+    notice('Signing key loaded in memory. Connect or set up its account in workspace settings.');
+  } catch (error) { $('key-status').textContent = message(error); $('key-status').focus(); }
   finally { input.value = ''; passphrase.value = ''; identityImportPending = false; updateSigningContext(); }
 }); });
 $('forget-key').addEventListener('click', () => { key = null; setWorkspaceKey(null); ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; $('key-status').textContent = 'Signing key cleared.'; updateSigningContext(); notice('Signing key cleared from page memory.'); });
 // Page disposal, including back/forward cache, must not retain an imported identity.
-window.addEventListener('pagehide', () => { key = null; ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; ownerRead.abort(); cancelRepoReads(); updateSigningContext(); });
+window.addEventListener('pagehide', () => { key = null; setWorkspaceKey(null); ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; ownerRead.abort(); cancelRepoReads(); updateSigningContext(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { $('key-status').textContent = 'Signing key cleared when this page was left.'; updateSigningContext(); } });
 showDestination(destinationFromPath(location.pathname)); updateSigningContext();
 const initialOwner = new URLSearchParams(location.search).get('owner');
 if (initialOwner && OWNER_RE.test(initialOwner)) { ownerInput.value = initialOwner; void busy(null, () => refresh(false)); }
+// Load workspace discovery and guided workflows as a separate asset within the static-host limit.
+void import('./dashboard');

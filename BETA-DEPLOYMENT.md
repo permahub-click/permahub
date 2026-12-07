@@ -20,7 +20,40 @@ The API accepts signed v2 commands with environment `sandbox`. This selects the 
 - Durable Objects belong to the new API Worker, not the existing production Worker.
 - No production routes, custom domains, cron triggers, provider secrets, funding, or chain transactions were added.
 
-## Redeploy
+## Deploy the workspace UI update (2026-12-07)
+
+This release updates the dashboard and shared landing page. It fixes Advanced project selection, field-level slug validation, and AppForge draft hydration. It uses the existing public v2 API and requires no API Worker deployment or D1 migration. Keep unrelated storage-accounting and renewal changes out of this frontend rollout.
+
+Use a clean checkout of the release branch. The commands below run from its repository root with Bun 1.4.2 and Node 24. First install dependencies and authenticate Wrangler with the Cloudflare account that owns the existing beta Workers:
+
+```sh
+bun install --frozen-lockfile
+./packages/worker/node_modules/.bin/wrangler login
+./packages/worker/node_modules/.bin/wrangler whoami
+```
+
+An existing Wrangler login or `CLOUDFLARE_API_TOKEN` supplied through your environment can be used instead of interactive login. Do not put tokens into source files or commit them.
+
+Build both frontends with the beta URLs, then deploy their explicit beta configurations:
+
+```sh
+export PUBLIC_PERMAHUB_API_URL=https://permahub-api-beta.hackonteam.workers.dev
+export PUBLIC_PERMAHUB_ENV=sandbox
+export PUBLIC_PERMAHUB_DASHBOARD_URL=https://permahub-dashboard-beta.hackonteam.workers.dev
+export PUBLIC_PERMAHUB_SITE_URL=https://permahub-beta.hackonteam.workers.dev
+
+bun run build
+bun run build:landing
+
+./packages/worker/node_modules/.bin/wrangler deploy --config apps/web/wrangler.beta.jsonc
+./packages/worker/node_modules/.bin/wrangler deploy --config apps/landing/wrangler.beta.jsonc
+```
+
+Open the dashboard at `/overview`, refresh the browser, and reconnect your signing identity (the key is held only in page memory). Check that creating a second project through Advanced selects the new project, an invalid slug identifies its field, and two AppForge saves advance the draft version from 0 to 1 to 2. Reload, reconnect, and confirm the saved metadata and references remain present. On the landing page, verify that workspace and documentation links use the beta URLs.
+
+GitHub pushes run validation through `.github/workflows/validate.yml`; there is no automatic Cloudflare deployment configured in that workflow. A push or merge alone does not publish these assets. The commands above target the beta `workers.dev` URLs; production custom domains require their own deployment configuration.
+
+## Full stack redeploy
 
 Run from the repository root after reviewing the change. These commands change the live beta, not production. Do not use the default Worker deploy script for beta.
 
