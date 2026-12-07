@@ -1,0 +1,20 @@
+---
+import { docLabel, docSections, docUrl, type DocEntry } from '../../lib/docs';
+interface Props { entries: DocEntry[]; current: string }
+const { entries, current } = Astro.props;
+const workspace = `${(import.meta.env.PUBLIC_PERMAHUB_DASHBOARD_URL || 'https://dashboard.permahub.click').replace(/\/+$/, '')}/overview`;
+---
+<nav class="docs-navigation" aria-label="Documentation">
+  {docSections.map(section => <div class="docs-nav-group">
+    <p>{section}</p>
+    <ul>{entries.filter(entry => entry.data.section === section).map(entry => <li>
+      <a href={docUrl(entry.id)} aria-current={entry.id === current ? 'page' : undefined}>{docLabel(entry)}</a>
+    </li>)}</ul>
+  </div>)}
+</nav>
+<div class="docs-nav-foot">
+  <a href={workspace}>Open workspace <span aria-hidden="true">↗</span></a>
+  <a href="https://github.com/permahub-click/documentation/blob/main/quickstart.vi.md" hreflang="vi" lang="vi">Hướng dẫn tiếng Việt <span aria-hidden="true">↗</span></a>
+  <span><span class="docs-beta-dot" aria-hidden="true"></span> Public test beta</span>
+  <small>Irys Devnet · Akash Sandbox</small>
+</div>
