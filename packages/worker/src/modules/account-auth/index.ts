@@ -53,7 +53,8 @@ export function createAccountAuthRouter(transport: typeof fetch = fetch) {
   );
   router.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
-    c.header('Referrer-Policy', 'no-referrer');
+    // Preserve Origin on same-origin consent POSTs while withholding referrers from WorkOS.
+    c.header('Referrer-Policy', 'same-origin');
     c.header('X-Content-Type-Options', 'nosniff');
     c.header(
       'Content-Security-Policy',

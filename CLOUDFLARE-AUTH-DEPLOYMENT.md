@@ -181,7 +181,7 @@ Chỉ authorize khi trình duyệt hiển thị đúng mã và public key CLI đ
 ## Giới hạn và xử lý lỗi thường gặp
 
 - `configured:false`: kiểm tra D1 binding, cả bốn biến auth và `CONTROL_ENVIRONMENT`; secret phải thuộc đúng API Worker/config.
-- `ORIGIN_FORBIDDEN`: dashboard thực tế, `AUTH_WEB_ORIGIN` và các `PUBLIC_…` đã build phải cùng môi trường. Origin không có path.
+- `ORIGIN_FORBIDDEN`: dashboard thực tế, `AUTH_WEB_ORIGIN` và các `PUBLIC_…` đã build phải cùng môi trường. Origin không có path. Nếu lỗi xảy ra sau khi bấm **Authorize this device**, API phải dùng `Referrer-Policy: same-origin`; bản cũ dùng `no-referrer` làm Chromium gửi `Origin: null` khi submit form. Deploy lại API chứa bản sửa rồi bắt đầu login mới; giữ nguyên kiểm tra Origin và CSRF.
 - `AUTH_PROVIDER_REJECTED`: kiểm tra WorkOS API key/client ID cùng môi trường, callback allowlist, cấu hình phương thức đăng nhập; tạo login request mới vì OAuth state chỉ dùng một lần.
 - `EMAIL_UNVERIFIED`: xác minh email trong WorkOS rồi bắt đầu lại luồng đăng nhập.
 - `ACCOUNT_LINK_CONFLICT`: không tự gộp account hoặc ghi đè key; dùng đúng WorkOS identity/key. Nếu hai thiết bị enroll lần đầu đồng thời, request bị 409 có thể đăng nhập lại để dùng account vừa tạo.

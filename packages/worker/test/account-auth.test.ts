@@ -215,10 +215,17 @@ describe('account authorization HTTP boundary', () => {
     expect(await authDatabase(runtime).prepare('SELECT 1 FROM account_keys').first()).toBeNull();
     const cookie = callback.headers.getSetCookie().find(x => x.startsWith('__Host-permahub_session='))!.split(';')[0]!;
     const consent = await request(`/device/${device.device_id}`, { headers: { Cookie: cookie } }); const html = await consent.text(); expect(html).toContain('Authorize this device'); expect(html).toContain(device.user_code);
+    expect(consent.headers.get('Referrer-Policy')).toBe('same-origin');
+    expect(consent.headers.get('Content-Security-Policy')).toContain("form-action 'self'");
     const csrf = /name="csrf_token" value="([a-f0-9]{64})"/.exec(html)![1]!;
     const payload = { device_id: device.device_id, public_key: k.public_key, user_code: device.user_code, csrf_token: csrf, decision: 'approve' };
     expect((await request('/device/decision', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify(payload) })).status).toBe(403);
-    const confirmed = await request('/device/decision', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: origin }, body: JSON.stringify(payload) });
+    const opaqueOrigin = await request('/device/decision', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: 'null' }, body: JSON.stringify(payload) });
+    expect(opaqueOrigin.status).toBe(403); expect(await opaqueOrigin.json()).toMatchObject({ error: { code: 'ORIGIN_FORBIDDEN' } });
+    const forgedCsrf = await request('/device/decision', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie, Origin: origin }, body: new URLSearchParams({ ...payload, csrf_token: 'forged' }).toString() });
+    expect(forgedCsrf.status).toBe(403); expect(await forgedCsrf.json()).toMatchObject({ error: { code: 'CSRF_INVALID' } });
+    expect(await authDatabase(runtime).prepare('SELECT 1 FROM account_keys').first()).toBeNull();
+    const confirmed = await request('/device/decision', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie, Origin: origin }, body: new URLSearchParams(payload).toString() });
     expect(confirmed.status).toBe(303); expect(confirmed.headers.get('Location')).toBe('https://dashboard.permahub.click/overview?account_auth=complete');
     expect(await poll(k, device)).toMatchObject({ status: 'approved' });
   });
