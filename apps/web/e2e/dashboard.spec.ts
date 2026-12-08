@@ -378,7 +378,7 @@ test('Site reference registration preserves unverified state; Fullstack Preview 
 test('phone navigation and light/dark reflow keep all products usable', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/overview');
-  await page.locator('header.topbar').getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('#navigation-dialog [data-route=settings]').click();
   await expect(page.locator('#page-title')).toHaveText('Settings');
   for (const theme of ['light', 'dark']) {

@@ -8,7 +8,7 @@ legacyAnchor: "dashboard"
 
 ## 1. Load your identity
 
-1. Open your workspace using **Open workspace** in the header, then choose **Connect workspace** if the connection panel is closed.
+1. Choose **Open workspace** in the header, or **Menu → Open workspace** on a small screen. In the workspace, choose **Connect workspace** if the connection panel is closed.
 2. Select **Choose identity file** or **Load signing key** in the header.
 3. Choose `~/.permahub/key.json`, or the encrypted identity copy you explicitly selected for CLI use. Your file picker may hide the `.permahub` folder; use its hidden-files option or enter the path directly.
 4. Enter the encrypted key passphrase, then select **Load selected key**. Leave the passphrase field empty only for a legacy plaintext key.

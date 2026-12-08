@@ -113,6 +113,7 @@ mobile.addEventListener('change', event => { if (!event.matches && navigation.op
 query.addEventListener('input', renderResults);
 document.querySelector('#docs-clear-search')?.addEventListener('click', () => { query.value = ''; renderResults(); query.focus(); });
 search.addEventListener('keydown', event => {
+  if (event.isComposing || event.keyCode === 229) return;
   const links = [...results.querySelectorAll<HTMLAnchorElement>('a')];
   if (event.key === 'Enter' && event.target === query && links[0]) { event.preventDefault(); links[0].click(); }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -192,9 +193,11 @@ for (const heading of headings) {
   heading.append(link);
 }
 const tocLinks = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]')];
+const sections = headings.filter(heading => heading.tagName === 'H2');
 function updateToc() {
   const offset = document.querySelector<HTMLElement>('.docs-header')!.getBoundingClientRect().bottom + parseFloat(getComputedStyle(document.documentElement).fontSize) * 1.5 + 2;
-  const current = headings.filter(heading => heading.tagName === 'H2').reduce<HTMLElement | undefined>((active, heading) => heading.getBoundingClientRect().top <= offset ? heading : active, undefined);
+  const atBottom = window.scrollY > 0 && Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight - 1;
+  const current = atBottom ? sections.at(-1) : sections.reduce<HTMLElement | undefined>((active, heading) => heading.getBoundingClientRect().top <= offset ? heading : active, undefined);
   for (const link of tocLinks) {
     if (current && link.hash === `#${current.id}`) link.setAttribute('aria-current', 'location');
     else link.removeAttribute('aria-current');

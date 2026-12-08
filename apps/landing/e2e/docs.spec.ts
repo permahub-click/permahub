@@ -72,6 +72,26 @@ test('search finds body text, supports keyboard selection, no-results recovery, 
   expect(errors).toEqual([]);
 });
 
+test('search leaves IME composition keys alone and opens results after composition ends', async ({ page }) => {
+  await page.goto('/docs/');
+  await page.locator('[data-open-search]').click();
+  const query = page.locator('#docs-query');
+  await query.fill('NATIVE_ACTIVATION_UNAVAILABLE');
+  await expect(page.locator('#docs-search-results a')).toHaveCount(2);
+  for (const key of ['Enter', 'ArrowDown', 'ArrowUp']) {
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      const accepted = await query.evaluate((input, init) => input.dispatchEvent(new KeyboardEvent('keydown', {
+        ...init, bubbles: true, cancelable: true,
+      })), { key, ...composing });
+      expect(accepted).toBe(true);
+      await expect(query).toBeFocused();
+      await expect(page).toHaveURL(/\/docs\/$/);
+    }
+  }
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/docs\/static-sites\/$/);
+});
+
 test('copy confirms success and exposes selected text if clipboard access fails', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/docs/quickstart/');
@@ -133,6 +153,7 @@ test('200% text and text-spacing overrides keep the article within the viewport'
 });
 
 test('heading links keep the current TOC section aligned below the sticky header', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/docs/quickstart/');
   const link = page.locator('[data-toc-link]').nth(1);
@@ -143,6 +164,13 @@ test('heading links keep the current TOC section aligned below the sticky header
     header: document.querySelector('.docs-header')!.getBoundingClientRect().bottom,
   }));
   expect(geometry.heading).toBeGreaterThanOrEqual(geometry.header);
+  const last = page.locator('[data-toc-link]').last();
+  await last.click();
+  await expect(last).toHaveAttribute('aria-current', 'location');
+  await link.click();
+  await expect(link).toHaveAttribute('aria-current', 'location');
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+  await expect(last).toHaveAttribute('aria-current', 'location');
 });
 
 test('navigation and content stay available without JavaScript', async ({ browser }) => {
