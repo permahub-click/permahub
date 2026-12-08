@@ -29,7 +29,7 @@ function render(): void {
   if (forget) forget.hidden = !current;
   const cancel = document.getElementById('account-login-cancel') as HTMLButtonElement | null;
   if (cancel) cancel.hidden = !current?.pending;
-  document.getElementById('account-login-actions')!.hidden = !!current?.assignment;
+  document.getElementById('account-login-actions')!.hidden = !!current?.assignment && !initiateLogin();
 }
 async function database(): Promise<IDBDatabase> {
   if (!globalThis.indexedDB) throw new Error('Browser device storage is unavailable. Use an identity file or enable IndexedDB.');
@@ -180,7 +180,10 @@ async function restore(): Promise<void> {
   }
 }
 document.addEventListener('click', event => {
-  if ((event.target as Element).closest('[data-account-login]')) void start();
+  if (!(event.target as Element).closest('[data-account-login]')) return;
+  document.querySelector<HTMLDialogElement>('#identity-dialog')?.close();
+  document.querySelector<HTMLDialogElement>('#account-dialog')?.showModal();
+  void start();
 });
 document.getElementById('account-login-cancel')?.addEventListener('click', () => {
   active.abort(); active = new AbortController();

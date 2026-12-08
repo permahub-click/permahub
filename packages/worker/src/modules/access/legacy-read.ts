@@ -76,7 +76,11 @@ export async function requirePublicGitObject(env: Env, sha: string): Promise<voi
       )
       .bind(policy.accountId)
       .all<{ name: string }>();
-    for (const { name } of repositories.results) {
+    // Older public repositories live only in the catalog, without a D1 row.
+    const historical = (await rpc(catalog(env), '/repos', { owner })) as { repos: string[] };
+    const names = new Set([...repositories.results.map(({ name }) => name), ...historical.repos]);
+    for (const name of names) {
+      if ((await legacyBucketPolicy(env, owner, name)).restricted) continue;
       const snapshot = (await rpc(repoStub(env, owner, name), '/refs')) as { refs: Record<string, string> };
       try {
         await reachableGitObject(sha, snapshot.refs, (id) => readRepositoryObject(env, owner, name, id));

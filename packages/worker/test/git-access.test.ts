@@ -92,6 +92,36 @@ describe('Git access across legacy data and mixed visibility', () => {
     expect((await signedRead(viewer, repo.bucket, 'historical', foreign.mapping.git_sha1)).status).toBe(404);
   });
 
+  it.each(['private', 'deleted'])('keeps a DO-only public repository readable beside a %s managed sibling', async (state) => {
+    const a = await identity('d5');
+    const sibling = await repository(a, 'managed-sibling', state === 'private' ? 'private' : 'public');
+    const visible = await graph('DO-only public repository bytes'), hidden = await graph('managed sibling bytes');
+    const orphan = await fixtureObject('blob', encoder.encode('unreachable legacy bytes'));
+    await historicalObjects(a, [...visible.objects, ...hidden.objects, orphan]);
+    await refs(a, 'legacy-public', visible.commit.mapping.git_sha1);
+    await refs(a, 'managed-sibling', hidden.commit.mapping.git_sha1);
+    await runInDurableObject(catalog(runtime), async (_instance, durableState) => {
+      for (const name of ['legacy-public', 'managed-sibling']) durableState.storage.sql.exec('INSERT INTO repos VALUES(?,?)', owner(a), name);
+    });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM bucket_repositories WHERE name='legacy-public'").first()).toEqual({ n: 0 });
+    if (state === 'deleted') {
+      await db.prepare("INSERT INTO resource_deletions(kind,resource_id,deletion_id,deleted_at,restore_until,deleted_by,restore_owner,status,version) VALUES('bucket',?,'deletion',?,?,?,?,'deleted',1)").bind(sibling.bucket, now(), now() + 86400, account(a), account(a)).run();
+    }
+    const url = (sha: string) => `https://api.permahub.click/api/v1/bucket/objects/${sha}`;
+    expect((await SELF.fetch(`https://api.permahub.click/api/v1/bucket/${owner(a)}/legacy-public/refs`)).status).toBe(200);
+    const response = await SELF.fetch(url(visible.blob.mapping.git_sha1));
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(visible.blob.data);
+    const lookup = await SELF.fetch('https://api.permahub.click/api/v1/bucket/objects/lookup', { method: 'POST', body: JSON.stringify({ shas: [visible.blob.mapping.git_sha1] }) });
+    expect(lookup.status).toBe(200);
+    expect(await lookup.json()).toMatchObject({ objects: { [visible.blob.mapping.git_sha1]: visible.blob.mapping } });
+    expect((await SELF.fetch(url(hidden.blob.mapping.git_sha1))).status).toBe(404);
+    expect((await SELF.fetch(url(orphan.mapping.git_sha1))).status).toBe(404);
+    // Current managed policy must override the historical catalog name.
+    await repository(a, 'legacy-public');
+    expect((await SELF.fetch(url(visible.blob.mapping.git_sha1))).status).toBe(404);
+  });
+
   it.each(['private', 'deleted'])('serves a public repository despite a %s sibling without releasing sibling objects', async (state) => {
     const a = await identity('d4');
     const publicRepo = await repository(a, 'public', 'public');

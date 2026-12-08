@@ -18,6 +18,7 @@ bun run build:landing
 bun run --cwd packages/cli build
 bun run test:cli:e2e
 bunx playwright install chromium
+bun run test:docs
 bun run test:e2e
 ```
 

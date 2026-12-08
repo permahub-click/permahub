@@ -6,7 +6,7 @@ The application now connects the v2 workspace UI to signed v2 API requests. The 
 
 ## Implemented scope
 
-- A single account/workspace dialog, local encrypted identity import, explicit connect/claim, and signing-key disposal on page exit/reload.
+- A single account/workspace dialog, local encrypted identity import, explicit connect/claim, and imported signing-key disposal on page exit/reload.
 - Workspace resource discovery across all four products, product/project selection, resource links containing only workspace/project/resource IDs, scoped search/filter, list/grid, quick Find, and memory-only Starred preferences.
 - Guided project/resource metadata creation using current server versions and retained command identities for retries. A resource-creation failure keeps its already-created project.
 - Site active-content summary and Content → Release → Review publication flow. Release metadata and channel activation use separate signed commands. Failed/uncertain activation preserves the publication intent and reports operation evidence separately from routing/TLS.
@@ -21,7 +21,22 @@ Tests named `[failure fixture]` or `[UI fixture]` explicitly inject records/resp
 
 ## Verification results
 
-Final browser and build results will be recorded after the active run completes.
+Reverified on 2026-12-08 (Asia/Saigon) after integrating the latest `origin/main` UI/docs changes with account authentication, resource access controls, storage attribution, and renewal changes.
+
+| Check | Result |
+| --- | --- |
+| Lint, formatting, workspace typecheck | Passed |
+| Dashboard, landing/docs and CLI builds; asset size checks | Passed |
+| Shared, CLI, provider and build unit tests | 150 passed |
+| Akash adapter fixture tests | 18 passed |
+| Worker integration tests with isolated D1/DO runtimes | 279 passed |
+| Rust Git helper tests | 10 passed |
+| Signed CLI lifecycle across all four product domains | Passed |
+| Landing/docs Chromium journeys | 10 passed |
+| Dashboard Chromium journeys | 40 passed |
+| UI/UX plugin registry, persona and bundle tests | 4 passed |
+
+The browser device key is non-exportable and persists in IndexedDB for account sign-in. Imported CLI identities remain in page memory and are cleared on reload. Auth redirect and recovery fixtures do not establish that hosted WorkOS login is configured on the public beta.
 
 ## Remaining external verification
 
