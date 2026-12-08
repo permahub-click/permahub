@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Chuyên gia UI/UX",
+    "description": "Thêm preset UI/UX Expert và skill ui-ux-expert để review giao diện theo bằng chứng, thiết kế responsive, kiểm tra accessibility, viết nội dung UX và cải thiện frontend. Ở cuộc trò chuyện mới, chọn UI/UX Expert trong bộ chọn agent preset; ở cuộc trò chuyện hiện tại, yêu cầu agent dùng skill ui-ux-expert. Dùng model và quyền của phiên; không cần API key riêng và không tích hợp sẵn công cụ điều khiển trình duyệt. Kiểm tra hiển thị và tương tác cần công cụ trình duyệt khả dụng. Tắt bundle sẽ gỡ skill và preset khỏi các lựa chọn mới; agent đang chạy giữ phiên bản preset đã chọn."
+  }
+}

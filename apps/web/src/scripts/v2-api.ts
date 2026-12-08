@@ -1,9 +1,8 @@
-import type { KeyFile } from '@permahub/shared';
+import { signBrowserEnvelope, type SigningKey } from './browser-signing';
 import {
   environment,
   opaqueId,
   parseCommandResult,
-  signV2Envelope,
   type CommandResult,
   type Environment,
 } from '@permahub/shared/contracts/v2';
@@ -42,7 +41,7 @@ export class V2Error extends Error {
   }
 }
 export interface BrowserIdentity {
-  key: KeyFile;
+  key: SigningKey;
   accountId: string;
   keyId: string;
   environment: Environment;
@@ -70,7 +69,7 @@ export class V2Client {
   async request(path: string, action: string, payload: Row, signal?: AbortSignal): Promise<unknown> {
     const identity = this.identity;
     if (!identity) throw new DOMException('Signing identity cleared', 'AbortError');
-    const envelope = await signV2Envelope(
+    const envelope = await signBrowserEnvelope(
       identity.key,
       { path, action, environment: identity.environment, account_id: identity.accountId, key_id: identity.keyId },
       payload,

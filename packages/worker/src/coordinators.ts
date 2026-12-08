@@ -1,8 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
-import { canonicalize, sha256, encoder, verifyEnvelope, OWNER_RE, NAME_RE, TX_RE, SHA1_RE, DIRECT_LIMIT, validRef, previewName, normalizeDomain, availableFlashNamespace, cloudAlias, RESERVED_DOMAINS, systemDomainOwner, type Envelope, type ObjectMapping, type RefUpdate } from '@permahub/shared';
+import { canonicalize, sha256, encoder, verifyEnvelope, OWNER_RE, NAME_RE, TX_RE, SHA1_RE, DIRECT_LIMIT, parseTree, validRef, previewName, normalizeDomain, availableFlashNamespace, cloudAlias, RESERVED_DOMAINS, systemDomainOwner, type Envelope, type ObjectMapping, type RefUpdate } from '@permahub/shared';
 import { type Env, HttpError, requireValue, verifyObject, pathManifest, rpc, catalog, gateway, DurableKV } from './core';
 import { ControlError, verifyLegacyAliasOperation } from './modules/control-plane/commands';
 import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
+import { legacyBucketPolicy } from './modules/access/policy';
 const ZERO = '0'.repeat(40);
 export interface Domain { fqdn: string; cloud_fqdn?: string; subdomain?: string; ttl: number; owner: string; mode: 'ephemeral' | 'permanent'; expires_at: number | null; manifest_tx_id: string | null; repo?: string; branch?: string }
 function errorResponse(e: unknown): Response { return Response.json({ error: e instanceof Error ? e.message : 'Internal error' }, { status: e instanceof HttpError || e instanceof ControlError ? e.status : 500 }); }
@@ -16,6 +17,8 @@ export class ObjectCoordinator extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS nonce_expiration ON nonces(expires);
       CREATE TABLE IF NOT EXISTS objects (sha TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS object_owners (sha TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(sha, owner));
+      CREATE TABLE IF NOT EXISTS repository_objects (owner TEXT NOT NULL,repo TEXT NOT NULL,sha TEXT NOT NULL,PRIMARY KEY(owner,repo,sha));
+      CREATE TABLE IF NOT EXISTS object_edges (sha TEXT NOT NULL,child TEXT NOT NULL,PRIMARY KEY(sha,child));
       CREATE TABLE IF NOT EXISTS commit_parents (sha TEXT PRIMARY KEY, parents TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS repos (owner TEXT NOT NULL, repo TEXT NOT NULL, PRIMARY KEY(owner, repo));
       CREATE TABLE IF NOT EXISTS deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, project TEXT NOT NULL, branch TEXT NOT NULL, manifest TEXT NOT NULL, created INTEGER NOT NULL);
@@ -109,6 +112,30 @@ export class ObjectCoordinator extends DurableObject<Env> {
       await this.cache.put(`flashns_owner:${owner}`, JSON.stringify({ domains }));
     }
   }
+  private async validateMappings(payload: Record<string, unknown>): Promise<{ parents: Map<string, string[]>; edges: Map<string, string[]> }> {
+    const mappings = payload.objects;
+    requireValue(Array.isArray(mappings) && mappings.length > 0 && mappings.length <= 32, 'Expected 1–32 object mappings');
+    requireValue(!mappings.some((mapping: ObjectMapping | null) => mapping?.backend === 'irys' || mapping?.network === 'irys-devnet') || !!this.env.CONTROL_DB && !!this.env.CONTROL_ENVIRONMENT && this.env.ENABLE_V2_IRYS_WRITE === 'true', 'POLICY_UNCONFIGURED: Native Irys writes require control plane bindings and explicit enablement', 503);
+    const parents = new Map<string, string[]>(), edges = new Map<string, string[]>();
+    for (const m of mappings as ObjectMapping[]) {
+      requireValue(m && SHA1_RE.test(m.git_sha1) && TX_RE.test(m.tx_id) && ['commit', 'tree', 'blob', 'tag'].includes(m.object_type) && Number.isSafeInteger(m.size) && m.size >= 0 && typeof m.chunked === 'boolean' && m.chunked === (m.size > DIRECT_LIMIT), 'Invalid object mapping');
+      requireValue(!m.backend || m.backend === 'irys' && m.network === 'irys-devnet' || m.backend === 'legacy-arweave' && m.network === 'arweave', 'Unsupported object storage backend/network', 422);
+      requireValue(!!m.backend || !m.network, 'Object storage network requires an explicit backend', 422);
+      requireValue(m.backend !== 'irys' && m.network !== 'irys-devnet' || !!this.env.CONTROL_DB && !!this.env.CONTROL_ENVIRONMENT && this.env.ENABLE_V2_IRYS_WRITE === 'true', 'POLICY_UNCONFIGURED: Native Irys writes require control plane bindings and explicit enablement', 503);
+      const data = await verifyObject(m, this.env);
+      if (m.object_type === 'tree') edges.set(m.git_sha1, parseTree(data).filter(entry => entry.mode !== '160000').map(entry => entry.sha));
+      else if (m.object_type === 'commit' || m.object_type === 'tag') {
+        const header = new TextDecoder().decode(data).split('\n\n')[0]!;
+        edges.set(m.git_sha1, [...header.matchAll(/^(?:tree|parent|object) ([0-9a-f]{40})$/gm)].map(match => match[1]!));
+      } else edges.set(m.git_sha1, []);
+      if (m.object_type === 'commit') {
+        const header = new TextDecoder().decode(data).split('\n\n')[0]!;
+        requireValue(/^tree [0-9a-f]{40}$/m.test(header), 'Commit has no valid tree', 422);
+        parents.set(m.git_sha1, header.split('\n').filter(line => /^parent [0-9a-f]{40}$/.test(line)).map(line => line.slice(7)));
+      }
+    }
+    return { parents, edges };
+  }
   async fetch(request: Request): Promise<Response> {
     try {
       const path = new URL(request.url).pathname;
@@ -117,6 +144,26 @@ export class ObjectCoordinator extends DurableObject<Env> {
       if (path === '/legacy-alias-write') return await this.ctx.blockConcurrencyWhile(async () => {
         try {
         const alias = await verifyLegacyAliasOperation(this.env, body.envelope, body.operation_id);
+        if (alias.action === 'objects.register') {
+          requireValue(Object.keys(alias.payload).every(key => key === 'objects'), 'Unknown object registration field');
+          sql.exec('CREATE TABLE IF NOT EXISTS alias_object_receipts(operation_id TEXT PRIMARY KEY,result TEXT NOT NULL)');
+          const prior = sql.exec<{ result: string }>('SELECT result FROM alias_object_receipts WHERE operation_id=?', body.operation_id).toArray()[0];
+          if (prior) return Response.json(JSON.parse(prior.result));
+          const { parents, edges } = await this.validateMappings(alias.payload);
+          await verifyLegacyAliasOperation(this.env, body.envelope, body.operation_id);
+          const receipt = { ok: true, status: 'committed' };
+          this.ctx.storage.transactionSync(() => {
+            for (const mapping of alias.payload.objects as ObjectMapping[]) {
+              sql.exec('INSERT OR IGNORE INTO objects VALUES (?,?)', mapping.git_sha1, JSON.stringify(mapping));
+              sql.exec('INSERT OR IGNORE INTO object_owners VALUES (?,?)', mapping.git_sha1, alias.legacy_owner);
+              sql.exec('INSERT OR IGNORE INTO repository_objects VALUES (?,?,?)', alias.legacy_owner, alias.repo, mapping.git_sha1);
+            }
+            for (const [sha, children] of edges) for (const child of children) sql.exec('INSERT OR IGNORE INTO object_edges VALUES (?,?)', sha, child);
+            for (const [sha, ids] of parents) sql.exec('INSERT OR IGNORE INTO commit_parents VALUES (?,?)', sha, JSON.stringify(ids));
+            sql.exec('INSERT INTO alias_object_receipts VALUES(?,?)', body.operation_id, JSON.stringify(receipt));
+          });
+          return Response.json(receipt);
+        }
         requireValue(alias.action === 'deploy', 'Wrong alias action');
         const p = alias.payload, owner = alias.legacy_owner;
         requireValue(Object.keys(p).every(k => ['project','branch','manifest_tx_id','rollback_id'].includes(k)), 'Unknown deploy field');
@@ -150,6 +197,27 @@ export class ObjectCoordinator extends DurableObject<Env> {
         } catch(error) { return errorResponse(error); }
       });
       if (path === '/object') { const row = sql.exec<{ data: string }>('SELECT data FROM objects WHERE sha = ?', body.sha).toArray()[0]; return Response.json(row ? JSON.parse(row.data) : null); }
+      if (path === '/object-owners') return Response.json(sql.exec<{ owner: string }>('SELECT owner FROM object_owners WHERE sha=?', body.sha).toArray().map(row => row.owner));
+      if (path === '/owned-object') {
+        requireValue(OWNER_RE.test(body.owner) && SHA1_RE.test(body.sha), 'Invalid owner or object hash');
+        const row = sql.exec<{ data: string }>('SELECT o.data FROM objects o JOIN object_owners u ON u.sha=o.sha WHERE u.owner=? AND o.sha=?', body.owner, body.sha).toArray()[0];
+        return Response.json(row ? JSON.parse(row.data) : null);
+      }
+      if (path === '/repo-object') {
+        const row = sql.exec<{ data: string }>('SELECT o.data FROM objects o JOIN repository_objects r ON r.sha=o.sha WHERE r.owner=? AND r.repo=? AND r.sha=?', body.owner, body.repo, body.sha).toArray()[0];
+        return Response.json(row ? JSON.parse(row.data) : null);
+      }
+      if (path === '/repo-closure') {
+        requireValue(Array.isArray(body.roots) && body.roots.length <= 128 && body.roots.every((sha: string) => SHA1_RE.test(sha)), 'Invalid root hashes');
+        const queue = [...body.roots] as string[], seen = new Set<string>();
+        while (queue.length) {
+          const sha = queue.pop()!; if (seen.has(sha)) continue; seen.add(sha);
+          requireValue(seen.size <= 4096, 'Push exceeds repository object verification budget', 422);
+          requireValue(sql.exec('SELECT 1 FROM repository_objects WHERE owner=? AND repo=? AND sha=?', body.owner, body.repo, sha).toArray().length > 0, 'Object is not registered for this repository', 422);
+          queue.push(...sql.exec<{ child: string }>('SELECT child FROM object_edges WHERE sha=?', sha).toArray().map(row => row.child));
+        }
+        return Response.json({ ok: true });
+      }
       if (path === '/object-owner') { const row = sql.exec<{ owner: string }>('SELECT owner FROM object_owners WHERE sha=? ORDER BY rowid LIMIT 1', body.sha).toArray()[0]; return Response.json(row?.owner ?? null); }
       if (path === '/ancestor') {
         requireValue(SHA1_RE.test(body.ancestor) && SHA1_RE.test(body.descendant), 'Invalid ancestry query');
@@ -214,33 +282,21 @@ export class ObjectCoordinator extends DurableObject<Env> {
       const target = path === '/register' ? '/api/v1/bucket/objects/register' : path === '/authorize' ? e.target : `/api/v1${path}`;
       try { await verifyEnvelope(e, action, target); } catch (error) { throw new HttpError(401, (error as Error).message); }
       try { await assertLegacyOwnerAuthorized(this.env, e.owner); } catch (error) { throw new HttpError((error as { status?: number }).status ?? 503, (error as Error).message); }
+      if (path === '/register' || path === '/authorize') requireValue(!(await legacyBucketPolicy(this.env, e.owner, path === '/authorize' ? e.target.split('/')[5] : undefined)).restricted, 'Use authenticated bucket access for this repository', 404);
       requireValue(!sql.exec('SELECT 1 FROM nonces WHERE owner=? AND nonce=? AND expires>=?', e.owner, e.nonce, Math.floor(Date.now() / 1000)).toArray().length, 'Nonce has already been used', 409);
       if (path === '/authorize') { requireValue(e.target.startsWith(`/api/v1/bucket/${e.owner}/`) && e.target.endsWith('/refs'), 'Owner does not match repository', 403); this.ctx.storage.transactionSync(() => this.consume(e)); return Response.json({ owner: e.owner }); }
       const p: any = e.payload;
       if (path === '/register') {
-        requireValue(Array.isArray(p.objects) && p.objects.length > 0 && p.objects.length <= 32, 'Expected 1–32 object mappings');
-        requireValue(!p.objects.some((m: ObjectMapping | null) => m?.backend === 'irys' || m?.network === 'irys-devnet') ||
-          !!this.env.CONTROL_DB && !!this.env.CONTROL_ENVIRONMENT && this.env.ENABLE_V2_IRYS_WRITE === 'true',
-          'POLICY_UNCONFIGURED: Native Irys writes require control plane bindings and explicit enablement', 503);
-        const parents = new Map<string, string[]>();
-        for (const m of p.objects as ObjectMapping[]) {
-          requireValue(!m.backend || m.backend === 'irys' && m.network === 'irys-devnet' || m.backend === 'legacy-arweave' && m.network === 'arweave', 'Unsupported object storage backend/network', 422);
-          requireValue(!!m.backend || !m.network, 'Object storage network requires an explicit backend', 422);
-          requireValue(m && SHA1_RE.test(m.git_sha1) && TX_RE.test(m.tx_id) && ['commit', 'tree', 'blob', 'tag'].includes(m.object_type) && Number.isSafeInteger(m.size) && m.size >= 0 && typeof m.chunked === 'boolean' && m.chunked === (m.size > DIRECT_LIMIT), 'Invalid object mapping');
-          const data = await verifyObject(m, this.env);
-          if (m.object_type === 'commit') {
-            const header = new TextDecoder().decode(data).split('\n\n')[0]!;
-            requireValue(/^tree [0-9a-f]{40}$/m.test(header), 'Commit has no valid tree', 422);
-            parents.set(m.git_sha1, header.split('\n').filter(line => /^parent [0-9a-f]{40}$/.test(line)).map(line => line.slice(7)));
-          }
-        }
+        const { parents, edges } = await this.validateMappings(p);
         await assertLegacyOwnerAuthorized(this.env, e.owner);
+        requireValue(!(await legacyBucketPolicy(this.env, e.owner)).restricted, 'Use authenticated bucket access for this repository', 404);
         this.ctx.storage.transactionSync(() => {
           this.consume(e);
           for (const m of p.objects as ObjectMapping[]) {
             sql.exec('INSERT OR IGNORE INTO objects VALUES (?, ?)', m.git_sha1, JSON.stringify(m));
             sql.exec('INSERT OR IGNORE INTO object_owners VALUES (?, ?)', m.git_sha1, e.owner);
           }
+          for (const [sha, children] of edges) for (const child of children) sql.exec('INSERT OR IGNORE INTO object_edges VALUES (?,?)', sha, child);
           for (const [sha, ids] of parents) sql.exec('INSERT OR IGNORE INTO commit_parents VALUES (?, ?)', sha, JSON.stringify(ids));
         });
         for (const m of p.objects as ObjectMapping[]) {
@@ -336,7 +392,7 @@ export class RepoCoordinator extends DurableObject<Env> {
       requireValue(typeof operationId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(operationId),'Invalid operation ID');
       const requestHash=await sha256(encoder.encode(canonicalize({owner,repo,payload:p})));
       requireValue(OWNER_RE.test(owner) && NAME_RE.test(repo), 'Invalid repository');
-      const authorize=async()=>{if(compatibility)await verifyLegacyAliasOperation(this.env,body.envelope,operationId);else await assertLegacyOwnerAuthorized(this.env,owner);};
+      const authorize=async()=>{if(compatibility)await verifyLegacyAliasOperation(this.env,body.envelope,operationId);else {await assertLegacyOwnerAuthorized(this.env,owner);requireValue(!(await legacyBucketPolicy(this.env,owner,repo)).restricted,'Use authenticated bucket access for this repository',404);}};
       await authorize();
       const prior=await this.ctx.blockConcurrencyWhile(async()=>{try{return await this.receipt(operationId,owner,repo,requestHash);}catch(error){return errorResponse(error);}});
       if(prior)return prior;
@@ -353,6 +409,7 @@ export class RepoCoordinator extends DurableObject<Env> {
           }
         }
       }
+      if (alias && (await legacyBucketPolicy(this.env, owner, repo)).bucketIds.length) await rpc(catalog(this.env), '/repo-closure', { owner, repo, roots: p.updates.map(update => update.new).filter(sha => sha !== ZERO) });
       if (p.head !== undefined) requireValue(validRef(p.head) && p.head.startsWith('refs/heads/'), 'Invalid symbolic HEAD');
       return await this.ctx.blockConcurrencyWhile(async () => {
         try {

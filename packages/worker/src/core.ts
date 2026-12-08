@@ -1,7 +1,7 @@
-import { GATEWAY, TX_RE, DIRECT_LIMIT, reconstruct, encoder, hex, type ObjectMapping, type PathManifest, SHA1_RE, parseTree } from '@permahub/shared';
+import { GATEWAY, TX_RE, DIRECT_LIMIT, reconstruct, encoder, hex, type ObjectMapping, type PathManifest, SHA1_RE, OWNER_RE, parseTree } from '@permahub/shared';
 import type { StorageRenewalPort, TrustedObservationPort } from './modules/products/reconciliation';
 import type { OutboxEvent } from './modules/control-plane/delivery';
-export interface Env { STORAGE_RENEWAL?: StorageRenewalPort; AKASH_OBSERVATION_ADAPTER?: TrustedObservationPort; RENEWAL_PUBLISHER_URL?: string; RENEWAL_PUBLISHER_TOKEN?: string; OUTBOX_EVENTS?: { send(event: OutboxEvent): Promise<void> }; WORKLOAD_CREDENTIALS?: { revoke(input: { accountId: string; workloadId: string; generation: number }): Promise<void> }; ENABLE_V2_IRYS_WRITE?: string; PERMAHUB_ENV?: string; ALLOW_LEGACY_FALLBACK?: string; IRYS_DEVNET_GATEWAY?: string; IRYS_DEVNET_URL?: string; IRYS_DEVNET_API_KEY?: string; RECOVERY_ADMIN_PUBLIC_KEY?: string; CONTROL_DB?: D1Database; CONTROL_ENVIRONMENT?: 'local' | 'sandbox' | 'production'; PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
+export interface Env { WORKOS_CLIENT_ID?: string; WORKOS_API_KEY?: string; WORKOS_REDIRECT_URI?: string; AUTH_WEB_ORIGIN?: string; STORAGE_RENEWAL?: StorageRenewalPort; AKASH_OBSERVATION_ADAPTER?: TrustedObservationPort; RENEWAL_PUBLISHER_URL?: string; RENEWAL_PUBLISHER_TOKEN?: string; OUTBOX_EVENTS?: { send(event: OutboxEvent): Promise<void> }; WORKLOAD_CREDENTIALS?: { revoke(input: { accountId: string; workloadId: string; generation: number }): Promise<void> }; ENABLE_V2_IRYS_WRITE?: string; PERMAHUB_ENV?: string; ALLOW_LEGACY_FALLBACK?: string; IRYS_DEVNET_GATEWAY?: string; IRYS_DEVNET_URL?: string; IRYS_DEVNET_API_KEY?: string; RECOVERY_ADMIN_PUBLIC_KEY?: string; CONTROL_DB?: D1Database; CONTROL_ENVIRONMENT?: 'local' | 'sandbox' | 'production'; PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
 export class DurableKV {
   private queues = new Map<string, Promise<void>>();
   constructor(private ctx: DurableObjectState, private env: Env) { ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS kv_writes (key TEXT PRIMARY KEY, written INTEGER NOT NULL)'); }
@@ -99,7 +99,12 @@ export async function objectOwner(env: Env, sha: string): Promise<string | null>
   return rpc(catalog(env), '/object-owner', { sha });
 }
 export async function accountForLegacyOwner(db: D1DatabaseSession, owner: string): Promise<string | null> {
-  const row = await db.prepare('SELECT account_id FROM legacy_owners WHERE owner=?').bind(owner).first<{ account_id: string }>();
+  if (!OWNER_RE.test(owner)) return null;
+  // Canonical legacy bindings take precedence. Revoked keys still own historical
+  // content for billing; this lookup does not authorize new writes.
+  const row = await db.prepare(
+    'SELECT COALESCE((SELECT account_id FROM legacy_owners WHERE owner=?),(SELECT account_id FROM account_keys WHERE public_key=?)) AS account_id',
+  ).bind(owner, owner.slice(8)).first<{ account_id: string | null }>();
   return row?.account_id ?? null;
 }
 export function validatePathManifest(value: unknown): PathManifest {

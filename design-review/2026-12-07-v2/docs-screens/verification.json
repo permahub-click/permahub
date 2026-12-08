@@ -1,0 +1,36 @@
+{
+  "at": "2026-12-07T10:42:12.197Z",
+  "target": "http://127.0.0.1:14322",
+  "kind": "Built application screenshots; browser E2E runs separately with bun run test:docs.",
+  "images": [
+    {
+      "name": "docs-desktop",
+      "path": "/docs/",
+      "width": 1440,
+      "theme": "light",
+      "documentWidth": 1440
+    },
+    {
+      "name": "quickstart-desktop",
+      "path": "/docs/quickstart/",
+      "width": 1440,
+      "theme": "light",
+      "documentWidth": 1440
+    },
+    {
+      "name": "docs-mobile",
+      "path": "/docs/",
+      "width": 390,
+      "theme": "light",
+      "documentWidth": 390
+    },
+    {
+      "name": "quickstart-dark-320",
+      "path": "/docs/quickstart/",
+      "width": 320,
+      "theme": "dark",
+      "documentWidth": 320
+    }
+  ],
+  "pageErrors": []
+}

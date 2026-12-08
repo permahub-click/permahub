@@ -1,0 +1,17 @@
+---
+// Small docs symbols share the existing product icon vocabulary without importing app-shell CSS.
+interface Props { name: string }
+const paths: Record<string, string> = {
+  search: 'M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15 M16 16l5 5',
+  arrow: 'M5 12h14 M13 6l6 6-6 6',
+  chevron: 'M9 5l7 7-7 7',
+  menu: 'M4 6h16 M4 12h16 M4 18h16',
+  close: 'M6 6l12 12 M6 18L18 6',
+  book: 'M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3z M12 6v16',
+  bucket: 'M4 7h16l-2 13H6L4 7z M4 7c0-2 16-2 16 0 M9 3h6',
+  site: 'M3 4h18v16H3z M3 9h18 M7 6.5h.01 M10 6.5h.01',
+  fullstack: 'M3 7l9-5 9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+  appforge: 'M6 3h12v6H6z M6 15h12v6H6z M12 9v6 M3 6h3 M18 6h3 M3 18h3 M18 18h3',
+};
+---
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[Astro.props.name] || paths.book} /></svg>

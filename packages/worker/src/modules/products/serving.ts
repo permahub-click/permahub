@@ -1,4 +1,5 @@
-import type { Env } from '../../core';
+import { HttpError, type Env } from '../../core';
+import { liveResourcePredicate } from '../access/policy';
 import { resolveSiteActiveGeneration } from './domain';
 
 export interface ResolvedSiteAsset {
@@ -26,12 +27,14 @@ export async function resolveSiteByHost(env: Env, hostname: string): Promise<Sit
   const fqdn = hostname.toLowerCase().replace(/\.$/, '');
   if (['permahub.click', 'www.permahub.click', 'api.permahub.click', 'dashboard.permahub.click'].includes(fqdn))
     return null;
-  return env.CONTROL_DB.withSession('first-primary')
+  const route = await env.CONTROL_DB.withSession('first-primary')
     .prepare(
-      "SELECT site_id,account_id,active_release_id FROM site_channels WHERE fqdn=? AND route_state='active' LIMIT 1",
+      `SELECT site_id,account_id,active_release_id,${liveResourcePredicate('site_id')} AS live FROM site_channels WHERE fqdn=? AND route_state='active' LIMIT 1`,
     )
     .bind(fqdn)
-    .first<SiteHostRoute>();
+    .first<SiteHostRoute & { live: number }>();
+  if (route && !route.live) throw new HttpError(410, 'Workspace is deleted');
+  return route;
 }
 
 /** Resolve the immutable release and its verified D1 asset list for a site. */
@@ -44,7 +47,9 @@ export async function resolveActiveGeneration(
   if (!env.CONTROL_DB) return null;
   const db = env.CONTROL_DB.withSession('first-primary');
   const release = await db
-    .prepare('SELECT id FROM site_releases WHERE id=? AND site_id=? AND account_id=?')
+    .prepare(
+      `SELECT id FROM site_releases WHERE id=? AND site_id=? AND account_id=? AND ${liveResourcePredicate('site_id')}`,
+    )
     .bind(releaseId, siteId, accountId)
     .first<{ id: string }>();
   if (!release) return null;

@@ -3,7 +3,9 @@ import { bodyLimit } from 'hono/body-limit';
 import { ContractError, opaqueId, type CommandResult } from '@permahub/shared/contracts/v2';
 import { BuildError, buildPolicySchema, createBuildClient, hashJSON } from '@permahub/builds';
 import type { Env } from '../../core';
+import { attachProjectAuthority, projectPermission } from '../access/policy';
 import {
+  resourceAccount,
   authenticateRequest,
   authorizationGuard,
   ControlError,
@@ -97,6 +99,17 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
       const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, action);
       const id = c.req.param('id');
       if (id) opaqueId(id, 'path.id');
+      const payload = ctx.envelope.payload as Record<string, unknown>;
+      const projectId = id
+        ? (
+            await ctx.db
+              .prepare('SELECT project_id FROM source_builds WHERE id=?')
+              .bind(id)
+              .first<{ project_id: string }>()
+          )?.project_id
+        : payload.project_id;
+      if (typeof projectId !== 'string') throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Project not found');
+      await attachProjectAuthority(ctx, projectId);
       const result = await handler(ctx, id ?? '');
       const bookmark = ctx.db.getBookmark();
       if (bookmark) c.header('X-D1-Bookmark', bookmark);
@@ -127,8 +140,9 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
           throw new ContractError('payload.cursor', 'Invalid list cursor');
         }
       }
-      const conditions = ['account_id=?', 'id>?'];
-      const values: (string | number)[] = [ctx.envelope.account_id, cursor];
+      const permission = projectPermission(`${spec.table}.project_id`, ctx.envelope.account_id);
+      const conditions = [permission.predicate, 'id>?'];
+      const values = [...permission.values, cursor];
       if (p.project_id) {
         conditions.push('project_id=?');
         values.push(p.project_id);
@@ -175,12 +189,20 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
     const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, 'builds.logs.query');
     const buildId = opaqueId(c.req.param('id'), 'path.id');
     const p = C.logsQuery(ctx.envelope.payload);
+    const projectId = (
+      await ctx.db
+        .prepare('SELECT project_id FROM source_builds WHERE id=?')
+        .bind(buildId)
+        .first<{ project_id: string }>()
+    )?.project_id;
+    if (!projectId) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Build not found');
+    await attachProjectAuthority(ctx, projectId, 'read');
     const results = await executePrivateQuery<{ id: string }>(ctx, [
-      ctx.db.prepare('SELECT id FROM source_builds WHERE id=? AND account_id=?').bind(buildId, ctx.envelope.account_id),
+      ctx.db.prepare('SELECT id FROM source_builds WHERE id=? AND account_id=?').bind(buildId, resourceAccount(ctx)),
     ]);
     if (!results[0]!.results.length) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Build not found');
     assertPipelineConfigured(ports.pipeline);
-    const stored = await loadBuild(ctx.db, buildId, ctx.envelope.account_id);
+    const stored = await loadBuild(ctx.db, buildId, resourceAccount(ctx));
     const buildCreatedAt = Date.parse(stored.request.created_at);
     const maxRetentionAt = buildCreatedAt + 7 * 86400_000;
     if (Date.now() > maxRetentionAt)
@@ -211,7 +233,11 @@ export function createBuildsRouter(ports: BuildsPorts = {}) {
     if (principal.auth_version !== ctx.authVersion)
       throw new ControlError('FORBIDDEN', 403, 'Authorization changed during log read');
     try {
-      await ctx.db.batch([sqlGuard(ctx, crypto.randomUUID(), authorizationGuard(ctx))]);
+      await ctx.db.batch(
+        [authorizationGuard(ctx), ...(ctx.accessGuards ?? [])].map((guard) =>
+          sqlGuard(ctx, crypto.randomUUID(), guard),
+        ),
+      );
     } catch {
       throw new ControlError('FORBIDDEN', 403, 'Authorization changed during log read');
     }

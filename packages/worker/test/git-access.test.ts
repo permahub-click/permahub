@@ -1,0 +1,121 @@
+import { env, SELF, fetchMock, runInDurableObject } from 'cloudflare:test';
+import { Buffer } from 'node:buffer';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { base64url, digest, encoder, fromBase64, gitSha, hex, privateKey, type KeyFile, type ObjectMapping } from '@permahub/shared';
+import { signV2Envelope } from '@permahub/shared/contracts/v2';
+import { catalog, repoStub, type Env } from '../src/core';
+
+const db = env.CONTROL_DB;
+const runtime = env as unknown as Env;
+const now = () => Math.floor(Date.now() / 1000);
+const account = (key: KeyFile) => `acct_${key.public_key}`;
+const owner = (key: KeyFile) => `ed25519:${key.public_key}`;
+interface FixtureObject { mapping: ObjectMapping; data: Uint8Array }
+
+async function identity(seed: string): Promise<KeyFile> {
+  const seedHex = seed.repeat(32);
+  const jwk = await crypto.subtle.exportKey('jwk', await privateKey(seedHex));
+  const key: KeyFile = { version: 1, algorithm: 'ed25519', private_key: seedHex, public_key: hex(fromBase64(jwk.x!)) };
+  await db.batch([
+    db.prepare("INSERT INTO accounts VALUES(?,'active',1,?)").bind(account(key), now()),
+    db.prepare("INSERT INTO account_keys(id,account_id,public_key,role,status,created_at) VALUES(?,?,?,'owner','active',?)").bind(`key_${key.public_key}`, account(key), key.public_key, now()),
+    db.prepare('INSERT INTO legacy_owners VALUES(?,?,2)').bind(owner(key), account(key)),
+  ]);
+  return key;
+}
+async function repository(key: KeyFile, name: string, visibility = 'private') {
+  const workspace = `workspace-${name}`, project = `project-${name}`, bucket = `bucket-${name}`;
+  await db.batch([
+    db.prepare("INSERT INTO workspaces VALUES(?,?,'Git fixture','active',1,?)").bind(workspace, account(key), now()),
+    db.prepare("INSERT INTO projects VALUES(?,?,?,?,'bucket','active',1,?)").bind(project, account(key), workspace, project, now()),
+    db.prepare("INSERT INTO product_resources VALUES(?,?,?,'bucket',?,1,?)").bind(bucket, account(key), project, bucket, now()),
+    db.prepare("INSERT INTO bucket_repositories VALUES(?,?,?,?,?,'main','legacy-do',1,?)").bind(`repo-${name}`, account(key), bucket, name, visibility, now()),
+  ]);
+  return { workspace, bucket };
+}
+async function fixtureObject(type: ObjectMapping['object_type'], data: Uint8Array): Promise<FixtureObject> {
+  return { data, mapping: { git_sha1: await gitSha(type, data), tx_id: base64url(await digest('SHA-256', data)), object_type: type, size: data.length, chunked: false } };
+}
+async function graph(label: string) {
+  const blob = await fixtureObject('blob', encoder.encode(label));
+  const tree = await fixtureObject('tree', new Uint8Array([...encoder.encode('100644 file.txt\0'), ...Buffer.from(blob.mapping.git_sha1, 'hex')]));
+  const commit = await fixtureObject('commit', encoder.encode(`tree ${tree.mapping.git_sha1}\n\n${label}\n`));
+  return { blob, tree, commit, objects: [commit, tree, blob] };
+}
+async function historicalObjects(key: KeyFile, objects: FixtureObject[]) {
+  await runInDurableObject(catalog(runtime), async (_instance, state) => {
+    for (const { mapping } of objects) {
+      state.storage.sql.exec('INSERT OR IGNORE INTO objects VALUES(?,?)', mapping.git_sha1, JSON.stringify(mapping));
+      state.storage.sql.exec('INSERT OR IGNORE INTO object_owners VALUES(?,?)', mapping.git_sha1, owner(key));
+    }
+    // Deliberately omit repository_objects/object_edges: this is the old schema's data.
+  });
+  for (const { mapping, data } of objects) {
+    fetchMock.get('https://turbo-gateway.com').intercept({ path: `/${mapping.tx_id}`, method: 'GET' }).reply(200, Buffer.from(data)).persist();
+  }
+}
+async function refs(key: KeyFile, name: string, sha: string) {
+  await runInDurableObject(repoStub(runtime, owner(key), name), async (_instance, state) => {
+    state.storage.sql.exec("INSERT INTO refs VALUES('refs/heads/main',?)", sha);
+  });
+}
+async function signedRead(key: KeyFile, bucket: string, repo: string, sha: string) {
+  const path = `/api/v2/bucket/${bucket}/git/read`;
+  const envelope = await signV2Envelope(key, { path, action: 'bucket.git.read', environment: 'local', account_id: account(key), key_id: `key_${key.public_key}` }, { repo, kind: 'object', sha });
+  return SELF.fetch(`https://api.permahub.click${path}`, { method: 'POST', body: JSON.stringify(envelope) });
+}
+
+beforeEach(() => { fetchMock.activate(); fetchMock.disableNetConnect(); });
+afterEach(() => { fetchMock.deactivate(); });
+
+describe('Git access across legacy data and mixed visibility', () => {
+  it('lets an authorized viewer read historical objects, but rejects unreachable and foreign-owner hashes', async () => {
+    const a = await identity('d1'), viewer = await identity('d2'), other = await identity('d3');
+    const repo = await repository(a, 'historical');
+    await db.prepare("INSERT INTO access_members(scope,resource_id,account_id,role,role_since,version) VALUES('workspace',?,?,'viewer',?,1)").bind(repo.workspace, account(viewer), now()).run();
+    const content = await graph('historical private bytes');
+    const orphan = await fixtureObject('blob', encoder.encode('unreachable bytes'));
+    await historicalObjects(a, [...content.objects, orphan]);
+    await refs(a, 'historical', content.commit.mapping.git_sha1);
+    const response = await signedRead(viewer, repo.bucket, 'historical', content.blob.mapping.git_sha1);
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({ mapping: content.blob.mapping, content_base64: base64url(content.blob.data) });
+    expect((await signedRead(viewer, repo.bucket, 'historical', orphan.mapping.git_sha1)).status).toBe(404);
+    expect((await signedRead(other, repo.bucket, 'historical', content.blob.mapping.git_sha1)).status).toBe(404);
+
+    const foreign = await fixtureObject('blob', encoder.encode('another owner private bytes'));
+    await historicalObjects(other, [foreign]);
+    // Even a reference naming another owner's object cannot bootstrap ownership.
+    await runInDurableObject(repoStub(runtime, owner(a), 'historical'), async (_instance, state) => {
+      state.storage.sql.exec('UPDATE refs SET sha=?', foreign.mapping.git_sha1);
+    });
+    expect((await signedRead(viewer, repo.bucket, 'historical', foreign.mapping.git_sha1)).status).toBe(404);
+  });
+
+  it.each(['private', 'deleted'])('serves a public repository despite a %s sibling without releasing sibling objects', async (state) => {
+    const a = await identity('d4');
+    const publicRepo = await repository(a, 'public', 'public');
+    const sibling = await repository(a, 'sibling', state === 'private' ? 'private' : 'public');
+    const visible = await graph('public repository bytes'), hidden = await graph('sibling repository bytes');
+    await historicalObjects(a, [...visible.objects, ...hidden.objects]);
+    await refs(a, 'public', visible.commit.mapping.git_sha1);
+    await refs(a, 'sibling', hidden.commit.mapping.git_sha1);
+    if (state === 'deleted') {
+      await db.prepare("INSERT INTO resource_deletions(kind,resource_id,deletion_id,deleted_at,restore_until,deleted_by,restore_owner,status,version) VALUES('bucket',?,'deletion',?,?,?,?,'deleted',1)").bind(sibling.bucket, now(), now() + 86400, account(a), account(a)).run();
+    }
+    expect((await SELF.fetch(`https://api.permahub.click/api/v1/bucket/${owner(a)}/public/refs`)).status).toBe(200);
+    const url = (sha: string) => `https://api.permahub.click/api/v1/bucket/objects/${sha}`;
+    for (const object of visible.objects) {
+      const response = await SELF.fetch(url(object.mapping.git_sha1));
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(object.data);
+    }
+    expect((await SELF.fetch(url(hidden.blob.mapping.git_sha1))).status).toBe(404);
+    const lookup = await SELF.fetch('https://api.permahub.click/api/v1/bucket/objects/lookup', { method: 'POST', body: JSON.stringify({ shas: [visible.blob.mapping.git_sha1] }) });
+    expect(lookup.status).toBe(200);
+    expect(await lookup.json()).toMatchObject({ objects: { [visible.blob.mapping.git_sha1]: visible.blob.mapping } });
+    // Removing the last public path also removes anonymous object access.
+    await db.prepare("UPDATE bucket_repositories SET visibility='private' WHERE bucket_id=?").bind(publicRepo.bucket).run();
+    expect((await SELF.fetch(url(visible.blob.mapping.git_sha1))).status).toBe(404);
+  });
+});

@@ -9,6 +9,8 @@ import {
 } from '@permahub/shared/contracts/v2';
 import { ControlError, changedOne, executeDomainCommand, type ControlContext, type SqlGuard } from './commands';
 import type { Env } from '../../core';
+import { workspacePermission, policyGuard } from '../access/policy';
+import { resourceAccount } from './commands';
 import { projectCountQuota, workspaceCountQuota } from '../products/quota';
 export async function claimAccount(ctx: ControlContext) {
   const e = ctx.envelope,
@@ -76,6 +78,17 @@ export async function createWorkspace(ctx: ControlContext) {
 export async function createProject(ctx: ControlContext) {
   const p = createProjectPayload(ctx.envelope.payload),
     e = ctx.envelope;
+  const permission = workspacePermission('?', e.account_id, 'write');
+  const authority = await ctx.db
+    .prepare(`SELECT account_id FROM workspaces WHERE id=? AND ${permission.predicate}`)
+    .bind(p.workspace_id, p.workspace_id, ...permission.values)
+    .first<{ account_id: string }>();
+  if (!authority) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Workspace not found or permission denied');
+  ctx.authorityAccountId = authority.account_id;
+  ctx.accessGuards = [
+    ...(ctx.accessGuards ?? []),
+    policyGuard('workspace-access', permission.predicate, [p.workspace_id, ...permission.values]),
+  ];
   return executeDomainCommand(ctx, p, (commandId) => {
     const id = crypto.randomUUID();
     return {
@@ -86,7 +99,7 @@ export async function createProject(ctx: ControlContext) {
         {
           name: 'workspace-owner',
           predicate: "EXISTS(SELECT 1 FROM workspaces WHERE account_id=? AND id=? AND status='active')",
-          values: [e.account_id, p.workspace_id],
+          values: [resourceAccount(ctx), p.workspace_id],
           code: 'RESOURCE_NOT_FOUND',
           status: 404,
           message: 'Workspace not found',
@@ -94,7 +107,7 @@ export async function createProject(ctx: ControlContext) {
         {
           name: 'workspace-version',
           predicate: 'EXISTS(SELECT 1 FROM workspaces WHERE account_id=? AND id=? AND version=?)',
-          values: [e.account_id, p.workspace_id, p.expected_version],
+          values: [resourceAccount(ctx), p.workspace_id, p.expected_version],
           code: 'VERSION_CONFLICT',
           status: 409,
           message: 'Workspace version changed',
@@ -103,11 +116,11 @@ export async function createProject(ctx: ControlContext) {
       statements: [
         ctx.db
           .prepare('UPDATE workspaces SET version=version+1 WHERE account_id=? AND id=? AND version=?')
-          .bind(e.account_id, p.workspace_id, p.expected_version),
+          .bind(resourceAccount(ctx), p.workspace_id, p.expected_version),
         changedOne(ctx, commandId, 'workspace-cas'),
         ctx.db
           .prepare("INSERT INTO projects VALUES(?,?,?,?,?,'active',1,?)")
-          .bind(id, e.account_id, p.workspace_id, p.slug, p.kind, Math.floor(Date.now() / 1000)),
+          .bind(id, resourceAccount(ctx), p.workspace_id, p.slug, p.kind, Math.floor(Date.now() / 1000)),
       ],
     };
   });

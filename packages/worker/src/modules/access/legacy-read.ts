@@ -1,0 +1,172 @@
+import { Hono } from 'hono';
+import { base64url, decoder, parseTree, SHA1_RE, type ObjectMapping } from '@permahub/shared';
+import { ContractError, enumeration, opaqueId, optional, strictObject, text } from '@permahub/shared/contracts/v2';
+import { HttpError, catalog, repoStub, rpc, verifyObject, type Env } from '../../core';
+import {
+  authenticateRequest,
+  ControlError,
+  currentPrincipal,
+  executePrivateQuery,
+  resourceAccount,
+} from '../control-plane/commands';
+import { attachResourceAuthority, legacyBucketPolicy, liveResourcePredicate, resourcePermission } from './policy';
+import { consumeEgress } from '../products/quota';
+
+const readPayload = strictObject({
+  repo: text(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/, 100),
+  kind: enumeration(['refs', 'object'] as const),
+  sha: optional(text(SHA1_RE, 40)),
+});
+export interface GitReadPorts {
+  readObject?: (env: Env, sha: string) => Promise<{ mapping: ObjectMapping; data: Uint8Array }>;
+  readRefs?: (env: Env, owner: string, repo: string) => Promise<{ refs: Record<string, string>; head: string }>;
+}
+/** Content-addressed objects need a repository reachability check as well as bucket ACL.
+ * A member of one bucket must not read an arbitrary hash from another private bucket. */
+export async function reachableGitObject(
+  target: string,
+  refs: Record<string, string>,
+  read: (sha: string) => Promise<{ mapping: ObjectMapping; data: Uint8Array }>,
+): Promise<{ mapping: ObjectMapping; data: Uint8Array }> {
+  const queue = Object.values(refs),
+    seen = new Set<string>();
+  let transferred = 0;
+  while (queue.length) {
+    const sha = queue.pop()!;
+    if (seen.has(sha) || !SHA1_RE.test(sha)) continue;
+    seen.add(sha);
+    if (seen.size > 4096)
+      throw new ControlError('QUOTA_EXCEEDED', 429, 'Repository read exceeds the bounded reachability budget');
+    const result = await read(sha);
+    transferred += result.data.length;
+    if (transferred > 64 * 1024 * 1024)
+      throw new ControlError('QUOTA_EXCEEDED', 429, 'Repository read exceeds the content budget');
+    if (sha === target) return result;
+    if (result.mapping.object_type === 'tree') {
+      for (const entry of parseTree(result.data)) if (entry.mode !== '160000') queue.push(entry.sha);
+    } else if (result.mapping.object_type === 'commit' || result.mapping.object_type === 'tag') {
+      const headers = decoder.decode(result.data).split('\n\n', 1)[0]!;
+      for (const match of headers.matchAll(/^(?:tree|parent|object) ([0-9a-f]{40})$/gm)) queue.push(match[1]!);
+    }
+  }
+  throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Object is not reachable from this repository');
+}
+// Before repository_objects existed, registration recorded only the canonical
+// uploader. This lookup is private to a traversal from authorized current refs;
+// possession of an arbitrary hash never authorizes returning it to a caller.
+async function readRepositoryObject(env: Env, owner: string, repo: string, sha: string) {
+  const mapping = ((await rpc(catalog(env), '/repo-object', { owner, repo, sha })) ??
+    (await rpc(catalog(env), '/owned-object', { owner, sha }))) as ObjectMapping | null;
+  if (!mapping) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Object is not registered for this owner');
+  return { mapping, data: await verifyObject(mapping, env) };
+}
+
+/** A private sibling must not hide objects reachable from a live public repo.
+ * Unscoped legacy reads remain closed unless a public graph proves access. */
+export async function requirePublicGitObject(env: Env, sha: string): Promise<void> {
+  const uploaders = (await rpc(catalog(env), '/object-owners', { sha })) as string[];
+  if (!uploaders.length) return; // Object lookup still needs to report missing hashes.
+  for (const owner of uploaders) {
+    const policy = await legacyBucketPolicy(env, owner);
+    if (!policy.restricted) return;
+    if (!env.CONTROL_DB || !policy.accountId) continue;
+    const repositories = await env.CONTROL_DB.withSession('first-primary')
+      .prepare(
+        `SELECT DISTINCT r.name FROM bucket_repositories r WHERE r.account_id=? AND r.visibility='public' AND ${liveResourcePredicate('r.bucket_id')} ORDER BY r.name LIMIT 128`,
+      )
+      .bind(policy.accountId)
+      .all<{ name: string }>();
+    for (const { name } of repositories.results) {
+      const snapshot = (await rpc(repoStub(env, owner, name), '/refs')) as { refs: Record<string, string> };
+      try {
+        await reachableGitObject(sha, snapshot.refs, (id) => readRepositoryObject(env, owner, name, id));
+      } catch (error) {
+        if (error instanceof ControlError && error.code === 'RESOURCE_NOT_FOUND') continue;
+        throw error;
+      }
+      if (!(await legacyBucketPolicy(env, owner, name)).restricted) return;
+    }
+  }
+  throw new HttpError(404, 'Repository requires authenticated bucket access');
+}
+
+export function createBucketDataRouter(ports: GitReadPorts = {}) {
+  const router = new Hono<{ Bindings: Env }>();
+  router.onError((error, c) => {
+    const status =
+      error instanceof ControlError || error instanceof HttpError
+        ? error.status
+        : error instanceof ContractError || error instanceof SyntaxError
+          ? 400
+          : 500;
+    return c.json(
+      {
+        error: {
+          code:
+            error instanceof ControlError
+              ? error.code
+              : status === 400
+                ? 'INVALID_ARGUMENT'
+                : status === 500
+                  ? 'INTERNAL_ERROR'
+                  : 'RESOURCE_NOT_FOUND',
+          message: status === 500 ? 'Repository read failed' : error.message,
+          retryable: false,
+          request_id: crypto.randomUUID(),
+        },
+      },
+      status as 400,
+    );
+  });
+  router.post('/bucket/:id/git/read', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (new URL(c.req.url).search) throw new ContractError('path');
+    const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, 'bucket.git.read');
+    const id = opaqueId(c.req.param('id')),
+      payload = readPayload(ctx.envelope.payload);
+    if ((payload.kind === 'object' && !payload.sha) || (payload.kind === 'refs' && payload.sha))
+      throw new ContractError('payload.sha');
+    await attachResourceAuthority(ctx, id, 'read');
+    const result = await executePrivateQuery<{ owner: string }>(ctx, [
+      ctx.db
+        .prepare(
+          'SELECT l.owner FROM bucket_repositories r JOIN legacy_owners l ON l.account_id=r.account_id WHERE r.bucket_id=? AND r.name=? AND r.account_id=?',
+        )
+        .bind(id, payload.repo, resourceAccount(ctx)),
+    ]);
+    const owner = result[0]?.results[0]?.owner;
+    if (!owner) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Repository not found');
+    const snapshot = ports.readRefs
+      ? await ports.readRefs(c.env, owner, payload.repo)
+      : ((await rpc(repoStub(c.env, owner, payload.repo), '/refs')) as { refs: Record<string, string>; head: string });
+    const read = async (sha: string) => {
+      if (ports.readObject) return ports.readObject(c.env, sha);
+      return readRepositoryObject(c.env, owner, payload.repo, sha);
+    };
+    const response =
+      payload.kind === 'refs'
+        ? snapshot
+        : await reachableGitObject(payload.sha!, snapshot.refs, read).then((value) => ({
+            mapping: value.mapping,
+            content_base64: base64url(value.data),
+          }));
+    // External DO/gateway reads cannot share the D1 transaction. Recheck authority
+    // before releasing their result, and never project private results into KV/cache.
+    await currentPrincipal(ctx.db, ctx.envelope);
+    const permission = resourcePermission('?', ctx.envelope.account_id, 'read');
+    const allowed = await ctx.db
+      .prepare(`SELECT 1 WHERE ${permission.predicate}`)
+      .bind(id, ...permission.values)
+      .first();
+    if (!allowed) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Repository access changed');
+    const charge = await consumeEgress(
+      ctx.db,
+      resourceAccount(ctx),
+      new TextEncoder().encode(JSON.stringify(response)).byteLength,
+    );
+    if (!charge.allowed) throw new ControlError('QUOTA_EXCEEDED', 429, 'Account egress quota exceeded');
+    return c.json(response);
+  });
+  return router;
+}
+export const bucketDataRouter = createBucketDataRouter();

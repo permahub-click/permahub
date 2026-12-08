@@ -1,0 +1,96 @@
+---
+import { getCollection, render } from 'astro:content';
+import { docLabel, docUrl, plainText, sortDocs, type DocEntry } from '../../lib/docs';
+import DocsNavigation from './DocsNavigation.astro';
+import DocsIcon from './DocsIcon.astro';
+import '../../styles/docs.css';
+interface Props { entry: DocEntry }
+const { entry } = Astro.props;
+const entries = sortDocs(await getCollection('docs'));
+const { Content, headings } = await render(entry);
+const currentIndex = entries.findIndex(page => page.id === entry.id);
+const previous = entries[currentIndex - 1];
+const next = entries[currentIndex + 1];
+const home = entry.id === 'overview';
+const siteUrl = import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.click';
+const dashboardUrl = (import.meta.env.PUBLIC_PERMAHUB_DASHBOARD_URL || 'https://dashboard.permahub.click').replace(/\/+$/, '');
+const title = `${home ? 'Documentation' : entry.data.title} · Permahub`;
+const canonical = new URL(docUrl(entry.id), siteUrl).href;
+const index = entries.map(page => ({ title: docLabel(page), section: page.data.section, description: page.data.description, href: docUrl(page.id), text: plainText(page.body || '') }));
+const legacyLinks = entries.filter(page => page.data.legacyAnchor && page.id !== 'overview').map(page => ({ anchor: page.data.legacyAnchor, href: docUrl(page.id), title: docLabel(page) }));
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f7f9f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101211" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content={entry.data.description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%23d2ef9b'/%3E%3Ctext x='9' y='33' font-family='monospace' font-size='29' fill='%23182112'%3Ep/%3C/text%3E%3C/svg%3E" />
+    <meta property="og:type" content="article" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={entry.data.description} />
+    <meta property="og:url" content={canonical} />
+    <title>{title}</title>
+    <script is:inline>
+      try { const theme = localStorage.getItem('permahub-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch { /* System theme remains available. */ }
+    </script>
+  </head>
+  <body class="docs" data-docs-page={entry.id}>
+    <a class="docs-skip" href="#main">Skip to content</a>
+    <header class="docs-header">
+      <a class="docs-brand" href="/" aria-label="Permahub home"><span class="docs-brand-mark" aria-hidden="true">p/</span>permahub.</a>
+      <a class="docs-header-label" href="/docs/" aria-current={home ? 'page' : undefined}>Docs</a>
+      <button class="docs-search-trigger" data-open-search hidden aria-label="Search documentation" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog" aria-controls="docs-search"><DocsIcon name="search" /><span>Search documentation…</span><kbd>Ctrl K</kbd></button>
+      <div class="docs-header-actions">
+        <a class="docs-github" href="https://github.com/permahub-click/permahub">GitHub <span aria-hidden="true">↗</span></a>
+        <label class="docs-theme" hidden><span class="docs-sr-only">Color theme</span><select id="docs-theme" aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <a class="docs-button docs-primary" href={`${dashboardUrl}/overview`}>Open workspace <DocsIcon name="arrow" /></a>
+      </div>
+    </header>
+    <div class="docs-mobile-bar">
+      <button class="docs-button docs-quiet" data-open-navigation hidden aria-haspopup="dialog" aria-controls="docs-navigation-dialog"><DocsIcon name="menu" />Menu</button>
+      <span>{docLabel(entry)}</span>
+    </div>
+    <div class="docs-shell">
+      <aside class="docs-sidebar"><DocsNavigation entries={entries} current={entry.id} /></aside>
+      <main id="main" class="docs-main" tabindex="-1">
+        <nav class="docs-breadcrumb" aria-label="Breadcrumb"><a href="/docs/">Documentation</a><DocsIcon name="chevron" /><span>{entry.data.section}</span></nav>
+        {home && legacyLinks.flatMap(link => [link.anchor, `${link.anchor}-title`].map(anchor => <div class="docs-legacy-target" id={anchor}><p>This guide has moved to its own page. <a href={link.href}>Continue to {link.title} <span aria-hidden="true">→</span></a></p></div>))}
+        <article id={entry.data.legacyAnchor || 'article'} class:list={['docs-article', { 'docs-introduction': home }]}>
+          <header class="docs-article-header">
+            <p class="docs-eyebrow">{home ? 'DOCUMENTATION' : entry.data.section.toUpperCase()}</p>
+            <h1 id={`${entry.data.legacyAnchor || entry.id}-title`}>{entry.data.title}</h1>
+            <p class="docs-lede">{entry.data.description}</p>
+            {home && <div class="docs-hero-actions"><a class="docs-button docs-ink" href="/docs/quickstart/">Start the quickstart <DocsIcon name="arrow" /></a><a class="docs-button" href="/docs/workspace/">Connect your workspace</a></div>}
+          </header>
+          <details class="docs-inline-toc"><summary>On this page</summary><nav aria-label="On this page, compact"><ul>{headings.filter(heading => heading.depth === 2).map(heading => <li><a href={`#${heading.slug}`}>{heading.text}</a></li>)}</ul></nav></details>
+          <div class="docs-prose"><Content />
+          </div>
+        </article>
+        <div class="docs-page-links" aria-label="Continue reading">
+          {previous ? <a href={docUrl(previous.id)}><small>← Previous</small><strong>{docLabel(previous)}</strong></a> : <div></div>}
+          {next && <a href={docUrl(next.id)} class="docs-next"><small>Next →</small><strong>{docLabel(next)}</strong></a>}
+        </div>
+        <footer class="docs-footer"><span>Help improve these docs</span><a href={`https://github.com/permahub-click/permahub/edit/main/apps/landing/src/content/docs/${entry.id}.md`}>Edit this page <span aria-hidden="true">↗</span></a><a href="https://github.com/permahub-click/permahub/issues/new">Report an issue <span aria-hidden="true">↗</span></a></footer>
+      </main>
+      <aside class="docs-toc" aria-label="In this article"><p>On this page</p><nav aria-label="On this page"><ul>{headings.filter(heading => heading.depth === 2).map(heading => <li><a href={`#${heading.slug}`} data-toc-link>{heading.text}</a></li>)}</ul></nav><div class="docs-toc-help"><DocsIcon name="book" /><strong>Build with context.</strong><p>Check your installation’s capabilities before publishing.</p><a href="/docs/troubleshooting/">Troubleshooting <span aria-hidden="true">→</span></a></div></aside>
+    </div>
+    <dialog id="docs-navigation-dialog" class="docs-dialog docs-navigation-dialog" aria-labelledby="docs-navigation-title"><div class="docs-dialog-heading"><h2 id="docs-navigation-title">Documentation</h2><button class="docs-button docs-icon-button" data-close-dialog aria-label="Close navigation"><DocsIcon name="close" /></button></div><DocsNavigation entries={entries} current={entry.id} /></dialog>
+    <dialog id="docs-search" class="docs-dialog docs-search-dialog" aria-labelledby="docs-search-title">
+      <div class="docs-dialog-heading"><h2 id="docs-search-title">Search documentation</h2><button class="docs-button docs-icon-button" data-close-dialog aria-label="Close search"><DocsIcon name="close" /></button></div>
+      <label class="docs-sr-only" for="docs-query">Search all documentation</label>
+      <div class="docs-search-input"><DocsIcon name="search" /><input id="docs-query" type="search" placeholder="Search guides, concepts, or errors…" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" /></div>
+      <p id="docs-search-status" role="status" aria-live="polite"></p>
+      <ul id="docs-search-results" class="docs-search-results"></ul>
+      <div id="docs-search-empty" hidden><strong>No matching documentation</strong><p>Try a product name, “identity”, or an error such as NATIVE_ACTIVATION_UNAVAILABLE.</p><button class="docs-button" id="docs-clear-search">Clear search</button></div>
+      <p class="docs-search-hint"><kbd>↑</kbd><kbd>↓</kbd> to move · <kbd>Enter</kbd> to open · <kbd>Esc</kbd> to close</p>
+    </dialog>
+    <div id="docs-announcement" class="docs-sr-only" role="status" aria-live="polite"></div>
+    <script type="application/json" id="docs-index" set:html={JSON.stringify({ pages: index, legacy: legacyLinks }).replace(/</g, '\\u003c')} />
+    <script>import '../../scripts/docs';</script>
+  </body>
+</html>

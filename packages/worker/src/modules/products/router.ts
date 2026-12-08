@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { ContractError, opaqueId, type CommandResult } from '@permahub/shared/contracts/v2';
 import type { Env } from '../../core';
+import { authorizeProductCommand, resourcePermission, projectPermission } from '../access/policy';
 import { authenticateRequest, ControlError, executePrivateQuery, type ControlContext } from '../control-plane/commands';
 import * as D from './domain';
 import * as C from './contracts';
@@ -71,8 +72,9 @@ const queries: QuerySpec[] = [
   {
     path: '/sites/releases/query',
     action: 'sites.releases.query',
-    from: 'site_releases t JOIN product_resources r ON r.id=t.site_id JOIN product_generations g ON g.id=t.generation_id',
-    columns: 't.*,g.state AS generation_state,g.verified_at,g.evidence_ref,g.prepare_due_at,g.cycle_due_at',
+    from: 'site_releases t JOIN product_resources r ON r.id=t.site_id LEFT JOIN site_release_active_generations a ON a.release_id=t.id JOIN product_generations g ON g.id=COALESCE(a.generation_id,t.generation_id) AND g.resource_id=t.site_id AND g.account_id=t.account_id',
+    columns:
+      't.*,g.id AS active_generation_id,COALESCE(a.version,0) AS active_generation_version,g.state AS generation_state,g.verified_at,g.evidence_ref,g.prepare_due_at,g.cycle_due_at',
     id: 't.id',
     parent: 't.site_id',
     project: 'r.project_id',
@@ -217,6 +219,8 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
       const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, action);
       const id = c.req.param('id');
       if (id) opaqueId(id, 'path.id');
+      if (!id) C.createResource(ctx.envelope.payload);
+      await authorizeProductCommand(ctx, id ?? '');
       const ports = typeof source === 'function' ? source(c.env) : source;
       const result = await handler(ctx, id ?? '', ports, c.req.param('binding'), c.env, c.req.param('releaseId'));
       const bookmark = ctx.db.getBookmark();
@@ -280,8 +284,9 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
           throw new ContractError('payload.cursor');
         }
       }
-      const clauses = ['t.account_id=?', `(${q.id})>?`],
-        values: (string | number)[] = [ctx.envelope.account_id, cursor];
+      const permission = resourcePermission(q.kind ? 't.id' : 'r.id', ctx.envelope.account_id);
+      const clauses = [permission.predicate, `(${q.id})>?`],
+        values = [...permission.values, cursor];
       if (q.kind) {
         clauses.push('t.kind=?');
         values.push(q.kind);
@@ -300,8 +305,10 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
         from += ' LEFT JOIN product_active_generations a ON a.resource_id=t.resource_id';
       const result = await executePrivateQuery<Record<string, unknown>>(ctx, [
         ctx.db
-          .prepare(`SELECT ${q.columns} FROM ${from} WHERE ${clauses.join(' AND ')} ORDER BY (${q.id}) LIMIT ?`)
-          .bind(...values, limit + 1),
+          .prepare(
+            `SELECT ${q.columns}${q.kind === 'bucket' ? ", (SELECT scope FROM bucket_access WHERE bucket_id=t.id) AS scope, (SELECT workspace_id FROM bucket_access WHERE bucket_id=t.id) AS workspace_id, (SELECT am.role FROM access_members am JOIN bucket_access ba ON ba.bucket_id=t.id WHERE am.account_id=? AND am.removed_at IS NULL AND ((ba.scope='standalone' AND am.scope='bucket' AND am.resource_id=t.id) OR (ba.scope='workspace' AND am.scope='workspace' AND am.resource_id=ba.workspace_id)) LIMIT 1) AS role" : ''} FROM ${from} WHERE ${clauses.join(' AND ')} ORDER BY (${q.id}) LIMIT ?`,
+          )
+          .bind(...(q.kind === 'bucket' ? [ctx.envelope.account_id] : []), ...values, limit + 1),
       ]);
       const rows = result[0]!.results,
         items = rows.slice(0, limit).map((row) => {

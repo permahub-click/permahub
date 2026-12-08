@@ -8,6 +8,7 @@ export interface ControlOptions {
   environment: Environment;
   accountId?: string;
   keyId?: string;
+  responseLimitBytes?: number;
   fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }
 
@@ -68,6 +69,9 @@ export async function controlRequest(
       true,
     );
   }
+  const responseLimit = options.responseLimitBytes ?? 1_000_000;
+  if (!Number.isSafeInteger(responseLimit) || responseLimit < 1 || responseLimit > 96 * 1024 * 1024)
+    throw new Error('Response transport bound is invalid');
   const reader = response.body?.getReader();
   if (!reader) throw new ApiFailure('RESPONSE_INVALID', response.status, 'API returned an empty response', false);
   const chunks: Uint8Array[] = [];
@@ -77,7 +81,7 @@ export async function controlRequest(
       const part = await reader.read();
       if (part.done) break;
       size += part.value.length;
-      if (size > 1_000_000)
+      if (size > responseLimit)
         throw new ApiFailure('RESPONSE_INVALID', response.status, 'API response exceeds transport limit', false);
       chunks.push(part.value);
     }

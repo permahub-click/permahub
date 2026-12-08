@@ -22,6 +22,8 @@ The API accepts signed v2 commands with environment `sandbox`. This selects the 
 
 ## Redeploy
 
+For the current account-auth rollout, follow [the Cloudflare/AuthKit deployment guide](CLOUDFLARE-AUTH-DEPLOYMENT.md) first. It covers WorkOS credentials and callback setup, Worker vars/secrets, D1 backup/migrations, maintenance cron, frontend build variables and post-deploy checks. The history below records the earlier beta deployment; it does not establish that WorkOS login is already configured on the live beta.
+
 Run from the repository root after reviewing the change. These commands change the live beta, not production. Do not use the default Worker deploy script for beta.
 
 ```sh

@@ -30,6 +30,7 @@ jobs:
       - run: bun run --cwd packages/cli build
       - run: bun run test:cli:e2e
       - run: bunx playwright install --with-deps chromium
+      - run: bun run test:docs
       - run: bun run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -37,6 +38,7 @@ jobs:
           name: browser-failure-evidence
           path: |
             /tmp/opencode/permahub-web-e2e-results
+            apps/landing/test-results
             apps/web/test-results
             apps/web/playwright-report
           if-no-files-found: ignore

@@ -1,0 +1,110 @@
+---
+import '../styles/global.css';
+import Icon from './Icon.astro';
+
+interface Props { dashboardUrl?: string; siteUrl?: string }
+const {
+  dashboardUrl = '',
+  siteUrl = import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.click',
+} = Astro.props;
+const base = dashboardUrl.replace(/\/+$/, '');
+const siteBase = siteUrl.replace(/\/+$/, '');
+const canonicalUrl = new URL('/', siteUrl).href;
+const homeUrl = base ? canonicalUrl : '/';
+const docs = `${siteBase}/docs/`;
+const overview = `${base}/overview`;
+const description = 'Bring files, Git repositories, websites, Sandbox previews and application metadata into one Permahub workspace.';
+const title = 'Permahub · A home for what you build';
+const products = [
+  { route: 'buckets', icon: 'buckets' as const, name: 'Bucket', task: 'Store files & Git', description: 'Keep bucket and repository records together with their content generations. Explore public Git history from the same workspace.' },
+  { route: 'sites', icon: 'sites' as const, name: 'Static Sites', task: 'Publish a website', description: 'Create releases from verified Site content, review activation history, and manage your assigned address.' },
+  { route: 'fullstack', icon: 'fullstack' as const, name: 'Fullstack', task: 'Run a Preview', description: 'Prepare services and digest-pinned releases. Request an explicit, time-limited Akash Sandbox Preview when policy allows.' },
+  { route: 'appforge', icon: 'appforge' as const, name: 'AppForge', task: 'Version an application', description: 'Keep application metadata, manifests and artifact references in immutable releases, with verification evidence alongside them.' },
+];
+const exampleFiles = [
+  { name: 'index.html', type: 'HTML' },
+  { name: 'assets/main.js', type: 'JavaScript' },
+  { name: 'assets/style.css', type: 'Stylesheet' },
+];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f7f9f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101211" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='13' fill='%23d2ef9b'/%3E%3Cpath d='M13 11h8v5c2-4 5-6 10-6 8 0 13 6 13 15S39 40 31 40c-4 0-7-2-9-5v12h-9V11Zm16 22c4 0 6-3 6-8s-2-8-6-8-7 3-7 8 3 8 7 8Z' fill='%23182112'/%3E%3C/svg%3E" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <title>{title}</title>
+    <script is:inline>
+      try { const theme = localStorage.getItem('permahub-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch { /* Use system theme. */ }
+    </script>
+  </head>
+  <body class="marketing">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="marketing-header">
+      <a class="brand" href={homeUrl} aria-label="Permahub home"><span class="brand-mark" aria-hidden="true">p/</span>permahub.</a>
+      <nav aria-label="Main navigation">
+        <a href="#products">Products</a>
+        <a href={docs}>Documentation</a>
+        <a href={overview}>Workspace</a>
+      </nav>
+      <div class="actions"><a class="button ink" href={overview}>Get started <Icon name="arrow" /></a></div>
+    </header>
+    <main class="landing-main" id="main" tabindex="-1">
+      <section class="landing-hero" aria-labelledby="landing-title">
+        <div>
+          <p class="eyebrow">YOUR CODE. YOUR RELEASES. YOUR IDENTITY.</p>
+          <h1 id="landing-title">A home for<br />what you <em>build.</em></h1>
+          <p class="lede">From the first repository to the next release. Bring files, websites, Sandbox previews and application metadata into one workspace.</p>
+          <div class="actions">
+            <a class="button ink" href={overview}>Open your workspace <Icon name="arrow" /></a>
+            <a class="button" href="#products">Explore the products</a>
+          </div>
+          <p class="fine">Four products in Free. Storage uses renewable Irys Devnet content. Compute is Akash Sandbox Preview with configured limits.</p>
+        </div>
+        <figure class="hero-window" aria-labelledby="example-title" aria-describedby="example-caption">
+          <div class="window-top"><span class="mono">northstar / static-sites / docs</span><span>Example workspace</span></div>
+          <div class="window-body">
+            <div class="spread"><div><span class="small muted">EXAMPLE STATIC SITE</span><h2 id="example-title">Northstar docs</h2></div><span class="resource-symbol"><Icon name="sites" /></span></div>
+            <ul class="window-files" aria-label="Example files">
+              {exampleFiles.map(file => <li class="window-file"><Icon name="file" /><span class="mono">{file.name}</span><small>{file.type}</small></li>)}
+            </ul>
+            <div class="publish-proof">
+              <div class="spread"><strong>Example release r18</strong><span class="badge success"><Icon name="check" />Example: content active</span></div>
+              <div class="proof-steps"><span>Example: 24 assets verified</span><Icon name="arrow" /><span>Release activated</span></div>
+              <p>Content activation, routing and TLS are separate checks in your workspace.</p>
+            </div>
+          </div>
+          <figcaption id="example-caption" class="preview-caption">Illustrative example only. These files and release states are sample content, not live workspace data.</figcaption>
+        </figure>
+      </section>
+      <nav class="platform-strip" aria-label="Explore Permahub products">
+        {products.map(product => <a href={`${base}/${product.route}`}><Icon name={product.icon} /><span><strong>{product.name}</strong><small>{product.task}</small></span></a>)}
+      </nav>
+      <section class="editorial" id="products" aria-labelledby="products-title">
+        <div>
+          <p class="eyebrow">ONE WORKSPACE. FOUR WAYS TO BUILD.</p>
+          <h2 id="products-title">Start with what you’re making.</h2>
+          <p>Keep your work connected, from source and content to releases and their evidence. Choose a product to see the next step.</p>
+          <a class="link-button" href={docs}>Read the setup guide <Icon name="arrow" /></a>
+        </div>
+        <div>
+          {products.map((product, index) => <article class="product-chapter"><span class="index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><div><h3><a href={`${base}/${product.route}`}>{product.task}</a></h3><p>{product.description}</p></div><Icon name="arrow" /></article>)}
+        </div>
+      </section>
+      <section class="manifesto" aria-labelledby="identity-heading">
+        <div><h2 id="identity-heading">Your identity. Your workspace.</h2><p>Load the identity created by the CLI, connect your account, and choose what to build next. Your signing key stays in page memory and clears when you reload.</p></div>
+        <a class="button primary" href={overview}>Open your workspace <Icon name="arrow" /></a>
+      </section>
+      <footer class="landing-footer"><span>Permahub · Irys Devnet / Akash Sandbox</span><a href={docs}>Quickstart &amp; documentation <Icon name="arrow" /></a></footer>
+    </main>
+  </body>
+</html>

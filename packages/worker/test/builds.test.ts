@@ -98,6 +98,58 @@ async function admitted() {
 }
 
 describe('Worker owned source/build integration with D1 and signed commands', () => {
+  it('dispatches delegated builds with actor authorization and storage-owner billing, then rejects revoked readiness', async () => {
+    const pipeline = await fixturePipeline();
+    const f = await setup(makeApp(pipeline.pipeline));
+    const delegate = await setup(f.app, '64');
+    await approve(f.k);
+    const project = await db
+      .prepare('SELECT workspace_id FROM projects WHERE id=?')
+      .bind(f.project)
+      .first<{ workspace_id: string }>();
+    await db
+      .prepare(
+        "INSERT INTO access_members(scope,resource_id,account_id,role,role_since,version) VALUES('workspace',?,?,'collaborator',?,1)",
+      )
+      .bind(project!.workspace_id, account(delegate.k), seconds())
+      .run();
+    const build = await result(await post(f.app, delegate.k, '/builds', 'builds.create', buildPayload(f)), 202);
+    expect(
+      await db.prepare('SELECT account_id FROM commands WHERE id=?').bind(build.operation_id).first(),
+    ).toMatchObject({ account_id: account(delegate.k) });
+    expect(
+      await db.prepare('SELECT account_id FROM source_builds WHERE id=?').bind(build.resource_id).first(),
+    ).toMatchObject({ account_id: account(f.k) });
+    const dispatched = await dispatchBuildEvent(session(), await event(build.resource_id), pipeline.pipeline);
+    expect(dispatched.dispatch_state).toBe('submitted');
+    expect(pipeline.actions).toEqual(['submit']);
+    await db
+      .prepare('UPDATE access_members SET removed_at=?,version=version+1 WHERE resource_id=? AND account_id=?')
+      .bind(seconds(), project!.workspace_id, account(delegate.k))
+      .run();
+    const completed = await pipeline.completed(await request(build.resource_id));
+    await expect(
+      applyTrustedBuildObservation(session(), build.resource_id, 2, completed.response, pipeline.pipeline),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(await count('build_artifacts')).toBe(0);
+  });
+  it('fences deleted workspace builds before remote submission', async () => {
+    const f = await admitted();
+    const project = await db
+      .prepare('SELECT workspace_id FROM projects WHERE id=?')
+      .bind(f.project)
+      .first<{ workspace_id: string }>();
+    await db
+      .prepare(
+        "INSERT INTO resource_deletions(kind,resource_id,deletion_id,deleted_at,restore_until,deleted_by,restore_owner,status,version) VALUES('workspace',?,?,?,?,?,?,'deleted',1)",
+      )
+      .bind(project!.workspace_id, 'deleted-workspace', seconds(), seconds() + 28 * 86400, account(f.k), account(f.k))
+      .run();
+    await expect(dispatchBuildEvent(session(), await event(f.build.resource_id), f.pipeline)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(f.actions).toEqual([]);
+  });
   it('persists useful immutable metadata without configured providers or approved limits', async () => {
     const f = await setup();
     const sources = await query(f.app, f.k, '/sources/query', 'sources.query'); const configs = await query(f.app, f.k, '/build-configs/query', 'builds.configs.query');

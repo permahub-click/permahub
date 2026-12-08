@@ -1,6 +1,7 @@
 import { fromBase64, normalizeDomain, availableFlashNamespace, systemDomainOwner } from '@permahub/shared';
 import { catalog, rpc, requireValue, type Env } from './core';
 import type { Domain } from './coordinators';
+import { legacyBucketPolicy } from './modules/access/policy';
 const enc = new TextEncoder();
 export function domainLabel(name: string): string | null {
   if (!name.includes('.')) return null;
@@ -18,6 +19,7 @@ export async function resolveCloudDomain(env: Env, fqdn: string): Promise<Domain
   if (!record || (record.fqdn !== fqdn && !await availableFlashNamespace(record.fqdn))) return null;
   if (['permahub.click', 'www.permahub.click'].includes(record.fqdn) && !systemDomainOwner(record.fqdn, record.owner, env.PERMAHUB_SYSTEM_OWNER)) return null;
   if (record.fqdn === 'api.permahub.click') return null;
+  if (record.repo && (await legacyBucketPolicy(env, record.owner, record.repo)).restricted) return null;
   return record;
 }
 function dnsName(name: string): Uint8Array {

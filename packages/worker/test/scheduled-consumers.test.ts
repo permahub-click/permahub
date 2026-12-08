@@ -4,7 +4,7 @@ import worker from '../src/index';
 import type { Env } from '../src/core';
 it('scheduled handler wires trusted renewal port without requiring provider configuration', async () => {
   const ctx = createExecutionContext(); let scans = 0;
-  const db = { withSession: () => ({ prepare: (sql: string) => {
+  const db = { withSession: () => ({ batch: async () => [], prepare: (sql: string) => {
     if (sql.includes('product_generations')) scans++;
     return { bind: () => ({ all: async () => ({results: []}) }) };
   } }) };
@@ -14,7 +14,7 @@ it('scheduled handler wires trusted renewal port without requiring provider conf
 });
 it('continues credential cleanup when one scoped revoke fails', async () => {
   const ctx = createExecutionContext(); const revoked: string[] = [];
-  const db = { withSession: () => ({ prepare: (sql: string) => {
+  const db = { withSession: () => ({ batch: async () => [], prepare: (sql: string) => {
     if (sql.includes("desired_state='stopped'")) return { all: async () => ({results: [{id:'first',account_id:'account',desired_generation:2},{id:'second',account_id:'account',desired_generation:2}]}) };
     return { bind: () => ({ all: async () => ({results: []}), run: async () => ({meta:{changes:1}}) }) };
   } }) };

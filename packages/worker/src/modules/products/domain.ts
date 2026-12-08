@@ -8,6 +8,7 @@ import {
   type CommandResult,
 } from '@permahub/shared/contracts/v2';
 import {
+  resourceAccount,
   changedOne,
   ControlError,
   executeDomainCommand,
@@ -154,7 +155,7 @@ function ownerGuard(ctx: ControlContext, id: string, kind: Kind): SqlGuard {
   return guard(
     'resource-owner',
     'EXISTS(SELECT 1 FROM product_resources WHERE id=? AND account_id=? AND kind=?)',
-    [id, ctx.envelope.account_id, kind],
+    [id, resourceAccount(ctx), kind],
     'RESOURCE_NOT_FOUND',
     404,
     'Resource not found',
@@ -164,21 +165,21 @@ function versionGuard(ctx: ControlContext, id: string, version: number): SqlGuar
   return guard(
     'resource-version',
     'EXISTS(SELECT 1 FROM product_resources WHERE id=? AND account_id=? AND version=?)',
-    [id, ctx.envelope.account_id, version],
+    [id, resourceAccount(ctx), version],
   );
 }
 function cas(ctx: ControlContext, id: string, version: number, commandId: string): D1PreparedStatement[] {
   return [
     ctx.db
       .prepare('UPDATE product_resources SET version=version+1 WHERE id=? AND account_id=? AND version=?')
-      .bind(id, ctx.envelope.account_id, version),
+      .bind(id, resourceAccount(ctx), version),
     changedOne(ctx, commandId, 'resource-cas'),
   ];
 }
 async function resource(ctx: ControlContext, id: string, kind: Kind): Promise<Resource> {
   const row = await ctx.db
     .prepare('SELECT * FROM product_resources WHERE id=? AND account_id=? AND kind=?')
-    .bind(id, ctx.envelope.account_id, kind)
+    .bind(id, resourceAccount(ctx), kind)
     .first<Resource>();
   if (!row) throw missing();
   return row;
@@ -186,7 +187,7 @@ async function resource(ctx: ControlContext, id: string, kind: Kind): Promise<Re
 async function generation(ctx: ControlContext, id: string): Promise<Generation> {
   const row = await ctx.db
     .prepare('SELECT * FROM product_generations WHERE id=? AND account_id=?')
-    .bind(id, ctx.envelope.account_id)
+    .bind(id, resourceAccount(ctx))
     .first<Generation>();
   if (!row) throw missing();
   return row;
@@ -219,25 +220,25 @@ export async function createProduct(ctx: ControlContext, kind: Kind) {
         guard(
           'project-owner',
           "EXISTS(SELECT 1 FROM projects WHERE id=? AND account_id=? AND kind=? AND status='active')",
-          [p.project_id, ctx.envelope.account_id, projectKind],
+          [p.project_id, resourceAccount(ctx), projectKind],
           'RESOURCE_NOT_FOUND',
           404,
           'Project not found',
         ),
         guard('project-version', 'EXISTS(SELECT 1 FROM projects WHERE id=? AND account_id=? AND version=?)', [
           p.project_id,
-          ctx.envelope.account_id,
+          resourceAccount(ctx),
           p.expected_version,
         ]),
       ],
       statements: [
         ctx.db
           .prepare('UPDATE projects SET version=version+1 WHERE id=? AND account_id=? AND version=?')
-          .bind(p.project_id, ctx.envelope.account_id, p.expected_version),
+          .bind(p.project_id, resourceAccount(ctx), p.expected_version),
         changedOne(ctx, commandId, 'project-cas'),
         ctx.db
           .prepare('INSERT INTO product_resources VALUES(?,?,?,?,?,1,?)')
-          .bind(id, ctx.envelope.account_id, p.project_id, kind, p.name, now()),
+          .bind(id, resourceAccount(ctx), p.project_id, kind, p.name, now()),
       ],
     };
   });
@@ -254,7 +255,7 @@ export async function createRepo(ctx: ControlContext, id: string) {
         ...cas(ctx, id, p.expected_version, commandId),
         ctx.db
           .prepare("INSERT INTO bucket_repositories VALUES(?,?,?,?,?,?,'legacy-do',1,?)")
-          .bind(repo, ctx.envelope.account_id, id, p.name, p.visibility, p.default_branch, now()),
+          .bind(repo, resourceAccount(ctx), id, p.name, p.visibility, p.default_branch, now()),
       ],
     };
   });
@@ -271,14 +272,14 @@ export async function createGeneration(ctx: ControlContext, id: string, kind: Ki
     const guards = [
       ownerGuard(ctx, id, kind),
       versionGuard(ctx, id, p.expected_version),
-      ...generationStorageGuards(ctx.envelope.account_id, id, bytes),
+      ...generationStorageGuards(resourceAccount(ctx), id, bytes),
     ];
     if (p.predecessor_id)
       guards.push(
         guard(
           'predecessor',
           'EXISTS(SELECT 1 FROM product_generations WHERE id=? AND resource_id=? AND account_id=?)',
-          [p.predecessor_id, id, ctx.envelope.account_id],
+          [p.predecessor_id, id, resourceAccount(ctx)],
           'RESOURCE_NOT_FOUND',
           404,
           'Predecessor not found',
@@ -287,6 +288,7 @@ export async function createGeneration(ctx: ControlContext, id: string, kind: Ki
     return {
       resourceId: gen,
       resourceVersion: 1,
+      auditDetail: { storage_bytes: bytes },
       guards,
       statements: [
         ...cas(ctx, id, p.expected_version, commandId),
@@ -296,7 +298,7 @@ export async function createGeneration(ctx: ControlContext, id: string, kind: Ki
           )
           .bind(
             gen,
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             id,
             p.predecessor_id ?? null,
             scope,
@@ -324,7 +326,7 @@ async function verifyGenerationEvidence(ctx: ControlContext, g: Generation, port
   if ((await hash(contents)) !== g.manifest_sha256)
     throw new ControlError('INTEGRITY_MISMATCH', 422, 'Stored generation contents do not match its immutable manifest');
   const e = await ports.verifyGeneration({
-    accountId: ctx.envelope.account_id,
+    accountId: resourceAccount(ctx),
     generationId: g.id,
     manifestSha256: g.manifest_sha256,
     contents,
@@ -345,7 +347,7 @@ export async function verifyGeneration(ctx: ControlContext, id: string, ports: P
         guard(
           'generation-owner',
           'EXISTS(SELECT 1 FROM product_generations WHERE id=? AND account_id=?)',
-          [id, ctx.envelope.account_id],
+          [id, resourceAccount(ctx)],
           'RESOURCE_NOT_FOUND',
           404,
           'Generation not found',
@@ -403,7 +405,7 @@ export async function activateBucket(ctx: ControlContext, id: string, ports: Pro
           .prepare(
             'INSERT INTO product_active_generations(resource_id,account_id,generation_id,version,activation_evidence_ref) VALUES(?,?,?,1,?) ON CONFLICT(resource_id) DO UPDATE SET generation_id=excluded.generation_id,activation_evidence_ref=excluded.activation_evidence_ref,version=product_active_generations.version+1 WHERE product_active_generations.version=?',
           )
-          .bind(id, ctx.envelope.account_id, g.id, e.readbackSummary ? e.evidenceRef : null, p.expected_version),
+          .bind(id, resourceAccount(ctx), g.id, e.readbackSummary ? e.evidenceRef : null, p.expected_version),
         changedOne(ctx, commandId, 'pointer-cas'),
       ],
     };
@@ -422,17 +424,25 @@ export async function createSiteRelease(ctx: ControlContext, id: string) {
         guard(
           'site-generation',
           "EXISTS(SELECT 1 FROM product_generations WHERE id=? AND account_id=? AND resource_id=? AND state='verified' AND content_scope='site-assets')",
-          [p.generation_id, ctx.envelope.account_id, id],
+          [p.generation_id, resourceAccount(ctx), id],
           'ARTIFACT_INVALID',
           422,
           'A verified complete site generation is required',
+        ),
+        guard(
+          'site-generation-current',
+          "NOT EXISTS(SELECT 1 FROM storage_renewal_jobs WHERE source_generation_id=? AND state='verified')",
+          [p.generation_id],
+          'VERSION_CONFLICT',
+          409,
+          'Site generation has been renewed; select its current generation',
         ),
       ],
       statements: [
         ...cas(ctx, id, p.expected_version, commandId),
         ctx.db
           .prepare('INSERT INTO site_releases VALUES(?,?,?,?,?,?,?)')
-          .bind(release, ctx.envelope.account_id, id, p.generation_id, p.label, now(), ctx.envelope.key_id),
+          .bind(release, resourceAccount(ctx), id, p.generation_id, p.label, now(), ctx.envelope.key_id),
       ],
     };
   });
@@ -446,7 +456,7 @@ export async function resolveSiteActiveGeneration(
     .prepare(
       'SELECT COALESCE(a.generation_id,r.generation_id) AS generation_id FROM site_releases r LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE r.id=? AND r.account_id=?',
     )
-    .bind(releaseId, ctx.envelope.account_id)
+    .bind(releaseId, resourceAccount(ctx))
     .first<{ generation_id: string }>();
   return row?.generation_id ?? null;
 }
@@ -464,7 +474,7 @@ export async function renewSiteGeneration(
     await resource(ctx, siteId, 'site');
     const release = await ctx.db
       .prepare('SELECT id FROM site_releases WHERE id=? AND site_id=? AND account_id=?')
-      .bind(releaseId, siteId, ctx.envelope.account_id)
+      .bind(releaseId, siteId, resourceAccount(ctx))
       .first();
     if (!release) throw missing();
     const oldGenerationId = await resolveSiteActiveGeneration(ctx, releaseId);
@@ -479,10 +489,18 @@ export async function renewSiteGeneration(
         guard(
           'site-renewal-generation',
           "EXISTS(SELECT 1 FROM product_generations WHERE id=? AND resource_id=? AND account_id=? AND state='verified' AND content_scope='site-assets' AND version=?)",
-          [g.id, siteId, ctx.envelope.account_id, g.version],
+          [g.id, siteId, resourceAccount(ctx), g.version],
           'ARTIFACT_INVALID',
           422,
           'A verified complete site generation is required',
+        ),
+        guard(
+          'site-renewal-current',
+          "NOT EXISTS(SELECT 1 FROM storage_renewal_jobs WHERE source_generation_id=? AND state='verified')",
+          [g.id],
+          'VERSION_CONFLICT',
+          409,
+          'Site generation has been renewed; select its current generation',
         ),
         guard(
           'site-renewal-version',
@@ -501,7 +519,7 @@ export async function renewSiteGeneration(
           .prepare('INSERT INTO audit_events VALUES(?,?,?,?,?,?,?,?)')
           .bind(
             crypto.randomUUID(),
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             ctx.envelope.key_id,
             commandId,
             'site.renewal.activated',
@@ -519,9 +537,11 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
   return executeDomainCommand(ctx, p, async (commandId) => {
     await resource(ctx, id, 'site');
     const release = await ctx.db
-      .prepare('SELECT generation_id FROM site_releases WHERE id=? AND site_id=? AND account_id=?')
-      .bind(p.release_id, id, ctx.envelope.account_id)
-      .first<{ generation_id: string }>();
+      .prepare(
+        'SELECT COALESCE(a.generation_id,r.generation_id) AS generation_id,COALESCE(a.version,0) AS generation_version FROM site_releases r LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE r.id=? AND r.site_id=? AND r.account_id=?',
+      )
+      .bind(p.release_id, id, resourceAccount(ctx))
+      .first<{ generation_id: string; generation_version: number }>();
     if (!release) throw missing();
     const g = await generation(ctx, release.generation_id),
       e = await verifyGenerationEvidence(ctx, g, ports);
@@ -534,8 +554,25 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
       ]),
       guard(
         'site-generation',
-        "EXISTS(SELECT 1 FROM product_generations WHERE id=? AND state='verified' AND version=?)",
-        [g.id, g.version],
+        "EXISTS(SELECT 1 FROM product_generations WHERE id=? AND account_id=? AND resource_id=? AND state='verified' AND content_scope='site-assets' AND version=?)",
+        [g.id, resourceAccount(ctx), id, g.version],
+      ),
+      // Never reintroduce a source that already has a completed renewal job;
+      // that job cannot be claimed or published a second time by the scheduler.
+      guard(
+        'site-generation-current',
+        "NOT EXISTS(SELECT 1 FROM storage_renewal_jobs WHERE source_generation_id=? AND state='verified')",
+        [g.id],
+        'VERSION_CONFLICT',
+        409,
+        'Site generation has been renewed; select its current generation',
+      ),
+      // Channel activation and logical rollback must keep the release's latest
+      // physical generation. Fence renewal races across trusted readback.
+      guard(
+        'site-release-generation',
+        'EXISTS(SELECT 1 FROM site_releases r LEFT JOIN site_release_active_generations a ON a.release_id=r.id WHERE r.id=? AND r.site_id=? AND r.account_id=? AND COALESCE(a.generation_id,r.generation_id)=? AND COALESCE(a.version,0)=?)',
+        [p.release_id, id, resourceAccount(ctx), g.id, release.generation_version],
       ),
     ];
     if (rollback)
@@ -557,14 +594,14 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
         ...(await readbackEvidenceStatements(ctx, g, e)),
         ctx.db
           .prepare(
-            'INSERT INTO site_release_active_generations(release_id,generation_id,version,activated_at) VALUES(?,?,1,?) ON CONFLICT(release_id) DO UPDATE SET generation_id=excluded.generation_id,version=site_release_active_generations.version+1,activated_at=excluded.activated_at',
+            'INSERT INTO site_release_active_generations(release_id,generation_id,version,activated_at) VALUES(?,?,1,?) ON CONFLICT(release_id) DO NOTHING',
           )
           .bind(p.release_id, g.id, String(now())),
         ctx.db
           .prepare(
             "INSERT INTO site_channels(site_id,account_id,branch,active_release_id,version,route_state) VALUES(?,?,?,?,1,'active') ON CONFLICT(site_id,branch) DO UPDATE SET active_release_id=excluded.active_release_id,version=site_channels.version+1 WHERE site_channels.version=?",
           )
-          .bind(id, ctx.envelope.account_id, p.branch, p.release_id, p.expected_version),
+          .bind(id, resourceAccount(ctx), p.branch, p.release_id, p.expected_version),
         changedOne(ctx, commandId, 'channel-cas'),
         ctx.db
           .prepare(
@@ -572,7 +609,7 @@ export async function activateSite(ctx: ControlContext, id: string, rollback: bo
           )
           .bind(
             crypto.randomUUID(),
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             id,
             p.branch,
             p.release_id,
@@ -616,12 +653,12 @@ export async function createSiteBinding(ctx: ControlContext, id: string, env: En
     async (commandId) => {
       const channel = await ctx.db
         .prepare('SELECT fqdn FROM site_channels WHERE site_id=? AND account_id=? AND branch=? AND version=?')
-        .bind(id, ctx.envelope.account_id, branch, p.expected_version)
+        .bind(id, resourceAccount(ctx), branch, p.expected_version)
         .first<{ fqdn: string | null }>();
       const previous = channel?.fqdn ?? null;
       const detail = previous !== null && previous !== p.fqdn ? { released_fqdn: previous } : undefined;
       const where = 'site_id=? AND account_id=? AND branch=? AND version=? AND fqdn IS ?';
-      const values = [id, ctx.envelope.account_id, branch, p.expected_version, previous];
+      const values = [id, resourceAccount(ctx), branch, p.expected_version, previous];
       return {
         resourceId: id,
         resourceVersion: p.expected_version + 1,
@@ -643,14 +680,14 @@ export async function createSiteBinding(ctx: ControlContext, id: string, env: En
       await resource(ctx, id, 'site');
       const channel = await ctx.db
         .prepare('SELECT version FROM site_channels WHERE site_id=? AND account_id=? AND branch=?')
-        .bind(id, ctx.envelope.account_id, branch)
+        .bind(id, resourceAccount(ctx), branch)
         .first<{ version: number }>();
       if (!channel) throw missing();
       if (channel.version !== p.expected_version)
         throw new ControlError('VERSION_CONFLICT', 409, 'Site binding version changed');
       const legacyOwner = await ctx.db
         .prepare('SELECT owner FROM legacy_owners WHERE account_id=?')
-        .bind(ctx.envelope.account_id)
+        .bind(resourceAccount(ctx))
         .first<{ owner: string }>();
       if (!legacyOwner) throw unavailable('Account legacy owner is unavailable; site binding was not changed');
       const owners = await legacyDomainOwners(env, p.fqdn);
@@ -668,7 +705,7 @@ export async function unbindSiteBinding(ctx: ControlContext, id: string, binding
   const branch = 'main';
   return executeDomainCommand(ctx, p, async (commandId) => {
     await resource(ctx, id, 'site');
-    const channelValues = [id, ctx.envelope.account_id, branch, p.expected_version];
+    const channelValues = [id, resourceAccount(ctx), branch, p.expected_version];
     const channelWhere = 'site_id=? AND account_id=? AND branch=? AND version=?';
     const channel = await ctx.db
       .prepare(`SELECT fqdn FROM site_channels WHERE ${channelWhere} AND (?='main' OR fqdn=?)`)
@@ -712,7 +749,7 @@ function serviceReleaseInsert(
     .prepare('INSERT INTO service_releases VALUES(?,?,?,?,?,?,?,?,?,?)')
     .bind(
       id,
-      ctx.envelope.account_id,
+      resourceAccount(ctx),
       serviceId,
       p.label,
       p.image,
@@ -741,7 +778,7 @@ export async function createServiceRelease(ctx: ControlContext, id: string) {
 async function serviceRelease(ctx: ControlContext, id: string, serviceId: string) {
   const r = await ctx.db
     .prepare('SELECT * FROM service_releases WHERE id=? AND service_id=? AND account_id=?')
-    .bind(id, serviceId, ctx.envelope.account_id)
+    .bind(id, serviceId, resourceAccount(ctx))
     .first<ServiceRelease>();
   if (!r) throw missing();
   return r;
@@ -753,7 +790,7 @@ async function admission(ctx: ControlContext, ports: ProductPorts, intent: Previ
       .prepare(
         "SELECT 1 FROM meter_policies WHERE account_id=? AND meter='preview' AND window='sandbox' AND credit_kind='COMPUTE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL",
       )
-      .bind(ctx.envelope.account_id)
+      .bind(resourceAccount(ctx))
       .first();
     if (!policy)
       throw new ControlError('POLICY_UNCONFIGURED', 503, 'Approved bounded Sandbox Preview policy is not configured');
@@ -778,7 +815,7 @@ async function admission(ctx: ControlContext, ports: ProductPorts, intent: Previ
   );
   if (!escrow || escrow.amount <= 0)
     throw unavailable('Trusted Preview admission must quote monthly escrow in integer uAKT units');
-  a.guards.push(previewEscrowGuard(ctx.envelope.account_id, escrowWindow, escrow.amount));
+  a.guards.push(previewEscrowGuard(resourceAccount(ctx), escrowWindow, escrow.amount));
   return a;
 }
 export async function createWorkload(ctx: ControlContext, id: string, run: boolean, ports: ProductPorts) {
@@ -805,7 +842,7 @@ export async function createWorkload(ctx: ControlContext, id: string, run: boole
       guards: [
         ownerGuard(ctx, id, 'service'),
         versionGuard(ctx, id, p.expected_version),
-        ...(a ? previewQuotaGuards(ctx.envelope.account_id, p.expires_at) : []),
+        ...(a ? previewQuotaGuards(resourceAccount(ctx), p.expires_at) : []),
         ...(a?.guards ?? []),
       ],
       reservations: a?.reservations,
@@ -815,7 +852,7 @@ export async function createWorkload(ctx: ControlContext, id: string, run: boole
           .prepare("INSERT INTO product_workloads VALUES(?,?,?,?,?,1,'akash-sandbox',?,?,?,?,1,?)")
           .bind(
             workload,
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             id,
             r.id,
             run ? 'running' : 'stopped',
@@ -835,7 +872,7 @@ export async function updateWorkload(ctx: ControlContext, id: string, renew: boo
   return executeDomainCommand(ctx, p, async (commandId) => {
     const w = await ctx.db
       .prepare('SELECT * FROM product_workloads WHERE id=? AND account_id=?')
-      .bind(id, ctx.envelope.account_id)
+      .bind(id, resourceAccount(ctx))
       .first<Workload>();
     if (!w) throw missing();
     if (w.desired_state !== 'running' || !w.expires_at || w.expires_at <= now())
@@ -870,9 +907,9 @@ export async function updateWorkload(ctx: ControlContext, id: string, renew: boo
         guard(
           'workload-version',
           "EXISTS(SELECT 1 FROM product_workloads WHERE id=? AND account_id=? AND version=? AND desired_state='running' AND expires_at>?)",
-          [id, ctx.envelope.account_id, p.expected_version, now()],
+          [id, resourceAccount(ctx), p.expected_version, now()],
         ),
-        ...previewQuotaGuards(ctx.envelope.account_id, p.expires_at, id),
+        ...previewQuotaGuards(resourceAccount(ctx), p.expires_at, id),
         ...a.guards,
       ],
       reservations: a.reservations,
@@ -887,7 +924,7 @@ export async function updateWorkload(ctx: ControlContext, id: string, renew: boo
             a.policyVersion,
             a.artifactEvidenceRef,
             id,
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             p.expected_version,
           ),
         changedOne(ctx, commandId, 'workload-cas'),
@@ -901,7 +938,7 @@ export async function stopWorkload(ctx: ControlContext, id: string) {
   return executeDomainCommand(ctx, p, async (commandId) => {
     const w = await ctx.db
       .prepare('SELECT * FROM product_workloads WHERE id=? AND account_id=?')
-      .bind(id, ctx.envelope.account_id)
+      .bind(id, resourceAccount(ctx))
       .first<Workload>();
     if (!w) throw missing();
     return {
@@ -912,7 +949,7 @@ export async function stopWorkload(ctx: ControlContext, id: string) {
         guard(
           'workload-owner',
           'EXISTS(SELECT 1 FROM product_workloads WHERE id=? AND account_id=?)',
-          [id, ctx.envelope.account_id],
+          [id, resourceAccount(ctx)],
           'RESOURCE_NOT_FOUND',
           404,
           'Workload not found',
@@ -927,7 +964,7 @@ export async function stopWorkload(ctx: ControlContext, id: string) {
           .prepare(
             "UPDATE product_workloads SET desired_state='stopped',desired_generation=desired_generation+1,version=version+1 WHERE id=? AND account_id=? AND version=?",
           )
-          .bind(id, ctx.envelope.account_id, p.expected_version),
+          .bind(id, resourceAccount(ctx), p.expected_version),
         changedOne(ctx, commandId, 'workload-stop'),
       ],
       eventType: 'workloads.stop',
@@ -955,7 +992,7 @@ export async function saveDraft(ctx: ControlContext, id: string) {
         )
         .bind(
           id,
-          ctx.envelope.account_id,
+          resourceAccount(ctx),
           JSON.stringify(p.metadata),
           JSON.stringify(p.manifest),
           now(),
@@ -970,7 +1007,7 @@ export async function publishForgeRelease(ctx: ControlContext, id: string) {
   return executeDomainCommand(ctx, p, async (commandId) => {
     const d = await ctx.db
       .prepare('SELECT metadata_json,manifest_json FROM forge_drafts WHERE app_id=? AND account_id=? AND version=?')
-      .bind(id, ctx.envelope.account_id, p.draft_version)
+      .bind(id, resourceAccount(ctx), p.draft_version)
       .first<{ metadata_json: string; manifest_json: string }>();
     if (!d) throw new ControlError('VERSION_CONFLICT', 409, 'Draft not found or version changed');
     const release = crypto.randomUUID();
@@ -982,7 +1019,7 @@ export async function publishForgeRelease(ctx: ControlContext, id: string) {
         versionGuard(ctx, id, p.expected_version),
         guard('draft-version', 'EXISTS(SELECT 1 FROM forge_drafts WHERE app_id=? AND account_id=? AND version=?)', [
           id,
-          ctx.envelope.account_id,
+          resourceAccount(ctx),
           p.draft_version,
         ]),
       ],
@@ -992,7 +1029,7 @@ export async function publishForgeRelease(ctx: ControlContext, id: string) {
           .prepare('INSERT INTO forge_releases VALUES(?,?,?,?,?,?,?,?,?)')
           .bind(
             release,
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             id,
             p.label,
             d.metadata_json,
@@ -1008,7 +1045,7 @@ export async function publishForgeRelease(ctx: ControlContext, id: string) {
 async function forgeRelease(ctx: ControlContext, id: string) {
   const r = await ctx.db
     .prepare('SELECT * FROM forge_releases WHERE id=? AND account_id=?')
-    .bind(id, ctx.envelope.account_id)
+    .bind(id, resourceAccount(ctx))
     .first<ForgeRelease>();
   if (!r) throw missing();
   return r;
@@ -1016,7 +1053,7 @@ async function forgeRelease(ctx: ControlContext, id: string) {
 async function forgeEvidence(ctx: ControlContext, r: ForgeRelease, ports: ProductPorts) {
   if (!ports.verifyForge) throw unavailable('Trusted artifact reference readback verification is not configured');
   const e = await ports.verifyForge({
-    accountId: ctx.envelope.account_id,
+    accountId: resourceAccount(ctx),
     releaseId: r.id,
     metadata: C.metadata(JSON.parse(r.metadata_json)),
     manifest: C.manifest(JSON.parse(r.manifest_json)),
@@ -1030,7 +1067,7 @@ function forgeVerificationStatement(ctx: ControlContext, id: string, e: Verifica
     .prepare(
       "INSERT INTO forge_verifications VALUES(?,?,'referenced-bytes',?,?,?) ON CONFLICT(release_id) DO UPDATE SET evidence_ref=excluded.evidence_ref,verified_at=excluded.verified_at,manifest_sha256=excluded.manifest_sha256",
     )
-    .bind(id, ctx.envelope.account_id, e.evidenceRef, e.verifiedAt, e.manifestSha256);
+    .bind(id, resourceAccount(ctx), e.evidenceRef, e.verifiedAt, e.manifestSha256);
 }
 export async function verifyForge(ctx: ControlContext, id: string, ports: ProductPorts) {
   const p = C.versionCommand(ctx.envelope.payload);
@@ -1045,7 +1082,7 @@ export async function verifyForge(ctx: ControlContext, id: string, ports: Produc
         guard(
           'forge-owner',
           'EXISTS(SELECT 1 FROM forge_releases WHERE id=? AND account_id=? AND manifest_sha256=?)',
-          [id, ctx.envelope.account_id, e.manifestSha256],
+          [id, resourceAccount(ctx), e.manifestSha256],
           'RESOURCE_NOT_FOUND',
           404,
           'Release not found',
@@ -1064,7 +1101,7 @@ export async function backupForge(ctx: ControlContext, id: string, ports: Produc
       .prepare(
         "SELECT version FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND credit_kind='STORAGE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL",
       )
-      .bind(ctx.envelope.account_id)
+      .bind(resourceAccount(ctx))
       .first<{ version: number }>();
     if (!policy)
       throw new ControlError(
@@ -1077,7 +1114,7 @@ export async function backupForge(ctx: ControlContext, id: string, ports: Produc
     const document = canonicalize({
       schema_version: 1,
       scope: 'metadata-manifest-references',
-      account_id: ctx.envelope.account_id,
+      account_id: resourceAccount(ctx),
       release_id: id,
       metadata: C.metadata(JSON.parse(r.metadata_json)),
       manifest: C.manifest(JSON.parse(r.manifest_json)),
@@ -1092,16 +1129,18 @@ export async function backupForge(ctx: ControlContext, id: string, ports: Produc
       resourceVersion: 1,
       status: 'accepted',
       eventType: 'appforge.backup',
+      auditDetail: { storage_bytes: size },
       guards: [
+        ...generationStorageGuards(resourceAccount(ctx), r.app_id, size),
         guard(
           'forge-backup-owner',
           'EXISTS(SELECT 1 FROM forge_releases WHERE id=? AND account_id=? AND manifest_sha256=?)',
-          [id, ctx.envelope.account_id, r.manifest_sha256],
+          [id, resourceAccount(ctx), r.manifest_sha256],
         ),
         guard(
           'forge-backup-policy',
           "EXISTS(SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND version=? AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",
-          [ctx.envelope.account_id, policy.version],
+          [resourceAccount(ctx), policy.version],
         ),
       ],
       reservations: [
@@ -1119,7 +1158,7 @@ export async function backupForge(ctx: ControlContext, id: string, ports: Produc
           .prepare(
             "INSERT INTO forge_backup_jobs(command_id,release_id,account_id,document,content_sha256,size,verification_ref,phase,version) VALUES(?,?,?,?,?,?,?,'prepared',1)",
           )
-          .bind(commandId, id, ctx.envelope.account_id, document, contentSha256, size, verified.evidenceRef),
+          .bind(commandId, id, resourceAccount(ctx), document, contentSha256, size, verified.evidenceRef),
       ],
     };
   });
@@ -1155,12 +1194,12 @@ export async function deployForgePreview(ctx: ControlContext, id: string, ports:
         guard(
           'forge-release-owner',
           'EXISTS(SELECT 1 FROM forge_releases WHERE id=? AND account_id=? AND manifest_sha256=?)',
-          [id, ctx.envelope.account_id, e.manifestSha256],
+          [id, resourceAccount(ctx), e.manifestSha256],
           'RESOURCE_NOT_FOUND',
           404,
           'Release not found',
         ),
-        ...previewQuotaGuards(ctx.envelope.account_id, p.expires_at),
+        ...previewQuotaGuards(resourceAccount(ctx), p.expires_at),
         ...a.guards,
       ],
       reservations: a.reservations,
@@ -1178,7 +1217,7 @@ export async function deployForgePreview(ctx: ControlContext, id: string, ports:
           .prepare("INSERT INTO product_workloads VALUES(?,?,?,?,'running',1,'akash-sandbox',?,?,?,?,1,?)")
           .bind(
             workload,
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             p.service_id,
             release,
             a.chainId,
@@ -1189,7 +1228,7 @@ export async function deployForgePreview(ctx: ControlContext, id: string, ports:
           ),
         ctx.db
           .prepare('INSERT INTO forge_deployment_links VALUES(?,?,?,?,?,?,?,?)')
-          .bind(crypto.randomUUID(), ctx.envelope.account_id, id, p.artifact_path, release, workload, commandId, now()),
+          .bind(crypto.randomUUID(), resourceAccount(ctx), id, p.artifact_path, release, workload, commandId, now()),
       ],
       eventType: 'services.preview',
       reconcile: { nextRunAt: now(), deadlineAt: p.expires_at },
@@ -1216,7 +1255,7 @@ export async function unavailableStorageCommand(
       .prepare(
         "SELECT 1 FROM meter_policies WHERE account_id=? AND meter='storage_bytes' AND window='irys-devnet' AND credit_kind='STORAGE_CREDIT' AND limit_amount IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL",
       )
-      .bind(ctx.envelope.account_id)
+      .bind(resourceAccount(ctx))
       .first();
     if (!policy)
       throw new ControlError(

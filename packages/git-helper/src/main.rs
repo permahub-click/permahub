@@ -1,7 +1,6 @@
 #[cfg(test)]
 use anyhow::anyhow;
 use anyhow::{bail, ensure, Context, Result};
-#[cfg(test)]
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 #[cfg(test)]
@@ -269,6 +268,29 @@ fn reconstruct(
 struct Api {
     client: Client,
     base: String,
+    managed_bucket: Option<String>,
+}
+fn has_account_binding() -> Result<bool> {
+    let Some(home) = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(dirs::home_dir)
+    else {
+        return Ok(false);
+    };
+    let entries = match std::fs::read_dir(home.join(".permahub")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("account-") && name.ends_with(".json") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 // The installed CLI owns encrypted local keys and the native Irys SDK. The
 // remote-helper passes content/intent over pipes, never a seed or shell command.
@@ -286,14 +308,20 @@ fn cli_helper(command: &str, request: &Value) -> Result<Value> {
         .take()
         .context("Missing helper input")?
         .write_all(&serde_json::to_vec(request)?)?;
+    let limit =
+        if command == "git-auth" && request["operation"] == "read" && request["kind"] == "object" {
+            96 * 1024 * 1024
+        } else {
+            1_000_000
+        };
     let mut output = Vec::new();
     child
         .stdout
         .take()
         .context("Missing helper output")?
-        .take(65_537)
+        .take(limit + 1)
         .read_to_end(&mut output)?;
-    if output.len() > 65_536 {
+    if output.len() as u64 > limit {
         let _ = child.kill();
         let _ = child.wait();
         bail!("Native helper response exceeds transport limit");
@@ -305,16 +333,71 @@ fn cli_helper(command: &str, request: &Value) -> Result<Value> {
     serde_json::from_slice(&output).context("Invalid native helper response")
 }
 impl Api {
-    fn new() -> Result<Self> {
-        Ok(Self {
+    fn new(remote: &Remote) -> Result<Self> {
+        let configured = std::env::var("PERMAHUB_API_URL")
+            .unwrap_or_else(|_| "https://api.permahub.click".into());
+        let url = reqwest::Url::parse(&configured)?;
+        ensure!(
+            url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.path() == "/"
+                && (url.scheme() == "https"
+                    || url.scheme() == "http"
+                        && matches!(
+                            url.host_str(),
+                            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+                        )),
+            "API must be an HTTPS origin, or HTTP loopback for local development"
+        );
+        let base = url.as_str().trim_end_matches('/').to_string();
+        let mut api = Self {
             client: Client::builder()
                 .timeout(Duration::from_secs(120))
+                .redirect(reqwest::redirect::Policy::none())
                 .build()?,
-            base: std::env::var("PERMAHUB_API_URL")
-                .unwrap_or_else(|_| "https://api.permahub.click".into())
-                .trim_end_matches('/')
-                .into(),
-        })
+            base,
+            managed_bucket: None,
+        };
+        if has_account_binding()? {
+            let discovered = api.auth_request(remote, "discover", json!({}))?;
+            ensure!(
+                discovered["configured"].is_boolean(),
+                "Invalid account discovery response"
+            );
+            if discovered["configured"] == true && discovered["managed"] == true {
+                let bucket = discovered["bucket_id"]
+                    .as_str()
+                    .context("Managed repository has no bucket")?;
+                ensure!(
+                    !bucket.is_empty()
+                        && bucket.len() <= 128
+                        && bucket
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+                    "Invalid managed bucket ID"
+                );
+                api.managed_bucket = Some(bucket.to_string());
+            }
+        }
+        Ok(api)
+    }
+    fn auth_request(&self, remote: &Remote, operation: &str, mut payload: Value) -> Result<Value> {
+        let object = payload
+            .as_object_mut()
+            .context("Invalid Git bridge request")?;
+        object.insert("operation".into(), json!(operation));
+        object.insert("api".into(), json!(self.base));
+        object.insert("owner".into(), json!(remote.owner));
+        object.insert("repo".into(), json!(remote.repo));
+        cli_helper("git-auth", &payload)
+    }
+    fn refs(&self, remote: &Remote) -> Result<Value> {
+        if let Some(bucket) = &self.managed_bucket {
+            return self.auth_request(remote, "read", json!({"bucket_id":bucket,"kind":"refs"}));
+        }
+        self.request(&remote.target(), None)
     }
     fn request(&self, path: &str, body: Option<&Value>) -> Result<Value> {
         let url = format!("{}{path}", self.base);
@@ -331,7 +414,15 @@ impl Api {
         );
         Ok(serde_json::from_slice(&data)?)
     }
-    fn mutate(&self, action: &str, path: &str, payload: Value) -> Result<Value> {
+    fn mutate(&self, remote: &Remote, action: &str, path: &str, payload: Value) -> Result<Value> {
+        if self.managed_bucket.is_some() {
+            let action = match action {
+                "refs" => "refs/update",
+                "objects.register" => "objects.register",
+                _ => bail!("Unsupported managed Git write"),
+            };
+            return self.auth_request(remote, "write", json!({"action":action,"payload":payload,"idempotency_key":uuid::Uuid::new_v4().to_string()}));
+        }
         let signed = cli_helper(
             "git-sign",
             &json!({"action":action,"target":path,"payload":payload}),
@@ -410,7 +501,41 @@ impl Api {
             network: "irys-devnet".into(),
         })
     }
-    fn read_object(&self, sha: Oid) -> Result<(ObjectType, Vec<u8>)> {
+    fn read_object(&self, remote: &Remote, sha: Oid) -> Result<(ObjectType, Vec<u8>)> {
+        if let Some(bucket) = &self.managed_bucket {
+            let result = self.auth_request(
+                remote,
+                "read",
+                json!({"bucket_id":bucket,"kind":"object","sha":sha.to_string()}),
+            )?;
+            let mapping = &result["mapping"];
+            ensure!(
+                mapping["git_sha1"].as_str() == Some(sha.to_string().as_str()),
+                "Managed object mapping does not match requested hash"
+            );
+            let kind = match mapping["object_type"].as_str() {
+                Some("commit") => ObjectType::Commit,
+                Some("tree") => ObjectType::Tree,
+                Some("blob") => ObjectType::Blob,
+                Some("tag") => ObjectType::Tag,
+                _ => bail!("Invalid managed Git object type"),
+            };
+            let encoded = result["content_base64"]
+                .as_str()
+                .context("Managed object has no content")?;
+            ensure!(
+                encoded.len() <= (64 * 1024 * 1024usize).div_ceil(3) * 4,
+                "Managed object exceeds reconstruction bound"
+            );
+            let data = URL_SAFE_NO_PAD.decode(encoded)?;
+            ensure!(
+                data.len() <= 64 * 1024 * 1024
+                    && mapping["size"].as_u64() == Some(data.len() as u64)
+                    && Oid::hash_object(kind, &data)? == sha,
+                "Managed Git object integrity check failed"
+            );
+            return Ok((kind, data));
+        }
         let response = self
             .client
             .get(format!("{}/api/v1/bucket/objects/{sha}", self.base))
@@ -472,7 +597,7 @@ fn closure(repo: &Repository, roots: &[Oid]) -> Result<Vec<Oid>> {
     }
     Ok(objects)
 }
-fn fetch_objects(api: &Api, repo: &Repository, roots: &[Oid]) -> Result<()> {
+fn fetch_objects(api: &Api, remote: &Remote, repo: &Repository, roots: &[Oid]) -> Result<()> {
     let odb = repo.odb()?;
     let mut queue = roots.to_vec();
     let mut seen = HashSet::new();
@@ -481,7 +606,7 @@ fn fetch_objects(api: &Api, repo: &Repository, roots: &[Oid]) -> Result<()> {
             continue;
         }
         if !odb.exists(sha) {
-            let (kind, data) = api.read_object(sha)?;
+            let (kind, data) = api.read_object(remote, sha)?;
             ensure!(
                 odb.write(kind, &data)? == sha,
                 "Written Git object hash mismatch"
@@ -493,12 +618,14 @@ fn fetch_objects(api: &Api, repo: &Repository, roots: &[Oid]) -> Result<()> {
 }
 fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
     let repo = Repository::open_from_env()?;
-    let identity = cli_helper("git-identity", &json!({}))?;
-    ensure!(
-        identity["owner"].as_str() == Some(remote.owner.as_str()),
-        "Signing key does not own this repository"
-    );
-    let snapshot = api.request(&remote.target(), None)?;
+    if api.managed_bucket.is_none() {
+        let identity = cli_helper("git-identity", &json!({}))?;
+        ensure!(
+            identity["owner"].as_str() == Some(remote.owner.as_str()),
+            "Signing key does not own this repository"
+        );
+    }
+    let snapshot = api.refs(remote)?;
     let refs = snapshot["refs"]
         .as_object()
         .context("Invalid ref listing")?;
@@ -528,13 +655,15 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
     }
     let objects = closure(&repo, &roots)?;
     let mut existing = HashSet::new();
-    for batch in objects.chunks(256) {
-        let response = api.request(
-            "/api/v1/bucket/objects/lookup",
-            Some(&json!({"shas":batch.iter().map(ToString::to_string).collect::<Vec<_>>()})),
-        )?;
-        if let Some(map) = response["objects"].as_object() {
-            existing.extend(map.keys().cloned());
+    if api.managed_bucket.is_none() {
+        for batch in objects.chunks(256) {
+            let response = api.request(
+                "/api/v1/bucket/objects/lookup",
+                Some(&json!({"shas":batch.iter().map(ToString::to_string).collect::<Vec<_>>()})),
+            )?;
+            if let Some(map) = response["objects"].as_object() {
+                existing.extend(map.keys().cloned());
+            }
         }
     }
     let missing: Vec<_> = objects
@@ -550,6 +679,7 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
             batch.push(api.upload_object(*sha, object.kind(), object.data())?);
             if batch.len() == 16 || i + 1 == missing.len() {
                 api.mutate(
+                    remote,
                     "objects.register",
                     "/api/v1/bucket/objects/register",
                     json!({"objects":batch}),
@@ -565,7 +695,7 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
             payload["head"] = json!(head);
         }
     }
-    api.mutate("refs", &remote.target(), payload)?;
+    api.mutate(remote, "refs", &remote.target(), payload)?;
     Ok(())
 }
 fn read_batch(input: &mut impl BufRead, first: String, prefix: &str) -> Result<Vec<String>> {
@@ -597,7 +727,7 @@ fn run() -> Result<()> {
             .or(args.get(1))
             .context("Usage: git-remote-permahub <name> <url>")?,
     )?;
-    let api = Api::new()?;
+    let api = Api::new(&remote)?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     loop {
@@ -614,7 +744,7 @@ fn run() -> Result<()> {
                 writeln!(output, "fetch\npush\noption\n")?;
             }
             "list" | "list for-push" => {
-                let snapshot = api.request(&remote.target(), None)?;
+                let snapshot = api.refs(&remote)?;
                 let refs = snapshot["refs"]
                     .as_object()
                     .context("Invalid ref response")?;
@@ -660,7 +790,7 @@ fn run() -> Result<()> {
                         )?)
                     })
                     .collect();
-                fetch_objects(&api, &Repository::open_from_env()?, &roots?)?;
+                fetch_objects(&api, &remote, &Repository::open_from_env()?, &roots?)?;
                 writeln!(output)?;
             }
             _ if line.starts_with("push ") => {

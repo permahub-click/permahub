@@ -1,0 +1,55 @@
+{
+  "at": "2026-12-07T06:52:33.518Z",
+  "url": "https://permahub-beta.hackonteam.workers.dev/",
+  "viewport": "1440 × 1000",
+  "samples": [
+    {
+      "selector": ".terminal-foot",
+      "text": "preview only — run commands locallyED25519 / ARWEAVE / CLOUDFLARE",
+      "fontSize": "8.32px",
+      "foreground": "rgb(105, 114, 99)",
+      "background": "rgb(12, 16, 13)",
+      "backgroundSelector": "DIV.terminal-card",
+      "method": "Computed text color and nearest solid ancestor background. No raster sampling.",
+      "contrast": 3.82,
+      "threshold": 4.5,
+      "pass": false
+    },
+    {
+      "selector": ".footer-note",
+      "text": "BUILT TO STAY · PERMAHUB.CLICK",
+      "fontSize": "8.16px",
+      "foreground": "rgb(89, 98, 83)",
+      "background": "rgb(7, 9, 8)",
+      "backgroundSelector": "BODY.",
+      "method": "Computed text color and nearest solid ancestor background. No raster sampling.",
+      "contrast": 3.13,
+      "threshold": 4.5,
+      "pass": false
+    },
+    {
+      "selector": ".pillar-meta",
+      "text": "01 / OWNERSHIP",
+      "fontSize": "8.32px",
+      "foreground": "rgb(102, 112, 95)",
+      "background": "rgb(13, 17, 13)",
+      "backgroundSelector": "ARTICLE.pillar-card pillar-identity",
+      "method": "Computed text color and nearest solid ancestor background. No raster sampling.",
+      "contrast": 3.67,
+      "threshold": 4.5,
+      "pass": false
+    },
+    {
+      "selector": ".result-time",
+      "text": "permanent",
+      "fontSize": "9.76px",
+      "foreground": "rgb(100, 115, 91)",
+      "background": "rgb(12, 16, 13)",
+      "backgroundSelector": "DIV.terminal-card",
+      "method": "Computed text color and nearest solid ancestor background. No raster sampling.",
+      "contrast": 3.78,
+      "threshold": 4.5,
+      "pass": false
+    }
+  ]
+}

@@ -1,6 +1,17 @@
-import { opaqueId, integer, label } from '@permahub/shared/contracts/v2';
+import {
+  opaqueId,
+  integer,
+  label,
+  strictObject,
+  text,
+  optional,
+  literal,
+  enumeration,
+} from '@permahub/shared/contracts/v2';
 import { getWorkspaceScope, refreshWorkspaceProjects, workspaceCommand, type WorkspaceScope } from './workspace';
 import { record, V2Error, type Row } from './v2-api';
+import { action, detailRows, timestamp, safeHttps, formError, clearFormError } from './ui';
+import { readReferences, hydrateReferences } from './references';
 
 // Exact public interface: packages/worker/src/modules/products/API.md. No
 // provider protocol, credential material or inferred v1 write adapter lives here.
@@ -53,10 +64,13 @@ function renderSandboxMonitor(section: HTMLElement, rows: Row[]): void {
   ).length;
   const banner = make('section', '', 'record-row');
   banner.append(
-    make('strong', `Akash Sandbox Monitor · ${active} running · ${ready} ready · ${unknown} reconciling/unknown`),
+    make(
+      'strong',
+      `Akash Sandbox Monitor · ${active} requested running · ${ready} observed ready · ${unknown} reconciling/unknown`,
+    ),
     make(
       'p',
-      'Bounded testnet policy: 5 AKT (5,000,000 uAKT) monthly escrow cap · max 7-day preview TTL · Mainnet blocked.',
+      'Akash Sandbox Preview only. Configured policy and reservations appear in Usage; unknown provider observations do not prove readiness. Mainnet is unavailable.',
       'muted',
     ),
   );
@@ -84,14 +98,64 @@ function renderWorkloadStatus(details: HTMLElement, row: Row): void {
       : record(row.endpoint) && typeof row.endpoint.url === 'string'
         ? row.endpoint.url
         : null;
-  if (endpointUrl) {
-    const link = make('a', `Preview endpoint: ${endpointUrl}`);
-    link.href = endpointUrl;
+  const safeEndpoint = safeHttps(endpointUrl);
+  if (safeEndpoint) {
+    const link = make('a', `Preview endpoint: ${safeEndpoint}`);
+    link.href = safeEndpoint;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     details.append(link);
   }
 }
+// Validate the public draft objects before replacing any editor fields. Unknown
+// fields or unsupported references must never be silently dropped on the next save.
+const forgeMetadata = strictObject({
+  name: label,
+  description: optional(text(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]{0,4096}$/u, 4096)),
+  homepage: optional(text(/^https:\/\/[^\s@]+$/, 512)),
+});
+const forgeReferenceFields = {
+  path: (value: unknown) => {
+    const path = text(/^[^\x00-\x20\x7f\\?#%]+$/, 512)(value);
+    if (path.startsWith('/') || path.split('/').some((part) => !part || part === '.' || part === '..'))
+      throw new Error('Unsupported artifact path.');
+    return path;
+  },
+  sha256: text(/^[0-9a-f]{64}$/, 64),
+  size: integer,
+};
+const forgeStorageReference = strictObject({
+  ...forgeReferenceFields,
+  kind: enumeration(['archive', 'source', 'document'] as const),
+  backend: literal('irys'),
+  network: literal('irys-devnet'),
+  locator: text(/^[A-Za-z0-9_-]{1,128}$/, 128),
+});
+const forgeImageReference = strictObject({
+  ...forgeReferenceFields,
+  kind: literal('oci-image'),
+  image: text(
+    /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?\/[a-z0-9]+(?:[._/-][a-z0-9]+)*@sha256:[0-9a-f]{64}$/,
+    512,
+  ),
+});
+const forgeManifest = strictObject({
+  schema_version: literal(1),
+  artifacts: (value: unknown) => {
+    if (!Array.isArray(value) || !value.length || value.length > 128) throw new Error('Unsupported artifacts.');
+    const artifacts = value.map((item) => {
+      if (record(item) && item.kind === 'oci-image') {
+        const artifact = forgeImageReference(item);
+        if (!artifact.image.endsWith(`@sha256:${artifact.sha256}`)) throw new Error('Unsupported image digest.');
+        return artifact;
+      }
+      return forgeStorageReference(item);
+    });
+    if (new Set(artifacts.map((item) => item.path)).size !== artifacts.length)
+      throw new Error('Duplicate artifact paths.');
+    return artifacts;
+  },
+});
 const controllers: (() => Promise<void>)[] = [];
 for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
   const kind = root.dataset.product as Kind,
@@ -103,7 +167,8 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     mainChannel: Row | undefined,
     read = new AbortController(),
     turn = 0,
-    pending = false;
+    pending = false,
+    draftReady = false;
   const scope = () => {
     const current = getWorkspaceScope();
     return current?.project?.kind === definition.project ? current : null;
@@ -111,12 +176,17 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
   const active = () => resources.find((row) => row.id === picker.value);
   function buttons(): void {
     root.querySelectorAll<HTMLButtonElement>('button[type="submit"]').forEach((button) => {
+      const command = button.closest('form')?.dataset.productCommand;
       button.disabled =
-        pending || !scope() || (button.closest('form')?.dataset.productCommand !== 'create' && !active());
+        pending ||
+        !scope() ||
+        (command !== 'create' && !active()) ||
+        (kind === 'appforge' && (command === 'draft' || command === 'forge-release') && !draftReady);
     });
   }
   function clear(): void {
     mainChannel = undefined;
+    draftReady = false;
     read.abort();
     read = new AbortController();
     turn++;
@@ -126,10 +196,14 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     find('[data-product-records]').replaceChildren();
     feedback.textContent = '';
     find('[data-resource-evidence]').replaceChildren();
+    find('[data-resource-summary]').replaceChildren();
     buttons();
   }
   async function load(): Promise<void> {
-    const previous = picker.value;
+    const destination = location.pathname.replace(/\/$/, '').split('/').pop();
+    const routeKind = kind === 'bucket' ? 'buckets' : kind;
+    const requested = destination === routeKind ? new URLSearchParams(location.search).get('resource') : null;
+    const previous = requested ?? picker.value;
     clear();
     const context = scope(),
       revision = turn;
@@ -165,9 +239,15 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
         picker.append(option);
       }
       if (rows.some((row) => row.id === previous)) picker.value = previous;
+      else if (requested) {
+        picker.prepend(new Option('Requested resource is unavailable', ''));
+        picker.value = '';
+        feedback.textContent =
+          'This resource is unavailable in the selected project. Choose an authorized resource to continue.';
+      }
       find('[data-product-details]').hidden = !rows.length;
       if (!rows.length) feedback.textContent = 'No resources in this project. Create one to start managing metadata.';
-      else await history(context, revision);
+      else if (active()) await history(context, revision);
     } catch (error) {
       if (revision === turn && !read.signal.aborted) {
         feedback.textContent = reason(error);
@@ -180,8 +260,211 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
       }
     }
   }
+  function showSummary(context: WorkspaceScope, pages: Map<string, Row[]>): void {
+    const target = find('[data-resource-summary]'),
+      resource = active();
+    target.replaceChildren();
+    if (!resource) return;
+    if (kind === 'sites') {
+      const channels = pages.get('sites/channels') || [],
+        releases = pages.get('sites/releases') || [];
+      const main = channels.find((row) => row.branch === 'main');
+      const activeRelease = releases.find((row) => row.id === main?.active_release_id);
+      target.append(
+        make('h3', 'Active content'),
+        detailRows([
+          ['Main channel', String(main?.active_release_id ?? 'No active release')],
+          ['Release label', String(activeRelease?.label ?? 'Not observed')],
+          [
+            'Content generation',
+            String(activeRelease?.active_generation_id ?? activeRelease?.generation_id ?? 'Not observed'),
+          ],
+          ['Content checked', timestamp(activeRelease?.verified_at)],
+          ['Routing', String(main?.route_state ?? 'Not observed')],
+          ['TLS', 'Not independently observed'],
+        ]),
+      );
+      const publish = action(
+        'Publish Site release',
+        () => {
+          const params = new URLSearchParams({
+            workspace: String(context.workspace.id),
+            project: String(context.project!.id),
+            resource: String(resource.id),
+          });
+          window.dispatchEvent(new CustomEvent('permahub:navigate', { detail: `/publish?${params}` }));
+        },
+        'primary',
+      );
+      publish.dataset.publishOpen = '';
+      target.append(publish);
+      if (!pages.has('sites/channels') || !pages.has('sites/releases'))
+        target.append(
+          make(
+            'p',
+            'Some channel or release evidence is unavailable. Refresh before changing content.',
+            'inline-alert warning',
+          ),
+        );
+      if (releases.some((row) => row.generation_state === 'failed'))
+        target.append(
+          make(
+            'p',
+            'A release has failed content verification. Inspect its evidence below; the latest release is not necessarily the active release.',
+            'inline-alert warning',
+          ),
+        );
+    } else if (kind === 'fullstack') {
+      const workloads = (pages.get('workloads') || []).filter((row) => row.service_id === resource.id);
+      const latest = [...workloads].sort((a, b) => Number(b.created_at) - Number(a.created_at))[0];
+      target.append(make('h3', 'Preview observations'));
+      if (!latest) {
+        target.append(
+          make(
+            'p',
+            'No Preview workload observed. Register a digest-pinned release and review capabilities before requesting compute.',
+            'muted',
+          ),
+        );
+        return;
+      }
+      const pipeline = make('div', '', 'task-grid');
+      for (const [title, text] of [
+        ['Requested', `Desired: ${display(latest.desired_state)} · generation ${display(latest.desired_generation)}`],
+        [
+          'Provider observation',
+          `Chain: ${display(latest.chain_state ?? 'unknown')} · lease: ${display(latest.lease_state ?? 'unknown')}`,
+        ],
+        [
+          'Application readiness',
+          `Runtime: ${display(latest.runtime_state ?? 'unknown')} · endpoint reachability: ${display(latest.endpoint_reachable)}`,
+        ],
+      ]) {
+        const card = make('section', '', 'panel detail');
+        card.append(make('h3', title), make('p', text));
+        pipeline.append(card);
+      }
+      target.append(
+        pipeline,
+        make(
+          'p',
+          `Last observed ${timestamp(latest.observed_at)} · ${display(latest.observation_status)}. Desired state and provider evidence are independent.`,
+          'muted',
+        ),
+      );
+      if (latest.desired_state === 'running')
+        target.append(action('Stop Preview', () => void stopWorkload(context, latest)));
+    } else if (kind === 'appforge') {
+      const drafts = pages.get('appforge/drafts'),
+        draft = drafts?.[0],
+        releases = pages.get('appforge/releases') || [];
+      target.append(
+        make('h3', 'Application metadata'),
+        detailRows([
+          ['Draft', drafts ? (draft ? `Version ${draft.version}` : 'Not saved') : 'Unavailable'],
+          ['Immutable releases', String(releases.length)],
+          ['Referenced bytes', 'Availability requires separate verification'],
+        ]),
+      );
+      const form = find<HTMLFormElement>('[data-product-command=draft]');
+      try {
+        // A failed query is not an empty draft. Parse all fields before touching
+        // the form, including on a refresh of an already loaded draft/version.
+        if (!drafts || drafts.length > 1) throw new Error('Draft unavailable.');
+        const version = draft ? integer(draft.version) : 0;
+        const loadedVersion =
+          form.dataset.resource === String(resource.id) ? Number(form.dataset.savedVersion ?? 0) : 0;
+        if (version < loadedVersion) throw new Error('Draft read is older than the loaded version.');
+        if (draft && (!version || draft.id !== resource.id || draft.app_id !== resource.id))
+          throw new Error('Unsupported draft identity or version.');
+        const metadata = forgeMetadata(draft ? draft.metadata : { name: resource.name });
+        const artifacts = draft ? forgeManifest(draft.manifest).artifacts : [];
+        if (form.dataset.resource !== String(resource.id) || form.dataset.savedVersion !== String(version)) {
+          hydrateReferences(form, metadata, artifacts, version);
+          form.dataset.resource = String(resource.id);
+          form.dataset.savedVersion = String(version);
+        }
+        const publish = find<HTMLFormElement>('[data-product-command=forge-release]');
+        publish.querySelector<HTMLInputElement>('[name=draft_version]')!.value = version ? String(version) : '';
+        draftReady = true;
+      } catch {
+        draftReady = false;
+        target.append(
+          make(
+            'p',
+            'Draft fields could not be loaded. Your entries are preserved. Refresh before saving or publishing.',
+            'inline-alert warning',
+          ),
+        );
+      }
+      buttons();
+    } else {
+      target.append(
+        make('h3', 'Stored content'),
+        detailRows([
+          ['Active generation', String(resource.active_generation_id ?? 'None')],
+          ['Repository records', String((pages.get('bucket/repos') || []).length)],
+          ['Transport', 'Legacy Git reads remain public; visibility is metadata intent'],
+        ]),
+      );
+    }
+  }
+  async function stopWorkload(context: WorkspaceScope, workload: Row): Promise<void> {
+    if (pending) return;
+    const dialog = document.getElementById('action-dialog') as HTMLDialogElement;
+    const title = document.getElementById('action-title')!,
+      content = document.getElementById('action-content')!;
+    title.textContent = 'Stop Preview?';
+    content.replaceChildren(
+      make(
+        'p',
+        `Service ${active()?.name} · Workload ${workload.id} · Release ${workload.desired_release_id} · Akash Sandbox.`,
+      ),
+      make(
+        'p',
+        'This closes the deployment. It cannot be resumed. A later deployment creates new compute resources. An accepted stop request is not confirmed closure or settlement.',
+      ),
+    );
+    const controls = make('form', '', 'actions');
+    controls.method = 'dialog';
+    const cancel = make('button', 'Cancel', 'button quiet');
+    cancel.value = 'cancel';
+    cancel.autofocus = true;
+    const confirm = make('button', 'Request Stop', 'button danger');
+    confirm.value = 'confirm';
+    controls.append(cancel, confirm);
+    content.append(controls);
+    dialog.returnValue = '';
+    dialog.showModal();
+    cancel.focus();
+    const allowed = await new Promise<boolean>((resolve) =>
+      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }),
+    );
+    if (!allowed || context.generation !== getWorkspaceScope()?.generation) return;
+    pending = true;
+    buttons();
+    try {
+      const result = await workspaceCommand(
+        `/api/v2/workloads/${workload.id}/stop`,
+        'workloads.stop',
+        { expected_version: workload.version, reason: 'user' },
+        context.client,
+      );
+      if (context.generation !== getWorkspaceScope()?.generation) return;
+      await load();
+      feedback.textContent = `Stop request ${result.status} · Operation ${result.operation_id}. Inspect provider observations for confirmed closure; settlement is separate.`;
+    } catch (error) {
+      feedback.textContent = reason(error);
+      feedback.dataset.error = 'true';
+    } finally {
+      pending = false;
+      buttons();
+    }
+  }
   async function history(context: WorkspaceScope, revision: number): Promise<void> {
     mainChannel = undefined;
+    draftReady = false;
+    buttons();
     const resource = active();
     if (!resource) return;
     const resourceId = resource.id,
@@ -202,6 +485,14 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     );
     if (revision !== turn || context.generation !== getWorkspaceScope()?.generation || resourceId !== active()?.id)
       return;
+    showSummary(
+      context,
+      new Map(
+        results.flatMap((result) =>
+          result.status === 'fulfilled' ? [[result.value.query, result.value.page.items] as [string, Row[]]] : [],
+        ),
+      ),
+    );
     results.forEach((result, index) => {
       const section = make('section', '', 'section-block');
       section.append(make('h3', definition.queries[index]!));
@@ -344,12 +635,15 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
           throw new Error(`Enter a nonempty valid JSON array for ${name}.`);
         }
       };
+      clearFormError(form);
       void (async () => {
         pending = true;
         buttons();
         feedback.dataset.error = 'false';
         feedback.textContent = 'Signing request locally…';
         try {
+          if (kind === 'appforge' && (command === 'draft' || command === 'forge-release') && !draftReady)
+            throw new Error('Refresh and load the current draft before saving or publishing.');
           let path = `/api/v2/${definition.path}`,
             action = `${definition.action}.create`,
             payload: Row =
@@ -482,7 +776,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
                     ...(string('description') ? { description: string('description') } : {}),
                     ...(string('homepage') ? { homepage: string('homepage') } : {}),
                   },
-                  manifest: { schema_version: 1, artifacts: json('artifacts') },
+                  manifest: { schema_version: 1, artifacts: readReferences(form) },
                 };
                 break;
               case 'forge-release':
@@ -525,10 +819,12 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
           if (command === 'create') await refreshWorkspaceProjects();
           else await load();
           feedback.textContent = text;
+          window.dispatchEvent(new CustomEvent('permahub:resources-changed'));
         } catch (error) {
           if (context.generation === getWorkspaceScope()?.generation) {
             feedback.textContent = reason(error);
             feedback.dataset.error = 'true';
+            formError(form, error);
           }
         } finally {
           pending = false;
@@ -538,15 +834,34 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     }),
   );
   picker.addEventListener('change', () => {
+    const context = scope();
+    if (context) {
+      const url = new URL(location.href);
+      url.searchParams.set('workspace', String(context.workspace.id));
+      url.searchParams.set('project', String(context.project!.id));
+      if (picker.value) url.searchParams.set('resource', picker.value);
+      else url.searchParams.delete('resource');
+      window.history.replaceState(null, '', url.pathname + url.search);
+    }
+    root.querySelectorAll<HTMLFormElement>('[data-product-command]').forEach((form) => {
+      if (form.dataset.productCommand !== 'create') {
+        // Hydration replaces AppForge draft fields only after a complete valid read.
+        if (form.dataset.productCommand !== 'draft') form.reset();
+        clearFormError(form);
+      }
+    });
     read.abort();
     read = new AbortController();
-    const context = scope();
     if (context)
       void history(context, ++turn).catch((error) => {
         feedback.textContent = reason(error);
       });
   });
   find('[data-product-refresh]').addEventListener('click', () => void load());
+  window.addEventListener('permahub:destination', () => {
+    const route = kind === 'bucket' ? 'buckets' : kind;
+    if (location.pathname.replace(/\/$/, '') === `/${route}` && scope()) void load();
+  });
   controllers.push(load);
   buttons();
 }

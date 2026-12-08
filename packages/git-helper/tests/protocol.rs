@@ -15,7 +15,14 @@ use std::{
 
 #[test]
 fn protocol_stdout_contains_only_frames() {
+    let home = tempfile::tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_git-remote-permahub"))
+        .env("HOME", home.path())
+        .env("PERMAHUB_API_URL", "https://api.permahub.click")
+        .env_remove("PERMAHUB_ENVIRONMENT")
+        .env_remove("PERMAHUB_CLI_BIN")
+        .env_remove("PERMAHUB_KEY_FILE")
+        .env_remove("PERMAHUB_KEY_PASSPHRASE")
         .args([
             "origin",
             &format!("permahub://ed25519:{}/test", "a".repeat(64)),
@@ -137,6 +144,11 @@ fn native_git_clone_is_anonymous_and_preserves_tag_and_symbolic_head() {
         .env("HOME", home.path())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("PERMAHUB_API_URL", format!("http://{address}"))
+        .env_remove("PERMAHUB_ENVIRONMENT")
+        .env_remove("PERMAHUB_CLI_BIN")
+        .env_remove("PERMAHUB_KEY_FILE")
+        .env_remove("PERMAHUB_KEY_PASSPHRASE")
+        .env("GIT_EXEC_PATH", binary)
         .env(
             "PATH",
             format!("{}:{}", binary.display(), std::env::var("PATH").unwrap()),

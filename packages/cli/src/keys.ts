@@ -248,6 +248,47 @@ export async function migrateKey(
   await writeEncrypted(destination, key, password);
   return destination;
 }
+/** Account login creates only the local signing key; existing identities always win.
+ * With PERMAHUB_KEY_PASSPHRASE it uses the existing encrypted format; otherwise
+ * the seed is protected by the private 0700 directory and 0600 device file.
+ */
+export async function loginKey(filename = 'key.json'): Promise<KeyFile> {
+  keyPath(filename);
+  await secureDirectory(true);
+  try {
+    return await loadKey(filename);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const jwk = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
+  const key: KeyFile = {
+    version: 1,
+    algorithm: 'ed25519',
+    private_key: hex(fromBase64(jwk.d!)),
+    public_key: hex(fromBase64(jwk.x!)),
+  };
+  try {
+    if (process.env.PERMAHUB_KEY_PASSPHRASE) await writeEncrypted(filename, key, passphrase());
+    else {
+      const target = keyPath(filename),
+        temporary = join(keyDirectory(), `.key-${randomUUID()}.tmp`);
+      const file = await open(temporary, 'wx', 0o600);
+      try {
+        await file.writeFile(JSON.stringify(key) + '\n');
+        await file.sync();
+        await file.close();
+        await link(temporary, target);
+      } finally {
+        await file.close();
+        await unlink(temporary);
+      }
+    }
+    return key;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    return loadKey(filename);
+  }
+}
 export async function initKeys(): Promise<KeyFile> {
   await secureDirectory(true);
   const existing = new Map<string, KeyFile>(),

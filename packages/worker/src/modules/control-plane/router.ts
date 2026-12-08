@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { projectPermission, workspacePermission } from '../access/policy';
 import { ContractError, queryPayload, type CommandResult, type QueryPayload } from '@permahub/shared/contracts/v2';
 import type { Env } from '../../core';
 import {
@@ -10,6 +11,7 @@ import {
 } from './commands';
 import { claimAccount, changeKey, createProject, createWorkspace, revokeKey } from './identity';
 import { cancelRecovery, configureRecovery, finalizeRecovery, requestRecovery, reviewRecovery } from './recovery';
+import { storageUsageStatement, summarizeStorageUsage } from '../products/storage';
 export const v2Router = new Hono<{ Bindings: Env }>();
 v2Router.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store');
@@ -140,8 +142,14 @@ for (const kind of ['workspaces', 'projects', 'operations', 'activity'] as const
   query(`/${kind}/query`, `${kind}.query`, async (ctx, p) => {
     const table = tables[kind],
       limit = p.limit ?? 50,
-      conditions = ['account_id=?', 'id>?'],
-      values: (string | number)[] = [ctx.envelope.account_id, p.cursor ?? ''];
+      permission =
+        kind === 'workspaces'
+          ? workspacePermission('workspaces.id', ctx.envelope.account_id)
+          : kind === 'projects'
+            ? projectPermission('projects.id', ctx.envelope.account_id)
+            : { predicate: 'account_id=?', values: [ctx.envelope.account_id] },
+      conditions = [permission.predicate, 'id>?'],
+      values = [...permission.values, p.cursor ?? ''];
     if (p.workspace_id) {
       if (kind === 'projects') {
         conditions.push('workspace_id=?');
@@ -246,6 +254,7 @@ query('/usage/query', 'usage.query', async (ctx, p) => {
       .bind(account, p.cursor ? 1 : 0, account, String(anchor), limit + 1),
     ctx.db.prepare('SELECT 1 FROM meter_policies WHERE account_id=? LIMIT 1').bind(account),
     ctx.db.prepare("SELECT * FROM entitlement_versions WHERE policy_version='free-v1' LIMIT 1").bind(),
+    storageUsageStatement(ctx.db, account),
   ]);
   if (p.cursor && !result[0]!.results.length)
     throw new ContractError('payload.cursor', 'Usage cursor is no longer available');
@@ -256,6 +265,7 @@ query('/usage/query', 'usage.query', async (ctx, p) => {
     items: page.map(({ cursor_position, ...item }) => item),
     next_cursor: rows.length > limit ? `usage1_${BigInt(String(last!.cursor_position)).toString(16)}` : null,
     policy_status: result[2]!.results.length ? 'configured_records' : 'POLICY_UNCONFIGURED',
+    storage: summarizeStorageUsage(account, result[4]!.results),
     observed_at: Math.floor(Date.now() / 1000),
   };
 });

@@ -1,0 +1,1529 @@
+{
+  "at": "2026-12-07T08:00:31.793Z",
+  "timezone": "Asia/Saigon",
+  "target": "file:///home/bernieweb3/projects/permahub/design-review/2026-12-07-v2/permahub-v2.html",
+  "layout": [
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Pick up where you left off.",
+      "primaryY": 294
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Bucket",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#bucket",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Static Sites",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Northstar docs",
+      "primaryY": 234.5
+    },
+    {
+      "route": "#release",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Update navigation",
+      "primaryY": 255.5
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Fullstack",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "AppForge",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#forge",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Northstar app",
+      "primaryY": 277.5
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Pick up where you left off.",
+      "primaryY": 220.5
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Bucket",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#bucket",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Static Sites",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Northstar docs",
+      "primaryY": 218.5
+    },
+    {
+      "route": "#release",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Update navigation",
+      "primaryY": 218.5
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Fullstack",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "AppForge",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#forge",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Northstar app",
+      "primaryY": 239.5
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Pick up where you left off.",
+      "primaryY": 151
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Bucket",
+      "primaryY": 115
+    },
+    {
+      "route": "#bucket",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Static Sites",
+      "primaryY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Northstar docs",
+      "primaryY": 149
+    },
+    {
+      "route": "#release",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Update navigation",
+      "primaryY": 149
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Fullstack",
+      "primaryY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "AppForge",
+      "primaryY": 115
+    },
+    {
+      "route": "#forge",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Northstar app",
+      "primaryY": 149
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Pick up where you left off.",
+      "primaryY": 151
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Bucket",
+      "primaryY": 115
+    },
+    {
+      "route": "#bucket",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Static Sites",
+      "primaryY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Northstar docs",
+      "primaryY": 149
+    },
+    {
+      "route": "#release",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Update navigation",
+      "primaryY": 149
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Fullstack",
+      "primaryY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "AppForge",
+      "primaryY": 115
+    },
+    {
+      "route": "#forge",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Northstar app",
+      "primaryY": 149
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "light",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Pick up where you left off.",
+      "primaryY": 151
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Bucket",
+      "primaryY": 115
+    },
+    {
+      "route": "#bucket",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Static Sites",
+      "primaryY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Northstar docs",
+      "primaryY": 149
+    },
+    {
+      "route": "#release",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Update navigation",
+      "primaryY": 149
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Fullstack",
+      "primaryY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "AppForge",
+      "primaryY": 115
+    },
+    {
+      "route": "#forge",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Northstar app",
+      "primaryY": 149
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Pick up where you left off.",
+      "primaryY": 294
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Bucket",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#bucket",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Static Sites",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Northstar docs",
+      "primaryY": 234.5
+    },
+    {
+      "route": "#release",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Update navigation",
+      "primaryY": 255.5
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Fullstack",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "AppForge",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#forge",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Northstar app",
+      "primaryY": 277.5
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Pick up where you left off.",
+      "primaryY": 220.5
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Bucket",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#bucket",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Static Sites",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Northstar docs",
+      "primaryY": 218.5
+    },
+    {
+      "route": "#release",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Update navigation",
+      "primaryY": 218.5
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Fullstack",
+      "primaryY": 184.5
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "AppForge",
+      "primaryY": 205.5
+    },
+    {
+      "route": "#forge",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Northstar app",
+      "primaryY": 239.5
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Pick up where you left off.",
+      "primaryY": 151
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Bucket",
+      "primaryY": 115
+    },
+    {
+      "route": "#bucket",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Static Sites",
+      "primaryY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Northstar docs",
+      "primaryY": 149
+    },
+    {
+      "route": "#release",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Update navigation",
+      "primaryY": 149
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Fullstack",
+      "primaryY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "AppForge",
+      "primaryY": 115
+    },
+    {
+      "route": "#forge",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Northstar app",
+      "primaryY": 149
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Pick up where you left off.",
+      "primaryY": 151
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Bucket",
+      "primaryY": 115
+    },
+    {
+      "route": "#bucket",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Static Sites",
+      "primaryY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Northstar docs",
+      "primaryY": 149
+    },
+    {
+      "route": "#release",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Update navigation",
+      "primaryY": 149
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Fullstack",
+      "primaryY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "AppForge",
+      "primaryY": 115
+    },
+    {
+      "route": "#forge",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Northstar app",
+      "primaryY": 149
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "dark",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "h1": "From content to a verified release."
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "A home forwhat you build."
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Your identity.Your workspace."
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Pick up where you left off.",
+      "primaryY": 151
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Bucket",
+      "primaryY": 115
+    },
+    {
+      "route": "#bucket",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Research archive"
+    },
+    {
+      "route": "#repo",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "research"
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Static Sites",
+      "primaryY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Northstar docs",
+      "primaryY": 149
+    },
+    {
+      "route": "#release",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Update navigation",
+      "primaryY": 149
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Fullstack",
+      "primaryY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Preview API"
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "AppForge",
+      "primaryY": 115
+    },
+    {
+      "route": "#forge",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Northstar app",
+      "primaryY": 149
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Usage"
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Activity"
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Workspace settings"
+    },
+    {
+      "route": "#create",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "What are you building?"
+    },
+    {
+      "route": "#create/sites",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "Create Static Site"
+    },
+    {
+      "route": "#publish",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "h1": "From content to a verified release."
+    }
+  ],
+  "checks": [
+    {
+      "name": "Responsive matrix",
+      "pass": true,
+      "combinations": 190,
+      "overflows": []
+    },
+    {
+      "name": "Quick find query and Enter navigation",
+      "pass": true
+    },
+    {
+      "name": "Ctrl K, Escape and focus return",
+      "pass": true
+    },
+    {
+      "name": "Scoped search, product filter and no-results recovery",
+      "pass": true
+    },
+    {
+      "name": "List and grid preserve resource set",
+      "pass": true
+    },
+    {
+      "name": "Star updates sidebar and resource state",
+      "pass": true
+    },
+    {
+      "name": "Coherent empty workspace and loading/error/retry",
+      "pass": true
+    },
+    {
+      "name": "Demo onboarding without actual file or key",
+      "pass": true
+    },
+    {
+      "name": "Guided project creation, field validation and draft state",
+      "pass": true
+    },
+    {
+      "name": "Repository scoped search, file preview and branch selection",
+      "pass": true
+    },
+    {
+      "name": "Resource section links and browser Back",
+      "pass": true
+    },
+    {
+      "name": "Failure preserves known active content",
+      "pass": true
+    },
+    {
+      "name": "Full-page publish: validation, retained values, retry and history update",
+      "pass": true
+    },
+    {
+      "name": "Provider unknown and safe stop request semantics",
+      "pass": true
+    },
+    {
+      "name": "Field-based reference editor, retained fields and metadata-only result",
+      "pass": true
+    },
+    {
+      "name": "Mobile menu focus containment and return",
+      "pass": true
+    },
+    {
+      "name": "200% root text size",
+      "pass": true,
+      "route": "#overview",
+      "viewport": 1280,
+      "width": 1280
+    },
+    {
+      "name": "200% root text size",
+      "pass": true,
+      "route": "#site",
+      "viewport": 1280,
+      "width": 1280
+    },
+    {
+      "name": "200% root text size",
+      "pass": true,
+      "route": "#create/sites",
+      "viewport": 1280,
+      "width": 1280
+    },
+    {
+      "name": "200% root text size",
+      "pass": true,
+      "route": "#publish",
+      "viewport": 1280,
+      "width": 1280
+    },
+    {
+      "name": "Skip link preserves resource route",
+      "pass": true
+    },
+    {
+      "name": "Site text-spacing geometry",
+      "pass": true,
+      "viewport": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "No JavaScript error or HTTP request",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "requests": []
+}

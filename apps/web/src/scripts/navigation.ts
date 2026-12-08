@@ -23,10 +23,19 @@ export const destinations = {
     label: 'Activity',
     description: 'Durable product activity must come from an authorized operation history.',
   },
+  create: {
+    label: 'Create project',
+    description: 'Start with a task. Create project and resource metadata in your authorized workspace.',
+  },
+  publish: {
+    label: 'Publish release',
+    description: 'Choose verified content, review your Site and sign a channel change.',
+  },
   settings: { label: 'Settings', description: 'Control this browser’s appearance and memory-only signing identity.' },
 } as const;
 export type Destination = keyof typeof destinations;
 export function destinationFromPath(path: string): Destination {
   const name = path.replace(/^\/+|\/+$/g, '');
+  if (name === 'login') return 'overview';
   return Object.hasOwn(destinations, name) ? (name as Destination) : 'buckets';
 }

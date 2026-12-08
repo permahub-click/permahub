@@ -43,7 +43,8 @@ export function workspaceCountQuota(ctx: ControlContext, accountId: string): Sql
     name: 'quota:workspaces',
     noun: 'workspace',
     limit: 'workspace_count_limit',
-    countSql: "SELECT COUNT(*) FROM workspaces WHERE account_id=? AND status='active'",
+    countSql:
+      "SELECT COUNT(*) FROM workspaces WHERE account_id=? AND status='active' AND NOT EXISTS(SELECT 1 FROM standalone_bucket_containers c WHERE c.workspace_id=workspaces.id)",
     values: [accountId],
     maximum: 3,
   });
@@ -115,32 +116,37 @@ export function dailyWriteQuotaGuard(ctx: ControlContext): SqlGuard {
   };
 }
 
-export function generationStorageGuards(accountId: string, resourceId: string, requestedBytes: number): SqlGuard[] {
+export function generationStorageGuards(
+  accountId: string,
+  resourceId: string,
+  requestedBytes: number,
+  renewalGenerationId = '',
+): SqlGuard[] {
   const requested = Math.max(0, Math.trunc(requestedBytes));
+  // Final renewal insertion replaces its provisional publication attribution.
+  // Exclude only that row, retaining all other outstanding publication liability.
+  const excludeRenewal = "(source_kind<>'renewal' OR source_id<>?)";
   return [
     {
       name: 'quota:storage-account',
-      predicate:
-        "COALESCE((SELECT SUM(size) FROM product_generation_contents c JOIN product_generations g ON g.id=c.generation_id WHERE g.account_id=? AND g.state IN ('preparing','verified')),0)+? <= (SELECT storage_bytes_limit FROM entitlement_versions WHERE policy_version='free-v1')",
-      values: [accountId, requested],
+      predicate: `COALESCE((SELECT SUM(bytes) FROM storage_byte_attribution WHERE account_id=? AND ${excludeRenewal}),0)+? <= (SELECT storage_bytes_limit FROM entitlement_versions WHERE policy_version='free-v1')`,
+      values: [accountId, renewalGenerationId, requested],
       code: 'QUOTA_EXCEEDED',
       status: 429,
       message: 'Free-v1 account storage quota exceeded (limit 536870912 bytes).',
     },
     {
       name: 'quota:storage-workspace',
-      predicate:
-        "COALESCE((SELECT SUM(c.size) FROM product_generation_contents c JOIN product_generations g ON g.id=c.generation_id JOIN product_resources r ON r.id=g.resource_id JOIN projects p ON p.id=r.project_id WHERE p.workspace_id=(SELECT p2.workspace_id FROM product_resources r2 JOIN projects p2 ON p2.id=r2.project_id WHERE r2.id=?)),0)+? <= (SELECT storage_workspace_bytes_limit FROM entitlement_versions WHERE policy_version='free-v1')",
-      values: [resourceId, requested],
+      predicate: `COALESCE((SELECT SUM(bytes) FROM storage_byte_attribution WHERE account_id=? AND workspace_id=(SELECT p.workspace_id FROM product_resources r JOIN projects p ON p.id=r.project_id AND p.account_id=r.account_id WHERE r.id=? AND r.account_id=?) AND ${excludeRenewal}),0)+? <= (SELECT storage_workspace_bytes_limit FROM entitlement_versions WHERE policy_version='free-v1')`,
+      values: [accountId, resourceId, accountId, renewalGenerationId, requested],
       code: 'QUOTA_EXCEEDED',
       status: 429,
       message: 'Free-v1 workspace storage quota exceeded (limit 1073741824 bytes).',
     },
     {
       name: 'quota:storage-global',
-      predicate:
-        "COALESCE((SELECT SUM(size) FROM product_generation_contents c JOIN product_generations g ON g.id=c.generation_id WHERE g.state IN ('preparing','verified')),0)+? <= (SELECT storage_global_bytes_limit FROM entitlement_versions WHERE policy_version='free-v1')",
-      values: [requested],
+      predicate: `COALESCE((SELECT SUM(bytes) FROM storage_byte_attribution WHERE ${excludeRenewal}),0)+? <= (SELECT storage_global_bytes_limit FROM entitlement_versions WHERE policy_version='free-v1')`,
+      values: [renewalGenerationId, requested],
       code: 'QUOTA_EXCEEDED',
       status: 429,
       message: 'Permahub storage capacity reached (global limit 10737418240 bytes).',

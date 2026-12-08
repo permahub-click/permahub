@@ -1,6 +1,6 @@
 import { canonicalize, hex, sha256 } from '@permahub/shared';
 import { strictObject, literal, opaqueId, text, integer } from '@permahub/shared/contracts/v2';
-import { ControlError, type ControlContext } from '../control-plane/commands';
+import { ControlError, resourceAccount, type ControlContext } from '../control-plane/commands';
 import { content, digest, list, positive, uniquePaths } from './contracts';
 import type { ProductPorts, VerificationEvidence } from './domain';
 
@@ -199,7 +199,7 @@ export async function readbackEvidenceStatements(
   const s = readbackSummary(e.readbackSummary),
     hash = await sha256(new TextEncoder().encode(canonicalize(s)));
   if (
-    s.account_id !== ctx.envelope.account_id ||
+    s.account_id !== resourceAccount(ctx) ||
     s.generation_id !== g.id ||
     s.manifest_sha256 !== g.manifest_sha256 ||
     s.content_scope !== g.content_scope ||
@@ -218,7 +218,7 @@ export async function readbackEvidenceStatements(
       )
       .bind(
         e.evidenceRef,
-        ctx.envelope.account_id,
+        resourceAccount(ctx),
         g.id,
         hash,
         s.manifest_sha256,

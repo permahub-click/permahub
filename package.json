@@ -8,6 +8,7 @@
     "lint": "biome lint .",
     "format:check": "biome format .",
     "test:e2e": "playwright test --config apps/web/playwright.config.ts",
+    "test:docs": "playwright test --config apps/landing/playwright.config.ts",
     "test:cli:e2e": "bun scripts/cli-lifecycle.ts",
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun scripts/test.ts",

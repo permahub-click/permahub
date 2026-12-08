@@ -4,7 +4,7 @@ import worker from '../src/index';
 import type { Env } from '../src/core';
 it('scheduled cleanup does not mark failed credential revocation successful', async () => {
   const ctx = createExecutionContext(); let marked = 0;
-  const db = { withSession: () => ({ prepare: (sql: string) => {
+  const db = { withSession: () => ({ batch: async () => [], prepare: (sql: string) => {
     if (sql.includes("desired_state='stopped'")) return { all: async () => ({results:[{id:'one',account_id:'account',desired_generation:1}]}) };
     return { bind: () => ({all:async()=>({results:[]}),run:async()=>{marked++;return{meta:{changes:1}};}}) };
   } }) };

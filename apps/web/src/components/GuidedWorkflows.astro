@@ -1,0 +1,36 @@
+---
+import Icon from './Icon.astro';
+---
+<section data-surface="create" hidden aria-label="Create project" class="creation">
+  <div id="create-kind-picker" class="task-grid">
+    {[
+      { kind:'bucket', icon:'buckets' as const, title:'Store files & Git', label:'Bucket', copy:'Files, repositories and content generations.' },
+      { kind:'sites', icon:'sites' as const, title:'Publish a website', label:'Static Sites', copy:'Site metadata, verified content and release history.' },
+      { kind:'fullstack', icon:'fullstack' as const, title:'Run a Preview', label:'Fullstack', copy:'Services and explicit Akash Sandbox Preview requests.' },
+      { kind:'appforge', icon:'appforge' as const, title:'Version an application', label:'AppForge', copy:'Immutable metadata, manifests and artifact references.' },
+    ].map(item => <button class="task-option" data-create-kind={item.kind}><Icon name={item.icon} /><strong>{item.title}</strong><span>{item.label} · {item.copy}</span></button>)}
+  </div>
+  <section class="create-grid" id="create-config" hidden>
+    <form id="guided-create-form" class="panel form-panel" novalidate>
+      <h2 id="create-resource-title">Create a resource</h2>
+      <div class="field"><label for="create-project-choice">Project</label><select id="create-project-choice" name="project"></select><p class="help">Choose a matching project or create one in this flow.</p></div>
+      <div class="field" id="create-slug-field"><label for="create-slug">New project slug</label><input id="create-slug" name="slug" maxlength="63" pattern="[a-z0-9](?:(?:[a-z0-9]|-){0,61}[a-z0-9])?" aria-describedby="create-slug-help" /><p class="help" id="create-slug-help">Lowercase letters, numbers and internal hyphens. Project creation is separate from publication.</p></div>
+      <div class="field"><label for="create-resource-name">Resource name</label><input id="create-resource-name" name="name" required maxlength="128" /></div>
+      <p id="create-step-status" class="muted" role="status"></p>
+      <div class="form-actions"><button class="button quiet" type="button" id="create-back">Back</button><button class="button primary" type="submit" id="guided-create-submit">Create metadata <Icon name="arrow" /></button></div>
+    </form>
+    <aside class="panel detail"><h2>What happens next</h2><p id="create-capability-note" class="muted"></p><p class="small muted">Your current workspace and versions are checked on each signed command. Creating metadata does not upload files or provision compute.</p></aside>
+  </section>
+</section>
+<section data-surface="publish" class="creation" hidden aria-label="Publish Site release">
+  <ol class="step-list" id="publication-steps" aria-label="Publication steps"><li aria-current="step"><span>1</span>Content</li><li><span>2</span>Release</li><li><span>3</span>Review</li></ol>
+  <div class="create-grid">
+    <section class="panel form-panel"><p id="publication-context" class="muted">Select a Site before publishing.</p><form id="publication-form" novalidate>
+      <section data-publish-step="1"><h2>Choose verified content.</h2><div class="field"><label for="publication-generation">Content generation</label><select id="publication-generation" name="generation_id" required></select><p class="help">Only verified Site content is offered. It is checked again before activation.</p></div><div class="inline-alert warning"><strong>New local-folder publication is unavailable.</strong><p>The native publisher-to-activation path is not connected. Existing verified content can be used; no upload workaround is implied.</p></div></section>
+      <section data-publish-step="2" hidden><h2>Give this release a clear label.</h2><div class="field"><label for="publication-label">Release label</label><input id="publication-label" name="label" maxlength="128" required /></div><div class="field"><label for="publication-branch">Channel</label><input id="publication-branch" name="branch" value="main" required /></div></section>
+      <section data-publish-step="3" hidden><h2>Review before publishing.</h2><div id="publication-review" class="review-summary"></div><label class="check-label"><input type="checkbox" id="publication-confirm" />I reviewed the target Site and understand that the content is public.</label></section>
+      <p id="publication-status" role="status" tabindex="-1"></p><div class="form-actions"><button type="button" id="publication-back" class="button quiet">Back to Site</button><button type="submit" id="publication-next" class="button primary">Continue <Icon name="arrow" /></button></div>
+    </form></section>
+    <aside class="panel detail"><h2>Current Site</h2><div id="publication-current"></div><hr class="rule" /><p class="small muted">Existing active content stays in place if checks fail. Release creation and activation are separate signed operations; routing and TLS have their own evidence.</p></aside>
+  </div>
+</section>

@@ -1,0 +1,1283 @@
+{
+  "checkedAt": "2026-12-07T07:01:05.990Z",
+  "timezone": "Asia/Saigon",
+  "target": "file:///home/bernieweb3/projects/permahub/design-review/2026-12-07/prototype/permahub-redesign.html",
+  "layout": [
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 269
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 164
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 269.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 213
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 164
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 269.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 124
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 136
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#landing",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 124
+    },
+    {
+      "route": "#start",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 136
+    },
+    {
+      "route": "#overview",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#buckets",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#sites",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#fullstack",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#appforge",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#usage",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#activity",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#settings",
+      "theme": "light",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 269
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 164
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 269.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 320,
+      "documentWidth": 320,
+      "bodyWidth": 320,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 213
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 164
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 269.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "primaryY": 290.59375,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 390,
+      "documentWidth": 390,
+      "bodyWidth": 390,
+      "h1Count": 1,
+      "toolbarHeight": 88,
+      "toolbarControlsBottom": 71.75,
+      "mainY": 159
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 124
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 136
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "primaryY": 145,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 768,
+      "documentWidth": 768,
+      "bodyWidth": 768,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#landing",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 124
+    },
+    {
+      "route": "#start",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 136
+    },
+    {
+      "route": "#overview",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#buckets",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#sites",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#site",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#fullstack",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#deployment",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#appforge",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "primaryY": 153,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#usage",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#activity",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    },
+    {
+      "route": "#settings",
+      "theme": "dark",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "bodyWidth": 1440,
+      "h1Count": 1,
+      "toolbarHeight": 44,
+      "toolbarControlsBottom": 37.5,
+      "mainY": 115
+    }
+  ],
+  "checks": [
+    {
+      "name": "Responsive matrix",
+      "pass": true,
+      "combinations": 96,
+      "overflows": []
+    },
+    {
+      "name": "Scoped search and no-results recovery",
+      "pass": true
+    },
+    {
+      "name": "Product filter",
+      "pass": true
+    },
+    {
+      "name": "Empty/loading/network-error/retry",
+      "pass": true
+    },
+    {
+      "name": "Demo onboarding, no real identity file",
+      "pass": true
+    },
+    {
+      "name": "Site tabs with ArrowRight and Home",
+      "pass": true
+    },
+    {
+      "name": "Publication steps, demo success and focus return",
+      "pass": true
+    },
+    {
+      "name": "Publication error preserves site/content and retry",
+      "pass": true
+    },
+    {
+      "name": "Safe initial focus and cancellation for termination",
+      "pass": true
+    },
+    {
+      "name": "Stop acceptance is not confirmed closure",
+      "pass": true
+    },
+    {
+      "name": "AppForge scope and reference states",
+      "pass": true
+    },
+    {
+      "name": "Skip link preserves current screen",
+      "pass": true
+    },
+    {
+      "name": "Mobile menu focus containment, Escape and return",
+      "pass": true
+    },
+    {
+      "name": "Publication dialog mobile",
+      "pass": true,
+      "dimensions": {
+        "width": 354,
+        "scrollWidth": 354,
+        "height": 736,
+        "scrollHeight": 736
+      }
+    },
+    {
+      "name": "Primary action placement",
+      "pass": true,
+      "desktopY": 153
+    },
+    {
+      "name": "Primary action placement mobile",
+      "pass": true,
+      "mobileY": 290.59375
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#landing",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#start",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#overview",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#buckets",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#sites",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#site",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#fullstack",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#deployment",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#appforge",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#usage",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#activity",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "200% text resize",
+      "pass": true,
+      "route": "#settings",
+      "width": 1280,
+      "documentWidth": 1280
+    },
+    {
+      "name": "Text spacing override",
+      "pass": true,
+      "width": 1280,
+      "viewport": 1280
+    },
+    {
+      "name": "No JavaScript errors and no HTTP requests",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": []
+}

@@ -1,0 +1,6 @@
+---
+import { iconPaths, type IconName } from '../scripts/icons';
+interface Props { name: IconName }
+const { name } = Astro.props;
+---
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconPaths[name]} /></svg>

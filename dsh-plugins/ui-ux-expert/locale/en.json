@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "UI/UX expert",
+    "description": "Adds the UI/UX Expert agent preset and the ui-ux-expert skill for evidence-based UI reviews, responsive design, accessibility checks, UX writing, and frontend improvements. In a new conversation, choose UI/UX Expert in the agent-preset selector; in an existing conversation, ask the agent to use the ui-ux-expert skill. Uses your configured model and session permissions; no separate API key or bundled browser automation. Visual and interaction checks require available browser tools. Disabling the bundle removes its skill and preset from new selections; existing agents retain their preset revision."
+  }
+}

@@ -69,9 +69,36 @@ permahub build logs <build-id> --environment local --input cursor.json
 permahub build cancel <build-id> --environment local --input command.json
 ```
 
-All metadata queries require current server authorization. A loaded key, public owner URL or frontend selection does not grant workspace ownership. Newly recorded Git visibility is metadata intent; legacy Git reads remain public. Site channel activation is distinct from hostname routing.
+All metadata queries require current server authorization. A loaded key, public owner URL or frontend selection does not grant workspace ownership. Managed private Git repositories require signed bucket reads; the legacy anonymous routes reject restricted content. Site channel activation is distinct from hostname routing.
 
 The [source/build API contract](packages/worker/src/modules/builds/API.md) distinguishes unverified source registration, immutable build configuration, admitted dispatch and verified OCI readiness. Metadata registration never runs or certifies source code. No live builder, publisher or registry is configured here.
+
+## Account login and authenticated Git
+
+Configure WorkOS/AuthKit and the Worker origins as described in [the account authentication API](packages/worker/src/modules/account-auth/API.md), and apply all tracked D1 migrations before using account login. Hosted provider login requires real WorkOS credentials and provider configuration; local tests use a mock WorkOS endpoint.
+
+```sh
+export PERMAHUB_API_URL=http://127.0.0.1:8787
+export PERMAHUB_ENVIRONMENT=local
+permahub login --environment local
+permahub account identity --environment local
+```
+
+Login reuses the selected local key (`PERMAHUB_KEY_FILE`, default `key.json`) and never overwrites an identity or conflicting account binding. Compare the confirmation code and public key in the browser before approving the device. Bindings are specific to API origin, environment and public key; signed commands automatically use their saved account/key IDs. `PERMAHUB_KEY_PASSPHRASE` unlocks an existing encrypted key or enables encryption for a new login key. Without a passphrase, new login keys use a private `0700` directory and `0600` file.
+
+The Rust helper uses `permahub git-auth` to discover accessible managed repositories, read private refs/objects and submit Git writes through the authorized legacy alias. Discovery matches both the canonical owner in the remote URL and the repository name. A collaborator signs as their own saved account while retaining the repository owner's URL. Viewers can clone but cannot push. Authentication or permission failures propagate to Git. Public repositories remain clonable without a key or account binding. Private visibility here controls Permahub API access; permanently uploaded storage objects are not encrypted by this transport.
+
+Set `PERMAHUB_ENVIRONMENT` for Git when one API has bindings in multiple environments. For local verification, build and select the current helper and CLI from the repository root:
+
+```sh
+cargo build --locked --bin git-remote-permahub
+bun run --cwd packages/cli build
+export PATH="$PWD/target/debug:$PATH"
+export PERMAHUB_CLI_BIN="$PWD/packages/cli/dist/permahub"
+git clone permahub://ed25519:<canonical-owner-public-key>/<repository>
+```
+
+`cargo test --workspace --locked` covers anonymous clone, signed private clone with content larger than the normal JSON transport limit, viewer rejection and collaborator push. These tests use a local API fixture and a storage receipt fixture; they do not perform live Irys writes or WorkOS login.
 
 ## Key compatibility
 

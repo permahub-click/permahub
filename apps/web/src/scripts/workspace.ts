@@ -1,4 +1,4 @@
-import type { KeyFile } from '@permahub/shared';
+import type { DeviceSigningKey, SigningKey } from './browser-signing';
 import {
   claimAccountPayload,
   createProjectPayload,
@@ -8,6 +8,7 @@ import {
 } from '@permahub/shared/contracts/v2';
 import { V2Client, V2Error, record, type Row, type Page } from './v2-api';
 import { pollOperation } from './operation-polling';
+import { formError, clearFormError, errorText as formErrorText } from './ui';
 
 const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => node<HTMLInputElement>(id);
@@ -58,7 +59,7 @@ export interface WorkspaceScope {
   signal: AbortSignal;
   generation: number;
 }
-let key: KeyFile | null = null,
+let key: SigningKey | null = null,
   client: V2Client | null = null,
   connected = false;
 let currentAccount: Row | null = null,
@@ -83,16 +84,24 @@ function feedback(text: string, error = false): void {
 function errorText(error: unknown): string {
   if (error instanceof V2Error)
     return `${error.code}: ${error.message}${error.requestId ? ` · Request ${error.requestId}` : ''}${error.operationId ? ` · Operation ${error.operationId}` : ''}`;
-  return error instanceof Error ? error.message : String(error);
+  return formErrorText(error);
 }
-async function run(work: () => Promise<void>): Promise<void> {
+async function run(work: () => Promise<void>, form?: HTMLFormElement): Promise<void> {
   if (pending) return;
   pending = true;
+  if (form) clearFormError(form);
   updateButtons();
   try {
     await work();
   } catch (error) {
-    if (!(error instanceof DOMException && error.name === 'AbortError')) feedback(errorText(error), true);
+    if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      feedback(errorText(error), true);
+      if (form) formError(form, error);
+      else if (!connected && node<HTMLDialogElement>('account-dialog').open) {
+        formError(node<HTMLFormElement>('connect-form'), error);
+        node<HTMLDetailsElement>('claim-details').open = true;
+      }
+    }
   } finally {
     pending = false;
     updateButtons();
@@ -125,6 +134,27 @@ function invalidate(): void {
   });
   window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
 }
+export function getAccountClient(): V2Client | null {
+  return connected ? client : null;
+}
+export function getAccountId(): string | null {
+  return currentAccount ? String(currentAccount.id) : null;
+}
+export async function connectDeviceIdentity(
+  device: DeviceSigningKey,
+  assignment: { account_id: string; key_id: string; environment: string },
+): Promise<void> {
+  setWorkspaceKey(device);
+  input('account-id').value = assignment.account_id;
+  input('account-key-id').value = assignment.key_id;
+  select('account-environment').value = environment(assignment.environment);
+  await connect(newClient());
+  window.dispatchEvent(new CustomEvent('permahub:account-identity', { detail: { public_key: device.public_key } }));
+}
+export function clearAccountIdentity(): void {
+  setWorkspaceKey(null);
+  window.dispatchEvent(new CustomEvent('permahub:account-identity', { detail: null }));
+}
 export function getWorkspaceScope(): WorkspaceScope | null {
   const workspace = workspaces.find((item) => item.id === select('workspace-select').value);
   return client && connected && workspace
@@ -136,6 +166,26 @@ export function getWorkspaceScope(): WorkspaceScope | null {
         generation,
       }
     : null;
+}
+export function getWorkspaceProjects(): readonly Row[] {
+  return projects;
+}
+export function selectWorkspaceProject(id: string): boolean {
+  if (id && !projects.some((project) => project.id === id)) return false;
+  if (select('project-select').value !== id) {
+    select('project-select').value = id;
+    invalidate();
+  }
+  return true;
+}
+/** Restore public routing IDs only after the signing account has been authorized. */
+export async function selectWorkspaceContext(workspaceId: string, projectId: string): Promise<boolean> {
+  if (!connected || !workspaces.some((workspace) => workspace.id === workspaceId)) return false;
+  if (select('workspace-select').value !== workspaceId) {
+    select('workspace-select').value = workspaceId;
+    await loadProjects(projectId);
+  }
+  return selectWorkspaceProject(projectId);
 }
 function disconnect(): void {
   client?.dispose();
@@ -151,8 +201,9 @@ function disconnect(): void {
   select('workspace-select').replaceChildren();
   select('project-select').replaceChildren();
   node('connected-workspace').hidden = true;
-  node('account-state').textContent = 'Account disconnected. Load a key and connect to authorize workspace queries.';
+  node('account-state').textContent = 'Sign in with your account, or load an existing identity file.';
   node('connect-form').hidden = false;
+  clearFormError(node<HTMLFormElement>('connect-form'));
   node('claim-details').hidden = false;
   node('workspace-projects').replaceChildren(el('p', 'Connect your account to load authorized project metadata.'));
   node('workspace-context').textContent = 'No signed workspace';
@@ -194,7 +245,7 @@ function renderRecovery(): void {
     cancelBtn.hidden = true;
   }
 }
-export function setWorkspaceKey(value: KeyFile | null): void {
+export function setWorkspaceKey(value: SigningKey | null): void {
   disconnect();
   key = value;
   if (key) {
@@ -236,7 +287,7 @@ async function connect(candidate: V2Client): Promise<void> {
   node('connect-form').hidden = true;
   node('claim-details').hidden = true;
   node('account-state').textContent =
-    `Connected ${identity.account.id} · ${show(identity.account.status)} · authorization version ${show(identity.account.auth_version)}. Owner-only workspace access.`;
+    `Connected ${identity.account.id} · ${show(identity.account.status)} · authorization version ${show(identity.account.auth_version)}. Workspace roles are checked for each action.`;
   await loadWorkspaces();
   feedback('Account connected with a signed identity query.');
 }
@@ -402,15 +453,16 @@ node('workspace-create-form').addEventListener('submit', (event) => {
 });
 node('project-create-form').addEventListener('submit', (event) => {
   event.preventDefault();
+  const form = event.currentTarget as HTMLFormElement;
   void run(async () => {
     const scope = getWorkspaceScope();
     if (!scope) throw new Error('Select a workspace first.');
-    const values = new FormData(event.target as HTMLFormElement);
+    const values = new FormData(form);
     const parsed = createProjectPayload({
       idempotency_key: 'validate',
       expected_version: scope.workspace.version,
       workspace_id: scope.workspace.id,
-      slug: String(values.get('slug')),
+      slug: String(values.get('slug')).trim(),
       kind: String(values.get('kind')),
     });
     const { idempotency_key: _, ...payload } = parsed;
@@ -418,18 +470,32 @@ node('project-create-form').addEventListener('submit', (event) => {
     if (scope.generation !== generation) return;
     await loadWorkspaces();
     select('project-select').value = result.resource_id;
+    // Route restoration runs synchronously on workspace events, so publish the
+    // new context in the URL before observers can restore the previous project.
+    reflectProjectSelection();
     window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
     commandFeedback(result);
+  }, form);
+});
+function reflectProjectSelection(): void {
+  const scope = getWorkspaceScope();
+  if (!scope) return;
+  const url = new URL(location.href);
+  url.searchParams.set('workspace', String(scope.workspace.id));
+  if (scope.project && scope.project.workspace_id === scope.workspace.id)
+    url.searchParams.set('project', String(scope.project.id));
+  else url.searchParams.delete('project');
+  url.searchParams.delete('resource');
+  window.history.replaceState(null, '', url.pathname + url.search);
+}
+select('workspace-select').addEventListener('change', () => {
+  reflectProjectSelection();
+  void loadProjects().catch((error) => {
+    if (!(error instanceof DOMException && error.name === 'AbortError')) feedback(errorText(error), true);
   });
 });
-select('workspace-select').addEventListener(
-  'change',
-  () =>
-    void loadProjects().catch((error) => {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) feedback(errorText(error), true);
-    }),
-);
 select('project-select').addEventListener('change', () => {
+  reflectProjectSelection();
   invalidate();
 });
 node('workspace-refresh').addEventListener('click', () => void run(() => loadWorkspaces()));

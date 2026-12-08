@@ -253,9 +253,7 @@ async function requiresAdminReview(db: D1DatabaseSession, accountId: string): Pr
   const monthStart = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) / 1000);
   const [storage, build, escrow, flag] = await Promise.all([
     db
-      .prepare(
-        'SELECT COALESCE(SUM(c.size),0) AS used FROM product_generation_contents c JOIN product_active_generations a ON a.generation_id=c.generation_id WHERE a.account_id=?',
-      )
+      .prepare('SELECT COALESCE(SUM(bytes),0) AS used FROM storage_byte_attribution WHERE account_id=?')
       .bind(accountId)
       .first<{ used: number }>(),
     db

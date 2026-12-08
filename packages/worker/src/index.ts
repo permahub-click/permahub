@@ -6,6 +6,11 @@ import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
 import { catalog, repoStub, rpc, object, objectOwner, accountForLegacyOwner, pathManifest, storedContent, repoAsset, verifyObject, HttpError, QuotaExceededError, requireValue, type Env } from './core';
 import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
+import { accountAuthRouter } from './modules/account-auth';
+import { accessRouter } from './modules/access/router';
+import { bucketDataRouter, requirePublicGitObject } from './modules/access/legacy-read';
+import { cleanupAccountAuth } from './modules/account-auth/service';
+import { legacyBucketPolicy, liveResourcePredicate } from './modules/access/policy';
 import { createProductsRouter } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
 import { createRuntimeStorageRenewalPort } from './modules/products/renewal-port';
@@ -29,9 +34,21 @@ export async function rewriteGatewayHtml(content: Uint8Array, fqdn: string): Pro
   .transform(new Response(content, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
   return new Uint8Array(await rewritten.arrayBuffer());
 }
-app.use('*', cors({ origin: '*', allowMethods: ['GET', 'HEAD', 'POST', 'OPTIONS'], allowHeaders: ['Content-Type'], maxAge: 86400 }));
+app.use('*', (c, next) => {
+  const path = new URL(c.req.url).pathname;
+  // Account auth owns its exact-origin, credentialed CORS, including preflight.
+  if (path === '/api/auth' || path.startsWith('/api/auth/')) return next();
+  return cors({
+    origin: '*',
+    allowMethods: ['GET', 'HEAD', 'POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'X-D1-Bookmark'],
+    exposeHeaders: ['X-D1-Bookmark'],
+    maxAge: 86400,
+  })(c, next);
+});
 app.use('*', bodyLimit({ maxSize: 1_000_000, onError: c => c.json({ error: 'Request body exceeds 1 MB' }, 413) }));
 app.onError((e, c) => { if (!(e instanceof HttpError)) console.error(e); if (e instanceof QuotaExceededError) return c.json({ error: { code: e.code, message: e.message, scope: e.scope, limit: e.limit } }, 429); return c.json({ error: e instanceof HttpError || e instanceof SyntaxError ? e.message : 'Internal server error' }, (e instanceof HttpError ? e.status : e instanceof SyntaxError ? 400 : 500) as 400); });
+app.route('/api/auth', accountAuthRouter);
 async function chargeContentEgress(c: { req: { method: string }; env: Env }, owner: string | null, response: Response): Promise<void> {
   if (c.req.method !== 'GET' || response.status === 304) return;
   if (!c.env.CONTROL_DB) throw new HttpError(503, 'Egress quota accounting is not configured');
@@ -146,6 +163,7 @@ if (c.req.header('If-None-Match') === etag)
     return c.json({ error: '410 Gone - FlashNS Domain Expired' }, 410, headers);
   }
   requireValue(domain, 'Domain not found', 404);
+  if (domain.repo) await requirePublicBucket(c.env, domain.owner, domain.repo);
   requireValue(['GET', 'HEAD'].includes(c.req.method), 'Static hosting only accepts GET and HEAD', 405);
   if (gateway && !gateway[2]) return c.redirect(`${url.pathname}/${url.search}`, 302);
   let path: string;
@@ -179,15 +197,28 @@ if (c.req.header('If-None-Match') === etag)
   await chargeContentEgress(c, domain.owner, served);
   return served;
 });
+app.route('/api/v2', bucketDataRouter);
+app.route('/api/v2', accessRouter);
 app.route('/api/v2', createProductsRouter(createRuntimeProductPorts));
 app.route('/api/v2', buildsRouter);
 app.route('/api/v2', v2Router);
 function owner(value: string): string { requireValue(OWNER_RE.test(value), 'Invalid owner identity'); return value; }
 function repo(value: string): string { requireValue(NAME_RE.test(value), 'Invalid repository name'); return value; }
+async function requirePublicBucket(env: Env, identity: string, repository?: string): Promise<void> {
+  requireValue(!(await legacyBucketPolicy(env, identity, repository)).restricted, 'Repository requires authenticated bucket access', 404);
+}
+async function requirePublicObject(env: Env, sha: string): Promise<void> {
+  await requirePublicGitObject(env, sha);
+}
 app.get('/', c => c.json({ service: 'Permahub', version: 1 }));
-app.get('/api/v1/bucket/:owner/repos', async c => c.json(await rpc(catalog(c.env), '/repos', { owner: owner(c.req.param('owner')) })));
+app.get('/api/v1/bucket/:owner/repos', async c => {
+  const identity = owner(c.req.param('owner'));
+  await requirePublicBucket(c.env, identity);
+  return c.json(await rpc(catalog(c.env), '/repos', { owner: identity }));
+});
 app.get('/api/v1/bucket/:owner/:repo/refs', async c => {
   const o = owner(c.req.param('owner')), r = repo(c.req.param('repo')), key = `refs:${o}/${r}`;
+  await requirePublicBucket(c.env, o, r);
   let refs = await c.env.PERMAHUB_KV.get(key, 'json');
   if (!refs) { refs = await rpc(repoStub(c.env, o, r), '/refs'); c.executionCtx.waitUntil(c.env.PERMAHUB_KV.put(key, JSON.stringify(refs))); }
   return c.json(refs);
@@ -197,6 +228,7 @@ app.post('/api/v1/bucket/:owner/:repo/refs', async c => {
   requireValue(e.owner === o && e.target === `/api/v1/bucket/${o}/${r}/refs`, 'Envelope owner or target mismatch', 403);
   try { await verifyEnvelope(e,'refs',e.target); } catch { throw new HttpError(401,'Invalid or expired request signature'); }
   try { await assertLegacyOwnerAuthorized(c.env,o); } catch(error) { throw new HttpError((error as {status:number}).status,(error as Error).message); }
+  await requirePublicBucket(c.env, o, r);
   const operation_id=(e.payload as {operation_id?:string}).operation_id??e.nonce;
   requireValue(typeof operation_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(operation_id),'Invalid operation ID');
   const refCommand={owner:o,repo:r,payload:e.payload,operation_id};
@@ -205,10 +237,21 @@ app.post('/api/v1/bucket/:owner/:repo/refs', async c => {
   await rpc(catalog(c.env), '/authorize', e);
   return c.json(await rpc(repoStub(c.env, o, r), '/update', refCommand));
 });
-app.post('/api/v1/bucket/objects/lookup', async c => c.json(await rpc(catalog(c.env), '/lookup', await c.req.json())));
-app.post('/api/v1/bucket/objects/register', async c => c.json(await rpc(catalog(c.env), '/register', await c.req.json())));
+app.post('/api/v1/bucket/objects/lookup', async c => {
+  const payload = await c.req.json<{ shas: string[] }>();
+  requireValue(Array.isArray(payload.shas) && payload.shas.length <= 256 && payload.shas.every(sha => SHA1_RE.test(sha)), 'Expected at most 256 Git hashes');
+  for (const sha of payload.shas) await requirePublicObject(c.env, sha);
+  return c.json(await rpc(catalog(c.env), '/lookup', payload));
+});
+app.post('/api/v1/bucket/objects/register', async c => {
+  const envelope = await c.req.json<Envelope>();
+  try { await verifyEnvelope(envelope, 'objects.register', '/api/v1/bucket/objects/register'); } catch { throw new HttpError(401, 'Invalid or expired request signature'); }
+  await requirePublicBucket(c.env, envelope.owner);
+  return c.json(await rpc(catalog(c.env), '/register', envelope));
+});
 app.get('/api/v1/bucket/objects/:sha', async c => {
   const sha = c.req.param('sha'); requireValue(SHA1_RE.test(sha), 'Invalid Git object ID');
+  await requirePublicObject(c.env, sha);
   const result = await object(c.env, sha);
   const uploader = await objectOwner(c.env, sha);
   if (c.req.query('format') === 'json') {
@@ -237,6 +280,7 @@ export default {
     };
     const run = (name: string, task: Promise<unknown>) => task.catch((error) => console.error('Scheduled consumer failed:', name, error));
     ctx.waitUntil(Promise.all([
+      run('account-auth-cleanup', cleanupAccountAuth(db)),
       run('outbox', dispatchOutboxEvents(db, consumers, { limit: 25 })),
                               run('builds', dispatchPendingBuilds(db, consumers, { limit: 10 })),
                               run('expiry', pollExpiredWorkloads(db, consumers, { limit: 25 })),

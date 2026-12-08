@@ -1,5 +1,6 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
       "packages/worker/src/modules/**",
@@ -8,6 +9,10 @@
       "packages/akash-adapter/**",
       "packages/cli/src/control.ts",
       "packages/cli/src/control.test.ts",
+      "packages/cli/src/auth.ts",
+      "packages/cli/src/auth.test.ts",
+      "packages/cli/src/git-auth.ts",
+      "packages/cli/src/git-auth.test.ts",
       "packages/cli/src/keys.ts",
       "packages/cli/src/keys.test.ts",
       "apps/web/src/scripts/v2-api.ts",
@@ -16,6 +21,10 @@
       "apps/web/src/scripts/builds.ts",
       "apps/web/src/scripts/key-import.ts",
       "apps/web/src/scripts/navigation.ts",
+      "apps/web/src/scripts/dashboard.ts",
+      "apps/web/src/scripts/references.ts",
+      "apps/web/src/scripts/ui.ts",
+      "apps/web/src/scripts/icons.ts",
       "apps/web/src/scripts/legacy-api.ts",
       "apps/web/e2e/**",
       "apps/web/playwright.config.ts",

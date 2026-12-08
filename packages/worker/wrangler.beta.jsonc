@@ -6,7 +6,13 @@
 	"workers_dev": true,
 	"routes": [],
 	"vars": {
-		"CONTROL_ENVIRONMENT": "sandbox"
+		"CONTROL_ENVIRONMENT": "sandbox",
+		"WORKOS_CLIENT_ID": "client_01M98C311M8XSK991ZE8JB0F9Z",
+		"WORKOS_REDIRECT_URI": "https://permahub-api-beta.hackonteam.workers.dev/api/auth/callback",
+		"AUTH_WEB_ORIGIN": "https://permahub-dashboard-beta.hackonteam.workers.dev"
+	},
+	"triggers": {
+		"crons": ["*/5 * * * *"]
 	},
 	"kv_namespaces": [
 		{

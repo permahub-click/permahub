@@ -10,7 +10,8 @@ import {
   type BuildResult,
   type VerifiedBuild,
 } from '@permahub/builds';
-import { ControlError } from '../control-plane/commands';
+import { ControlError, type SqlGuard } from '../control-plane/commands';
+import { projectPermission } from '../access/policy';
 import {
   admitInbox,
   assertCommandAuthorization,
@@ -23,6 +24,42 @@ import type { BuildPipeline, BuildRow, StoredBuildRequest } from './ports';
 const terminal = (state: string) => ['ready', 'failed', 'cancelled', 'expired'].includes(state);
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const ranks: Record<string, number> = { queued: 0, fetching: 1, building: 2, scanning: 3, publishing: 4, ready: 5 };
+async function buildAuthorizationGuard(db: D1DatabaseSession, stored: StoredBuildRequest): Promise<SqlGuard> {
+  const actor = await db
+    .prepare('SELECT account_id FROM commands WHERE id=?')
+    .bind(stored.row.operation_id)
+    .first<{ account_id: string }>();
+  if (!actor) throw new ControlError('FORBIDDEN', 403, 'Build actor is unavailable');
+  const access = projectPermission('?', actor.account_id, 'write');
+  return guard(
+    'build-command-authorization',
+    `EXISTS(SELECT 1 FROM commands c JOIN accounts a ON a.id=c.account_id JOIN account_keys k ON k.id=c.key_id AND k.account_id=c.account_id WHERE c.id=? AND c.account_id=? AND c.auth_version=a.auth_version AND a.status='active' AND k.status='active' AND k.role='owner' AND c.status IN ('accepted','running')) AND ${access.predicate}`,
+    [stored.row.operation_id, actor.account_id, stored.request.project_id, ...access.values],
+    'FORBIDDEN',
+    403,
+    'Build actor no longer has write permission',
+  );
+}
+async function assertBuildAuthorization(db: D1DatabaseSession, stored: StoredBuildRequest): Promise<SqlGuard> {
+  await assertCommandAuthorization(db, stored.row.operation_id);
+  const authorization = await buildAuthorizationGuard(db, stored);
+  if (
+    !(await db
+      .prepare(`SELECT 1 WHERE ${authorization.predicate}`)
+      .bind(...authorization.values)
+      .first())
+  )
+    throw new ControlError('FORBIDDEN', 403, 'Build actor no longer has write permission');
+  return authorization;
+}
+function buildGuardStatement(db: D1DatabaseSession, id: string, g: SqlGuard): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO command_guards(command_id,guard_name,allowed) SELECT ?,?,CASE WHEN (${g.predicate}) THEN 1 ELSE 0 END`,
+    )
+    .bind(id, g.name, ...g.values);
+}
+
 async function storedPolicy(stored: StoredBuildRequest, pipeline: BuildPipeline) {
   assertPipelineConfigured(pipeline);
   const policy = buildPolicySchema.parse(pipeline.configuration.policy);
@@ -88,14 +125,7 @@ async function persistResult(
     const approved = await approvedPolicy(db, row.account_id, pipeline);
     guards.push(
       policyGuard(row.account_id, approved),
-      guard(
-        'build-command-authorization',
-        "EXISTS(SELECT 1 FROM commands c JOIN accounts a ON a.id=c.account_id JOIN account_keys k ON k.id=c.key_id AND k.account_id=c.account_id WHERE c.id=? AND c.account_id=? AND c.auth_version=a.auth_version AND a.status='active' AND k.status='active' AND k.role='owner' AND c.status IN ('accepted','running'))",
-        [row.operation_id, row.account_id],
-        'FORBIDDEN',
-        403,
-        'Build authorization is no longer current',
-      ),
+      await buildAuthorizationGuard(db, stored),
       guard(
         'build-cancellation-fence',
         'EXISTS(SELECT 1 FROM source_builds WHERE id=? AND cancel_requested=0)',
@@ -205,26 +235,25 @@ async function persistResult(
         ? [
             db
               .prepare(
-                "INSERT INTO audit_events(id,account_id,actor,operation_id,event_type,resource_id,redacted_detail,created_at) SELECT lower(hex(randomblob(16))),account_id,'system:build-observer',id,?,?,?,? FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
+                "INSERT INTO audit_events(id,account_id,actor,operation_id,event_type,resource_id,redacted_detail,created_at) SELECT lower(hex(randomblob(16))),account_id,'system:build-observer',id,?,?,?,? FROM commands WHERE resource_id=? AND type='builds.cancel' AND status='accepted'",
               )
               .bind(
                 cancelEvent,
                 row.id,
                 JSON.stringify({ outcome: cancelOutcome, terminal_status: result.state }),
                 time,
-                row.account_id,
                 row.id,
               ),
             db
               .prepare(
-                "UPDATE operation_steps SET state='succeeded',version=version+1,updated_at=?,receipt_ref=? WHERE step='cancel' AND command_id IN (SELECT id FROM commands WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted')",
+                "UPDATE operation_steps SET state='succeeded',version=version+1,updated_at=?,receipt_ref=? WHERE step='cancel' AND command_id IN (SELECT id FROM commands WHERE resource_id=? AND type='builds.cancel' AND status='accepted')",
               )
-              .bind(time, evidenceHash, row.account_id, row.id),
+              .bind(time, evidenceHash, row.id),
             db
               .prepare(
-                "UPDATE commands SET status='succeeded',result=json_set(result,'$.status','succeeded','$.outcome',?) WHERE account_id=? AND resource_id=? AND type='builds.cancel' AND status='accepted'",
+                "UPDATE commands SET status='succeeded',result=json_set(result,'$.status','succeeded','$.outcome',?) WHERE resource_id=? AND type='builds.cancel' AND status='accepted'",
               )
-              .bind(cancelOutcome, row.account_id, row.id),
+              .bind(cancelOutcome, row.id),
           ]
         : []),
     ]);
@@ -234,7 +263,7 @@ async function persistResult(
         const latest = await loadBuild(db, row.id);
         if (latest.row.cancel_requested)
           throw new ControlError('CONFLICT', 409, 'Build cancellation prevents readiness');
-        await assertCommandAuthorization(db, row.operation_id);
+        await assertBuildAuthorization(db, stored);
         await approvedPolicy(db, row.account_id, pipeline);
       }
       throw new ControlError('VERSION_CONFLICT', 409, 'Build observation raced with another command');
@@ -334,7 +363,7 @@ export async function dispatchBuildEvent(
   else if (dispatch?.receipt_ref !== 'prepared' || event.type === 'builds.cancel')
     result = await client.getStatus(stored.request);
   else {
-    await assertCommandAuthorization(db, stored.row.operation_id);
+    await assertBuildAuthorization(db, stored);
     const approved = await approvedPolicy(db, stored.row.account_id, pipeline);
     await verifyOwnedSource(pipeline, stored.request, approved.policy);
     // A concurrent cancellation after this check remains fenced at persistence and
@@ -342,10 +371,12 @@ export async function dispatchBuildEvent(
     const latest = await loadBuild(db, stored.row.id);
     if (latest.row.cancel_requested) result = await client.cancel(stored.request);
     else {
-      await assertCommandAuthorization(db, stored.row.operation_id);
+      await assertBuildAuthorization(db, stored);
       const claimId = crypto.randomUUID();
+      const actorGuard = await buildAuthorizationGuard(db, stored);
       if (stored.row.dispatch_state === 'created') {
         await db.batch([
+          buildGuardStatement(db, `${claimId}:authorize`, actorGuard),
           db
             .prepare(
               "INSERT INTO command_guards VALUES(?,'dispatch-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)",
@@ -365,6 +396,7 @@ export async function dispatchBuildEvent(
         ]);
       }
       await db.batch([
+        buildGuardStatement(db, `${claimId}:attempt`, actorGuard),
         db
           .prepare(
             "INSERT INTO command_guards VALUES(?,'dispatch-attempt-lease',CASE WHEN EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND command_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) THEN 1 ELSE 0 END)",

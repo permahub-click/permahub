@@ -16,7 +16,7 @@ import { dailyWriteQuotaGuard } from '../products/quota';
 const legacyAliasPayload = strictObject({
   idempotency_key: opaqueId,
   legacy_owner: text(OWNER_RE, 72),
-  action: enumeration(['refs/update', 'deploy'] as const),
+  action: enumeration(['refs/update', 'deploy', 'objects.register'] as const),
   repo: text(NAME_RE, 63),
   payload: (value: unknown): Record<string, unknown> => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ContractError('payload.payload');
@@ -31,8 +31,21 @@ export async function authorizeLegacyAlias(ctx: ControlContext) {
     .prepare('SELECT account_id FROM legacy_owners WHERE owner=?')
     .bind(payload.legacy_owner)
     .first<{ account_id: string }>();
-  if (!alias || alias.account_id !== ctx.envelope.account_id)
+  if (!alias) throw new ControlError('FORBIDDEN', 403, 'Legacy alias not found');
+  if (payload.action === 'deploy' && alias.account_id !== ctx.envelope.account_id)
+    throw new ControlError('FORBIDDEN', 403, 'Legacy deployment requires the storage account owner');
+  const repo = await ctx.db
+    .prepare('SELECT bucket_id FROM bucket_repositories WHERE account_id=? AND name=?')
+    .bind(alias.account_id, payload.repo)
+    .first<{ bucket_id: string }>();
+  if (repo) {
+    const { attachResourceAuthority } = await import('../access/policy');
+    await attachResourceAuthority(ctx, repo.bucket_id);
+  } else if (payload.action === 'objects.register') {
+    throw new ControlError('FORBIDDEN', 403, 'Object writes require managed repository metadata');
+  } else if (alias.account_id !== ctx.envelope.account_id)
     throw new ControlError('FORBIDDEN', 403, 'Legacy alias does not belong to this account');
+  ctx.authorityAccountId = alias.account_id;
   return payload;
 }
 
@@ -61,7 +74,7 @@ export async function legacyAliasWrite(env: Env, ctx: ControlContext) {
       {
         name: 'legacy-alias',
         predicate: 'EXISTS(SELECT 1 FROM legacy_owners WHERE owner=? AND account_id=?)',
-        values: [payload.legacy_owner, ctx.envelope.account_id],
+        values: [payload.legacy_owner, resourceAccount(ctx)],
         code: 'FORBIDDEN',
         status: 403,
         message: 'Legacy alias ownership changed',
@@ -95,6 +108,12 @@ export interface ControlContext {
   envelope: V2Envelope;
   authVersion: number;
   bootstrap?: boolean;
+  /** Storage/billing authority selected by server ACL; signed envelope always remains the actor. */
+  authorityAccountId?: string;
+  accessGuards?: SqlGuard[];
+}
+export function resourceAccount(ctx: { authorityAccountId?: string; envelope: { account_id: string } }): string {
+  return ctx.authorityAccountId ?? ctx.envelope.account_id;
 }
 export interface PrincipalRow {
   auth_version: number;
@@ -151,7 +170,7 @@ export interface DomainCommandPlan {
   resourceVersion: number;
   status?: 'accepted' | 'succeeded';
   resultDetails?: Pick<CommandResult, 'released_fqdn' | 'build_state'>;
-  auditDetail?: Pick<CommandResult, 'released_fqdn'>;
+  auditDetail?: Pick<CommandResult, 'released_fqdn'> & { storage_bytes?: number };
   guards?: SqlGuard[];
   // Bootstrap is only used by account claim. All normal domain writes follow the auth guard.
   bootstrap?: D1PreparedStatement[];
@@ -231,12 +250,12 @@ async function replayCommand(ctx: ControlContext, row: CommandRow, hash: string)
   if (row.request_hash !== hash)
     throw new ControlError('IDEMPOTENCY_CONFLICT', 409, 'Idempotency key has different semantic content');
   await rejectNonce(ctx);
-  const guard = authorizationGuard(ctx);
+  const guards = [authorizationGuard(ctx), ...(ctx.accessGuards ?? [])];
   try {
-    await ctx.db.batch([sqlGuard(ctx, crypto.randomUUID(), guard), nonceStatement(ctx)]);
+    await ctx.db.batch([...guards.map((guard) => sqlGuard(ctx, crypto.randomUUID(), guard)), nonceStatement(ctx)]);
   } catch {
     await rejectNonce(ctx);
-    await checkGuards(ctx, [guard]);
+    await checkGuards(ctx, guards);
     throw new ControlError('CONFLICT', 409, 'Request admission raced; retry with a fresh nonce', true);
   }
   return JSON.parse(row.result) as CommandResult;
@@ -262,6 +281,7 @@ export async function executeDomainCommand(
   const reservationPlans = await Promise.all((p.reservations ?? []).map((r) => prepareReservation(ctx, id, r)));
   const guards = [
     ...(ctx.bootstrap ? [] : [authorizationGuard(ctx)]),
+    ...(ctx.accessGuards ?? []),
     dailyWriteQuotaGuard(ctx),
     ...(p.guards ?? []),
     ...reservationPlans.flatMap((r) => r.guards),
@@ -316,7 +336,7 @@ export async function executeDomainCommand(
       ),
     ctx.db
       .prepare('INSERT INTO outbox(event_id,command_id,account_id,type,resource_id,created_at) VALUES(?,?,?,?,?,?)')
-      .bind(crypto.randomUUID(), id, e.account_id, p.eventType ?? e.action, p.resourceId, now),
+      .bind(crypto.randomUUID(), id, resourceAccount(ctx), p.eventType ?? e.action, p.resourceId, now),
   ];
   if (p.reconcile)
     statements.push(
@@ -324,7 +344,14 @@ export async function executeDomainCommand(
         .prepare(
           `INSERT INTO reconcile_jobs(id,account_id,command_id,resource_id,state,next_run_at,deadline_at) VALUES(?,?,?,?,'due',?,?)`,
         )
-        .bind(crypto.randomUUID(), e.account_id, id, p.resourceId, p.reconcile.nextRunAt, p.reconcile.deadlineAt),
+        .bind(
+          crypto.randomUUID(),
+          resourceAccount(ctx),
+          id,
+          p.resourceId,
+          p.reconcile.nextRunAt,
+          p.reconcile.deadlineAt,
+        ),
     );
   try {
     await ctx.db.batch(statements);
@@ -349,13 +376,17 @@ export async function executePrivateQuery<T>(
 ): Promise<D1Result<T>[]> {
   await currentPrincipal(ctx.db, ctx.envelope);
   await rejectNonce(ctx);
-  const guard = authorizationGuard(ctx);
+  const guards = [authorizationGuard(ctx), ...(ctx.accessGuards ?? [])];
   try {
-    const results = await ctx.db.batch<T>([sqlGuard(ctx, crypto.randomUUID(), guard), nonceStatement(ctx), ...queries]);
-    return results.slice(2);
+    const results = await ctx.db.batch<T>([
+      ...guards.map((guard) => sqlGuard(ctx, crypto.randomUUID(), guard)),
+      nonceStatement(ctx),
+      ...queries,
+    ]);
+    return results.slice(guards.length + 1);
   } catch (error) {
     await rejectNonce(ctx);
-    await checkGuards(ctx, [guard]);
+    await checkGuards(ctx, guards);
     throw error;
   }
 }
@@ -371,7 +402,7 @@ export async function prepareReservation(
   commandId: string,
   r: ReservationRequest,
 ): Promise<{ guards: SqlGuard[]; statements: D1PreparedStatement[] }> {
-  return prepareAccountReservation(ctx.db, ctx.envelope.account_id, commandId, r);
+  return prepareAccountReservation(ctx.db, resourceAccount(ctx), commandId, r);
 }
 // Server-only scheduler planner: no signature or nonce is synthesized. The caller
 // must atomically persist a traced system command and its own authority fences.

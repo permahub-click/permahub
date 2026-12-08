@@ -21,6 +21,7 @@ import {
   type SourceSnapshot,
 } from '@permahub/builds';
 import {
+  resourceAccount,
   changedOne,
   ControlError,
   executeDomainCommand,
@@ -63,14 +64,14 @@ function projectGuards(ctx: ControlContext, projectId: string, version: number):
     guard(
       'project-owner',
       "EXISTS(SELECT 1 FROM projects WHERE id=? AND account_id=? AND status='active' AND kind IN ('fullstack','sites'))",
-      [projectId, ctx.envelope.account_id],
+      [projectId, resourceAccount(ctx)],
       'RESOURCE_NOT_FOUND',
       404,
       'Build-capable project not found',
     ),
     guard('project-version', 'EXISTS(SELECT 1 FROM projects WHERE id=? AND account_id=? AND version=?)', [
       projectId,
-      ctx.envelope.account_id,
+      resourceAccount(ctx),
       version,
     ]),
   ];
@@ -79,7 +80,7 @@ function projectCAS(ctx: ControlContext, commandId: string, projectId: string, v
   return [
     ctx.db
       .prepare('UPDATE projects SET version=version+1 WHERE id=? AND account_id=? AND version=?')
-      .bind(projectId, ctx.envelope.account_id, version),
+      .bind(projectId, resourceAccount(ctx), version),
     changedOne(ctx, commandId, 'project-cas'),
   ];
 }
@@ -89,7 +90,7 @@ export async function createSource(ctx: ControlContext) {
     const source = sourceSnapshotSchema.parse({
       schema_version: 1,
       id: crypto.randomUUID(),
-      account_id: ctx.envelope.account_id,
+      account_id: resourceAccount(ctx),
       project_id: p.project_id,
       archive_ref: p.archive_ref,
       content_sha256: p.content_sha256,
@@ -143,7 +144,7 @@ export async function createConfiguration(ctx: ControlContext) {
           )
           .bind(
             configId,
-            ctx.envelope.account_id,
+            resourceAccount(ctx),
             p.project_id,
             JSON.stringify(p.config),
             configHash,
@@ -323,23 +324,23 @@ export async function createBuild(ctx: ControlContext, ports: BuildsPorts) {
       .prepare(
         "SELECT 1 FROM projects WHERE id=? AND account_id=? AND status='active' AND kind IN ('fullstack','sites')",
       )
-      .bind(p.project_id, ctx.envelope.account_id)
+      .bind(p.project_id, resourceAccount(ctx))
       .first();
     if (!project) throw notFound();
     const sourceRow = await ctx.db
       .prepare(
         'SELECT id,account_id,project_id,archive_ref,content_sha256,archive_bytes,expanded_bytes,entries_sha256,commit_sha,created_at FROM build_source_snapshots WHERE id=? AND account_id=? AND project_id=?',
       )
-      .bind(p.source_snapshot_id, ctx.envelope.account_id, p.project_id)
+      .bind(p.source_snapshot_id, resourceAccount(ctx), p.project_id)
       .first<Omit<SourceSnapshot, 'schema_version'>>();
     const configRow = await ctx.db
       .prepare(
         'SELECT config_json,config_sha256,recipe_version,recipe_sha256,builder_image_sha256 FROM build_configurations WHERE id=? AND account_id=? AND project_id=?',
       )
-      .bind(p.config_id, ctx.envelope.account_id, p.project_id)
+      .bind(p.config_id, resourceAccount(ctx), p.project_id)
       .first<StoredConfiguration>();
     if (!sourceRow || !configRow) throw notFound();
-    const approved = await approvedPolicy(ctx.db, ctx.envelope.account_id, ports.pipeline);
+    const approved = await approvedPolicy(ctx.db, resourceAccount(ctx), ports.pipeline);
     const pipeline = ports.pipeline!;
     const builder = pipeline.configuration.builder!;
     if (
@@ -361,7 +362,7 @@ export async function createBuild(ctx: ControlContext, ports: BuildsPorts) {
       schema_version: 1,
       build_id: buildId,
       operation_id: commandId,
-      account_id: ctx.envelope.account_id,
+      account_id: resourceAccount(ctx),
       project_id: p.project_id,
       source: sourceSnapshotSchema.parse({ schema_version: 1, ...sourceRow }),
       config: buildConfigSchema.parse(JSON.parse(configRow.config_json)),
@@ -399,8 +400,8 @@ export async function createBuild(ctx: ControlContext, ports: BuildsPorts) {
     const active = "state NOT IN ('ready','failed','cancelled','expired')";
     const guards = [
       ...projectGuards(ctx, p.project_id, p.expected_version),
-      policyGuard(ctx.envelope.account_id, approved),
-      ...buildQuotaGuards(ctx.envelope.account_id, duration, monthStart),
+      policyGuard(resourceAccount(ctx), approved),
+      ...buildQuotaGuards(resourceAccount(ctx), duration, monthStart),
       guard(
         'build-deadline',
         "strftime('%Y-%m-%dT%H:%M:%fZ','now')<?",
@@ -414,7 +415,7 @@ export async function createBuild(ctx: ControlContext, ports: BuildsPorts) {
         'EXISTS(SELECT 1 FROM build_source_snapshots WHERE id=? AND account_id=? AND project_id=? AND content_sha256=? AND entries_sha256=?)',
         [
           p.source_snapshot_id,
-          ctx.envelope.account_id,
+          resourceAccount(ctx),
           p.project_id,
           request.source.content_sha256,
           request.source.entries_sha256,
@@ -426,7 +427,7 @@ export async function createBuild(ctx: ControlContext, ports: BuildsPorts) {
       guard(
         'config-owner',
         'EXISTS(SELECT 1 FROM build_configurations WHERE id=? AND account_id=? AND project_id=? AND config_sha256=?)',
-        [p.config_id, ctx.envelope.account_id, p.project_id, request.config_sha256],
+        [p.config_id, resourceAccount(ctx), p.project_id, request.config_sha256],
         'RESOURCE_NOT_FOUND',
         404,
         'Configuration not found',
@@ -434,7 +435,7 @@ export async function createBuild(ctx: ControlContext, ports: BuildsPorts) {
       guard(
         'account-build-concurrency',
         `(SELECT count(*) FROM source_builds WHERE account_id=? AND ${active})<?`,
-        [ctx.envelope.account_id, approved.maxAccountConcurrency],
+        [resourceAccount(ctx), approved.maxAccountConcurrency],
         'QUOTA_EXCEEDED',
         429,
         'Approved account build concurrency is exhausted',
@@ -494,7 +495,7 @@ export async function cancelBuild(ctx: ControlContext, buildId: string) {
   return executeDomainCommand(ctx, p, async (commandId) => {
     const row = await ctx.db
       .prepare('SELECT * FROM source_builds WHERE id=? AND account_id=?')
-      .bind(buildId, ctx.envelope.account_id)
+      .bind(buildId, resourceAccount(ctx))
       .first<BuildRow>();
     if (!row) throw notFound();
     if (['ready', 'failed', 'cancelled', 'expired'].includes(row.state))
@@ -511,7 +512,7 @@ export async function cancelBuild(ctx: ControlContext, buildId: string) {
           guard(
             'build-terminal-version',
             'EXISTS(SELECT 1 FROM source_builds WHERE id=? AND account_id=? AND version=? AND state=?)',
-            [buildId, ctx.envelope.account_id, p.expected_version, row.state],
+            [buildId, resourceAccount(ctx), p.expected_version, row.state],
           ),
         ],
       };
@@ -523,7 +524,7 @@ export async function cancelBuild(ctx: ControlContext, buildId: string) {
         guard(
           'build-cancel-version',
           "EXISTS(SELECT 1 FROM source_builds WHERE id=? AND account_id=? AND version=? AND state NOT IN ('ready','failed','cancelled','expired'))",
-          [buildId, ctx.envelope.account_id, p.expected_version],
+          [buildId, resourceAccount(ctx), p.expected_version],
         ),
       ],
       statements: [
@@ -531,7 +532,7 @@ export async function cancelBuild(ctx: ControlContext, buildId: string) {
           .prepare(
             'UPDATE source_builds SET cancel_requested=1,version=version+1 WHERE id=? AND account_id=? AND version=?',
           )
-          .bind(buildId, ctx.envelope.account_id, p.expected_version),
+          .bind(buildId, resourceAccount(ctx), p.expected_version),
         changedOne(ctx, commandId, 'cancel-fence'),
         ctx.db
           .prepare(
