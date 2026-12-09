@@ -16,6 +16,7 @@ const status = document.getElementById('account-login-status')!;
 let current: StoredDevice | null = null;
 let active = new AbortController();
 let busy = false;
+let connectionFailed = false;
 
 function feedback(message: string, error = false): void {
   status.textContent = message;
@@ -29,7 +30,9 @@ function render(): void {
   if (forget) forget.hidden = !current;
   const cancel = document.getElementById('account-login-cancel') as HTMLButtonElement | null;
   if (cancel) cancel.hidden = !current?.pending;
-  document.getElementById('account-login-actions')!.hidden = !!current?.assignment && !initiateLogin();
+  const retry = document.getElementById('account-connect-retry') as HTMLButtonElement | null;
+  if (retry) { retry.hidden = !connectionFailed || !current?.assignment; retry.disabled = busy; }
+  document.getElementById('account-login-actions')!.hidden = !!current?.assignment && !initiateLogin() && !connectionFailed;
 }
 async function database(): Promise<IDBDatabase> {
   if (!globalThis.indexedDB) throw new Error('Browser device storage is unavailable. Use an identity file or enable IndexedDB.');
@@ -151,7 +154,9 @@ async function start(): Promise<void> {
   finally { busy = false; render(); }
 }
 async function restore(): Promise<void> {
-  if (initiateLogin()) document.querySelector<HTMLDialogElement>('#account-dialog')?.showModal();
+  const returningFromAuthorization = new URL(location.href).searchParams.get('account_auth') === 'complete';
+  const accountDialog = document.querySelector<HTMLDialogElement>('#account-dialog');
+  if (initiateLogin() && !accountDialog?.open) accountDialog?.showModal();
   try {
     current = await stored();
     if (current && !validDevice(current)) { await stored(null); current = null; }
@@ -159,19 +164,34 @@ async function restore(): Promise<void> {
       await start();
       return;
     }
-    if (!current) return;
+    if (!current) {
+      if (returningFromAuthorization) {
+        feedback('This browser profile has no saved device key. Return to the profile where you started sign-in, or sign in here to authorize this browser.', true);
+        if (!accountDialog?.open) accountDialog?.showModal();
+      }
+      return;
+    }
     render();
     if (current.assignment) {
+      feedback('Connecting with this browser’s authorized device key…');
       await connectDeviceIdentity(current.key, current.assignment);
+      connectionFailed = false;
       feedback('Signed in with this browser’s authorized device key.');
     } else if (current.pending) {
       feedback('Checking this device’s authorization…');
       await poll();
+      connectionFailed = false;
+    } else {
+      feedback('This browser’s device key is saved. Sign in to reconnect it to your account.');
+      if (returningFromAuthorization && !accountDialog?.open) accountDialog?.showModal();
     }
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      connectionFailed = true;
       feedback(error instanceof Error ? error.message : String(error), true);
-      if (current?.assignment) { current = { key: current.key }; await stored(current).catch(() => {}); }
+      // A failed API read must not erase an approved binding or its protected key.
+      // Every retry still signs a new request and passes the server's auth guards.
+      if (!accountDialog?.open) accountDialog?.showModal();
     }
   } finally {
     const url = new URL(location.href);
@@ -184,6 +204,12 @@ document.addEventListener('click', event => {
   document.querySelector<HTMLDialogElement>('#identity-dialog')?.close();
   document.querySelector<HTMLDialogElement>('#account-dialog')?.showModal();
   void start();
+});
+document.getElementById('account-connect-retry')?.addEventListener('click', async () => {
+  if (busy) return;
+  busy = true; render();
+  try { await restore(); }
+  finally { busy = false; render(); }
 });
 document.getElementById('account-login-cancel')?.addEventListener('click', () => {
   active.abort(); active = new AbortController();

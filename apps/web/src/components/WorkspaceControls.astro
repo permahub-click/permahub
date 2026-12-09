@@ -2,7 +2,7 @@
   <p class="eyebrow">Your identity. Your workspace.</p><h2 id="account-title">Account and workspace</h2>
   <p id="account-state" role="status">Sign in with your account to connect this device. Your private signing key is created locally.</p>
   <div class="actions" id="account-login-actions"><button class="button primary" data-account-login type="button">Sign in with Google, GitHub or email</button></div>
-  <p id="account-login-status" role="status" aria-live="polite"></p><button id="account-login-cancel" class="button quiet" type="button" hidden>Stop waiting for sign-in</button>
+  <p id="account-login-status" role="status" aria-live="polite"></p><div class="actions"><button id="account-connect-retry" class="button primary" type="button" hidden>Retry connection</button><button id="account-login-cancel" class="button quiet" type="button" hidden>Stop waiting for sign-in</button></div>
   <details class="section-block"><summary>Use an existing identity file</summary><p class="muted small">Import a CLI key to access an existing identity. Imported keys stay in page memory.</p><button class="button" data-identity-open type="button">Choose identity file</button></details>
   <form id="connect-form" class="section-block">
     <details id="connection-advanced"><summary>Advanced connection settings</summary><div class="form-grid">
