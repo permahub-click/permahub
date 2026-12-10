@@ -14,6 +14,9 @@ import { legacyBucketPolicy, liveResourcePredicate } from './modules/access/poli
 import { createProductsRouter } from './modules/products';
 import { createRuntimeProductPorts } from './modules/products/runtime';
 import { createRuntimeStorageRenewalPort } from './modules/products/renewal-port';
+import { ContractError } from '@permahub/shared/contracts/v2';
+import { ControlError } from './modules/control-plane/commands';
+import { resolvePublicGitAlias } from './modules/control-plane/handles';
 import { recordTrustedWorkloadObservation } from './modules/products/reconciliation';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
 import { consumeEgress } from './modules/products/quota';
@@ -211,6 +214,19 @@ async function requirePublicObject(env: Env, sha: string): Promise<void> {
   await requirePublicGitObject(env, sha);
 }
 app.get('/', c => c.json({ service: 'Permahub', version: 1 }));
+app.get('/api/v1/git/resolve/*', async c => {
+  c.header('Cache-Control', 'no-store');
+  try {
+    const url = new URL(c.req.url);
+    if (url.search) throw new ContractError('url', 'Query strings are not allowed on repository aliases');
+    const path = url.pathname.slice('/api/v1/git/resolve/'.length);
+    return c.json(await resolvePublicGitAlias(c.env, `permahub://${path}`));
+  } catch (error) {
+    if (error instanceof ContractError) throw new HttpError(400, error.message);
+    if (error instanceof ControlError) throw new HttpError(error.status, error.message);
+    throw error;
+  }
+});
 app.get('/api/v1/bucket/:owner/repos', async c => {
   const identity = owner(c.req.param('owner'));
   await requirePublicBucket(c.env, identity);

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const pages = ['quickstart', 'workspace', 'identity', 'bucket-git', 'static-sites', 'fullstack', 'appforge', 'builds', 'operations', 'recovery', 'legacy-names', 'troubleshooting', 'reference'];
+const pages = ['quickstart', 'workspace', 'mvp-testing-vi', 'identity', 'bucket-git', 'static-sites', 'fullstack', 'appforge', 'builds', 'operations', 'recovery', 'legacy-names', 'troubleshooting', 'reference'];
 const legacy = { quickstart: 'quickstart', dashboard: 'workspace', identity: 'identity', git: 'bucket-git', deploy: 'static-sites', fullstack: 'fullstack', appforge: 'appforge', builds: 'builds', usage: 'operations', recovery: 'recovery', flashns: 'legacy-names', limits: 'troubleshooting' };
 
 test('every guide has a canonical URL, current navigation, working local links, and one title', async ({ page }) => {
@@ -53,12 +53,12 @@ test('search finds body text, supports keyboard selection, no-results recovery, 
   await page.keyboard.press('Control+k');
   await expect(page.locator('#docs-query')).toBeFocused();
   await page.locator('#docs-query').fill('NATIVE_ACTIVATION_UNAVAILABLE');
-  await expect(page.locator('#docs-search-status')).toHaveText('2 pages found');
+  await expect(page.locator('#docs-search-status')).toHaveText('3 pages found');
   await expect(page.locator('#docs-search-results')).toContainText('NATIVE_ACTIVATION_UNAVAILABLE');
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('#docs-search-results a').first()).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/docs\/static-sites\/$/);
+  await expect(page).toHaveURL(/\/docs\/mvp-testing-vi\/$/);
   await page.locator('[data-open-search]').focus();
   await page.keyboard.press('/');
   await page.locator('#docs-query').fill('<script>nothing-matches</script>');
@@ -77,7 +77,7 @@ test('search leaves IME composition keys alone and opens results after compositi
   await page.locator('[data-open-search]').click();
   const query = page.locator('#docs-query');
   await query.fill('NATIVE_ACTIVATION_UNAVAILABLE');
-  await expect(page.locator('#docs-search-results a')).toHaveCount(2);
+  await expect(page.locator('#docs-search-results a')).toHaveCount(3);
   for (const key of ['Enter', 'ArrowDown', 'ArrowUp']) {
     for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
       const accepted = await query.evaluate((input, init) => input.dispatchEvent(new KeyboardEvent('keydown', {
@@ -89,7 +89,7 @@ test('search leaves IME composition keys alone and opens results after compositi
     }
   }
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/docs\/static-sites\/$/);
+  await expect(page).toHaveURL(/\/docs\/mvp-testing-vi\/$/);
 });
 
 test('copy confirms success and exposes selected text if clipboard access fails', async ({ page, context }) => {

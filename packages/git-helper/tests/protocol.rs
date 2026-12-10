@@ -6,7 +6,7 @@ use std::{
     net::TcpListener,
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     thread,
@@ -48,7 +48,46 @@ fn protocol_stdout_contains_only_frames() {
 }
 
 #[test]
+fn incomplete_alias_reports_supported_clone_formats_before_api_access() {
+    let home = tempfile::tempdir().unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_git-remote-permahub"))
+        .env("HOME", home.path())
+        // An invalid API would fail if URL parsing did not reject the owner first.
+        .env("PERMAHUB_API_URL", "invalid-api-origin")
+        .env_remove("PERMAHUB_ENVIRONMENT")
+        .env_remove("PERMAHUB_CLI_BIN")
+        .env_remove("PERMAHUB_KEY_FILE")
+        .env_remove("PERMAHUB_KEY_PASSPHRASE")
+        .args(["origin", "permahub://hackonteam/hackonteam"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    let diagnostic = String::from_utf8(result.stderr).unwrap();
+    assert!(diagnostic.starts_with("permahub: Invalid clone URL:"));
+    assert!(diagnostic.contains("permahub://ed25519:<owner-public-key>/<repository>"));
+    assert!(diagnostic.contains("permahub://<owner-handle>/<bucket-name>/<repo-name>"));
+    assert!(diagnostic
+        .contains("permahub://<workspace-handle>/<project-slug>/<bucket-name>/<repo-name>"));
+    assert!(diagnostic.contains("clone_url"));
+    assert!(diagnostic.contains("permahub bucket repos"));
+    assert!(!home.path().join(".permahub").exists());
+}
+
+#[test]
 fn native_git_clone_is_anonymous_and_preserves_tag_and_symbolic_head() {
+    anonymous_clone("legacy");
+}
+#[test]
+fn personal_alias_resolves_before_native_anonymous_clone() {
+    anonymous_clone("personal");
+}
+#[test]
+fn workspace_alias_resolves_before_native_anonymous_clone() {
+    anonymous_clone("workspace");
+}
+fn anonymous_clone(kind: &str) {
     let source = tempfile::tempdir().unwrap();
     let repo = Repository::init(source.path()).unwrap();
     let content: Vec<u8> = (0..180_001).map(|i| (i % 251) as u8).collect();
@@ -95,6 +134,21 @@ fn native_git_clone_is_anonymous_and_preserves_tag_and_symbolic_head() {
     let done = Arc::new(AtomicBool::new(false));
     let stop = done.clone();
     let ref_path = format!("/api/v1/bucket/{owner}/repo/refs");
+    let alias_path = if kind == "workspace" {
+        "team/project/Archive%20%E2%9C%93/repo"
+    } else {
+        "member/Archive%20%E2%9C%93/repo"
+    };
+    let clone_url = format!("permahub://{alias_path}");
+    let remote = if kind == "legacy" {
+        format!("permahub://{owner}/repo")
+    } else {
+        clone_url.clone()
+    };
+    let resolver_path = format!("/api/v1/git/resolve/{alias_path}");
+    let resolved = serde_json::to_vec(&json!({"legacy_owner":owner,"repo":"repo","bucket_id":"bucket_public","clone_url":clone_url,"legacy_clone_url":format!("permahub://{owner}/repo"),"authenticated":false})).unwrap();
+    let resolutions = Arc::new(AtomicUsize::new(0));
+    let resolved_requests = resolutions.clone();
     let server = thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             let (mut stream, _) = match listener.accept() {
@@ -122,7 +176,10 @@ fn native_git_clone_is_anonymous_and_preserves_tag_and_symbolic_head() {
             }
             let request = String::from_utf8_lossy(&request);
             let path = request.split_whitespace().nth(1).unwrap_or("");
-            let (status, kind, body) = if path == ref_path {
+            let (status, kind, body) = if path == resolver_path {
+                resolved_requests.fetch_add(1, Ordering::Relaxed);
+                (200, "", resolved.clone())
+            } else if path == ref_path {
                 (200, "", refs.clone())
             } else if let Some((kind, data)) = objects.get(path) {
                 (200, kind.as_str(), data.clone())
@@ -139,7 +196,7 @@ fn native_git_clone_is_anonymous_and_preserves_tag_and_symbolic_head() {
         .parent()
         .unwrap();
     let result = Command::new("git")
-        .args(["clone", &format!("permahub://{owner}/repo"), "clone"])
+        .args(["clone", &remote, "clone"])
         .current_dir(destination.path())
         .env("HOME", home.path())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -161,6 +218,10 @@ fn native_git_clone_is_anonymous_and_preserves_tag_and_symbolic_head() {
         result.status.success(),
         "{}",
         String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        resolutions.load(Ordering::Relaxed),
+        usize::from(kind != "legacy")
     );
     let cloned = Repository::open(destination.path().join("clone")).unwrap();
     assert_eq!(cloned.head().unwrap().name(), Some("refs/heads/main"));

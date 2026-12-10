@@ -6,6 +6,7 @@ import { authorizeProductCommand, resourcePermission, projectPermission } from '
 import { authenticateRequest, ControlError, executePrivateQuery, type ControlContext } from '../control-plane/commands';
 import * as D from './domain';
 import * as C from './contracts';
+import { repositoryAliasColumns, repositoryCloneUrls, type CloneMetadata } from '../control-plane/handles';
 
 interface QuerySpec {
   path: string;
@@ -35,9 +36,8 @@ const queries: QuerySpec[] = [
   {
     path: '/bucket/repos/query',
     action: 'bucket.repos.query',
-    from: 'bucket_repositories t JOIN product_resources r ON r.id=t.bucket_id',
-    columns:
-      "t.*,(SELECT owner FROM legacy_owners WHERE account_id=t.account_id) AS legacy_owner,'metadata-only' AS visibility_enforcement",
+    from: 'bucket_repositories t JOIN product_resources r ON r.id=t.bucket_id JOIN projects p ON p.id=r.project_id JOIN bucket_access ba ON ba.bucket_id=r.id',
+    columns: `t.*,(SELECT owner FROM legacy_owners WHERE account_id=t.account_id) AS legacy_owner,'bucket-acl' AS visibility_enforcement,${repositoryAliasColumns}`,
     id: 't.id',
     parent: 't.bucket_id',
     project: 'r.project_id',
@@ -325,6 +325,8 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
               item[key!] = JSON.parse(item[column!] as string);
               delete item[column!];
             }
+          if (q.path === '/bucket/repos/query')
+            Object.assign(item, repositoryCloneUrls(item as unknown as CloneMetadata));
           if (q.path === '/workloads/query') {
             item.observed_state_known = item.observed_at !== null;
             item.observation_age_seconds =

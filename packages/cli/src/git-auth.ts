@@ -32,17 +32,44 @@ async function selectedBinding(api: string, key: KeyFile, selected?: Environment
     throw new Error('Multiple account environments match this API. Set PERMAHUB_ENVIRONMENT for Git.');
   return bindings[0];
 }
+function cloneAlias(value: unknown): { url: string; repo: string } {
+  if (typeof value !== 'string' || !value.startsWith('permahub://')) throw new Error('Invalid Git clone alias');
+  const parts = value.slice('permahub://'.length).split('/');
+  if (
+    (parts.length !== 3 && parts.length !== 4) ||
+    !NAME_RE.test(parts[0]!) ||
+    (parts.length === 4 && !NAME_RE.test(parts[1]!)) ||
+    !NAME_RE.test(parts.at(-1)!)
+  )
+    throw new Error('Invalid Git clone alias');
+  const encodedBucket = parts.at(-2)!;
+  let bucket: string;
+  try {
+    if (/[?#]/.test(encodedBucket)) throw new Error('Unencoded URL delimiter');
+    bucket = decodeURIComponent(encodedBucket);
+  } catch {
+    throw new Error('Invalid Git clone alias encoding');
+  }
+  if (!bucket || bucket.length > 128 || bucket === '.' || bucket === '..' || /[\/\\\p{Cc}]/u.test(bucket))
+    throw new Error('Invalid Git clone alias bucket');
+  parts[parts.length - 2] = encodeURIComponent(bucket).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return { url: `permahub://${parts.join('/')}`, repo: parts.at(-1)! };
+}
 /** Narrow bridge for the Rust helper: canonical signing and encrypted keys stay here.
  * No caller-supplied path or account/key identity can cross this boundary.
  */
 export async function gitAuthRequest(input: Record<string, unknown>, options: GitAuthOptions = {}): Promise<unknown> {
-  if (
-    typeof input.api !== 'string' ||
+  if (typeof input.api !== 'string' || !['discover', 'resolve', 'read', 'write'].includes(String(input.operation)))
+    throw new Error('Invalid authenticated Git request');
+  const alias = input.operation === 'resolve' ? cloneAlias(input.url) : undefined;
+  if (alias) {
+    if (Object.keys(input).some((k) => !['operation', 'api', 'url'].includes(k)))
+      throw new Error('Unexpected Git resolution field');
+  } else if (
     typeof input.owner !== 'string' ||
     !OWNER_RE.test(input.owner) ||
     typeof input.repo !== 'string' ||
-    !NAME_RE.test(input.repo) ||
-    !['discover', 'read', 'write'].includes(String(input.operation))
+    !NAME_RE.test(input.repo)
   )
     throw new Error('Invalid authenticated Git request');
   const selected =
@@ -58,13 +85,13 @@ export async function gitAuthRequest(input: Record<string, unknown>, options: Gi
   try {
     key = options.key ?? (await loadKey(process.env.PERMAHUB_KEY_FILE ?? 'key.json'));
   } catch (error) {
-    if (input.operation === 'discover' && (error as NodeJS.ErrnoException).code === 'ENOENT')
+    if ((input.operation === 'discover' || alias) && (error as NodeJS.ErrnoException).code === 'ENOENT')
       return { configured: false };
     throw error;
   }
   const binding = await selectedBinding(api, key, selected);
   if (!binding) {
-    if (input.operation === 'discover') return { configured: false };
+    if (input.operation === 'discover' || alias) return { configured: false };
     throw new Error('Run permahub login before using authenticated Git');
   }
   const control: ControlOptions = {
@@ -75,6 +102,22 @@ export async function gitAuthRequest(input: Record<string, unknown>, options: Gi
     keyId: binding.key_id,
     fetch: options.fetch,
   };
+  if (alias) {
+    const resolved = await controlRequest(control, '/api/v2/git/resolve', 'git.resolve', { url: alias.url });
+    if (
+      !record(resolved) ||
+      typeof resolved.legacy_owner !== 'string' ||
+      !OWNER_RE.test(resolved.legacy_owner) ||
+      resolved.repo !== alias.repo ||
+      typeof resolved.authenticated !== 'boolean' ||
+      typeof resolved.clone_url !== 'string' ||
+      cloneAlias(resolved.clone_url).repo !== alias.repo ||
+      resolved.legacy_clone_url !== `permahub://${resolved.legacy_owner}/${alias.repo}`
+    )
+      throw new Error('Invalid repository resolution response');
+    const bucketId = opaqueId(resolved.bucket_id);
+    return { ...resolved, configured: true, bucket_id: bucketId };
+  }
   if (input.operation === 'discover') {
     if (Object.keys(input).some((k) => !['operation', 'api', 'owner', 'repo'].includes(k)))
       throw new Error('Unexpected Git discovery field');

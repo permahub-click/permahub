@@ -10,6 +10,7 @@ import {
   type ControlContext,
 } from './commands';
 import { claimAccount, changeKey, createProject, createWorkspace, revokeKey } from './identity';
+import { reserveAccountHandle, resolveSignedGitAlias, setAccountHandle, setWorkspaceHandle } from './handles';
 import { cancelRecovery, configureRecovery, finalizeRecovery, requestRecovery, reviewRecovery } from './recovery';
 import { storageUsageStatement, summarizeStorageUsage } from '../products/storage';
 export const v2Router = new Hono<{ Bindings: Env }>();
@@ -70,6 +71,13 @@ function command(
     return c.json(result, result.status === 'accepted' ? 202 : 201);
   });
 }
+v2Router.post('/git/resolve', async (c) => {
+  const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, 'git.resolve');
+  const result = await resolveSignedGitAlias(ctx);
+  const bookmark = ctx.db.getBookmark();
+  if (bookmark) c.header('X-D1-Bookmark', bookmark);
+  return c.json(result);
+});
 command('/accounts/claim', 'accounts.claim', claimAccount, true);
 v2Router.post('/legacy-alias/write', async (c) => {
   const ctx = await authenticateRequest(c.env, await c.req.json(), '/api/v2/legacy-alias/write', 'legacy_alias_write');
@@ -77,6 +85,11 @@ v2Router.post('/legacy-alias/write', async (c) => {
 });
 command('/workspaces', 'workspaces.create', createWorkspace);
 command('/projects', 'projects.create', createProject);
+command('/accounts/handle', 'accounts.handle.set', setAccountHandle);
+command('/accounts/handle/reserve', 'accounts.handle.reserve', reserveAccountHandle);
+command('/workspaces/:id/handle', 'workspaces.handle.set', async (ctx) =>
+  setWorkspaceHandle(ctx, ctx.envelope.path.split('/')[4]!),
+);
 command('/accounts/:id/keys/add', 'keys.add', async (ctx) => {
   requireAccountPath(ctx);
   return changeKey(ctx, false);
@@ -175,7 +188,7 @@ for (const kind of ['workspaces', 'projects', 'operations', 'activity'] as const
           ? 'id,actor,operation_id,event_type,resource_id,redacted_detail,created_at'
           : kind === 'projects'
             ? 'id,workspace_id,slug,kind,status,version,created_at'
-            : 'id,name,status,version,created_at';
+            : `id,name,status,version,created_at,(SELECT handle FROM public_handles WHERE workspace_id=workspaces.id AND status='active') AS handle,(SELECT version FROM public_handles WHERE workspace_id=workspaces.id AND status='active') AS handle_version`;
     const statements = [
       ctx.db
         .prepare(`SELECT ${columns} FROM ${table} WHERE ${conditions.join(' AND ')} ORDER BY id LIMIT ?`)
@@ -202,10 +215,34 @@ for (const kind of ['workspaces', 'projects', 'operations', 'activity'] as const
     };
   });
 }
+query('/handles/query', 'handles.query', async (ctx, p) => {
+  if (p.workspace_id || p.resource_id || p.operation_id)
+    throw new ContractError('payload', 'Handles use cursor and limit only');
+  const permission = workspacePermission('h.workspace_id', ctx.envelope.account_id),
+    limit = p.limit ?? 50;
+  const result = await executePrivateQuery<Record<string, unknown>>(ctx, [
+    ctx.db
+      .prepare(
+        `SELECT h.handle,h.kind,h.status,h.account_id,h.workspace_id,h.version FROM public_handles h WHERE h.handle>? AND (h.account_id=? OR h.reserved_by_account_id=? OR ${permission.predicate}) ORDER BY h.handle LIMIT ?`,
+      )
+      .bind(p.cursor ?? '', ctx.envelope.account_id, ctx.envelope.account_id, ...permission.values, limit + 1),
+  ]);
+  const rows = result[0]!.results,
+    items = rows.slice(0, limit);
+  return {
+    items,
+    next_cursor: rows.length > limit ? String(items.at(-1)!.handle) : null,
+    observed_at: Math.floor(Date.now() / 1000),
+  };
+});
 query('/identity/query', 'identity.query', async (ctx, p) => {
   if (Object.keys(p).length) throw new ContractError('payload', 'Identity query accepts an empty payload');
   const result = await executePrivateQuery(ctx, [
-    ctx.db.prepare('SELECT id,status,auth_version FROM accounts WHERE id=?').bind(ctx.envelope.account_id),
+    ctx.db
+      .prepare(
+        "SELECT id,status,auth_version,(SELECT handle FROM public_handles WHERE account_id=accounts.id AND status='active') AS handle,(SELECT version FROM public_handles WHERE account_id=accounts.id AND status='active') AS handle_version FROM accounts WHERE id=?",
+      )
+      .bind(ctx.envelope.account_id),
     ctx.db
       .prepare(
         'SELECT id,public_key,role,status,created_at,revoked_at FROM account_keys WHERE account_id=? ORDER BY id',

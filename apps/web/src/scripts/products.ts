@@ -10,7 +10,7 @@ import {
 } from '@permahub/shared/contracts/v2';
 import { getWorkspaceScope, refreshWorkspaceProjects, workspaceCommand, type WorkspaceScope } from './workspace';
 import { record, V2Error, type Row } from './v2-api';
-import { action, detailRows, timestamp, safeHttps, formError, clearFormError } from './ui';
+import { action, detailRows, timestamp, safeHttps, formError, clearFormError, cloneUrlBlock } from './ui';
 import { readReferences, hydrateReferences } from './references';
 
 // Exact public interface: packages/worker/src/modules/products/API.md. No
@@ -499,6 +499,13 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
       if (result.status === 'rejected') section.append(make('p', `History unavailable: ${reason(result.reason)}`));
       else {
         const { page } = result.value;
+        const repoRecords = result.value.query === 'bucket/repos';
+        const metadata = (row: Row): Row =>
+          repoRecords
+            ? Object.fromEntries(
+                Object.entries(row).filter(([name]) => name !== 'clone_url' && name !== 'legacy_clone_url'),
+              )
+            : row;
         if (result.value.query === 'sites/channels') {
           mainChannel = page.items.find((row) => row.branch === 'main');
           const status = root.querySelector('[data-binding-state]');
@@ -527,8 +534,9 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               `${display(row.id ?? row.app_id ?? row.branch)} · ${display(row.state ?? row.desired_state ?? row.label ?? row.version)}`,
             ),
           );
+          if (repoRecords) details.append(cloneUrlBlock(row));
           const list = make('dl');
-          for (const [name, value] of Object.entries(row)) {
+          for (const [name, value] of Object.entries(metadata(row))) {
             list.append(make('dt', name), make('dd', display(value)));
           }
           if (result.value.query === 'workloads') renderWorkloadStatus(details, row);
@@ -551,10 +559,9 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               if (revision !== turn || resourceId !== active()?.id) return;
               for (const row of next.items.filter(visible)) {
                 const details = make('details', '', 'record-row');
-                details.append(
-                  make('summary', display(row.id ?? row.app_id ?? row.branch)),
-                  make('pre', JSON.stringify(row, null, 2)),
-                );
+                details.append(make('summary', display(row.id ?? row.app_id ?? row.branch)));
+                if (repoRecords) details.append(cloneUrlBlock(row));
+                details.append(make('pre', JSON.stringify(metadata(row), null, 2)));
                 const choose = recordSelection(result.value.query, row);
                 if (choose) details.append(choose);
                 section.insertBefore(details, more);

@@ -170,7 +170,12 @@ export interface DomainCommandPlan {
   resourceVersion: number;
   status?: 'accepted' | 'succeeded';
   resultDetails?: Pick<CommandResult, 'released_fqdn' | 'build_state'>;
-  auditDetail?: Pick<CommandResult, 'released_fqdn'> & { storage_bytes?: number };
+  auditDetail?: Pick<CommandResult, 'released_fqdn'> & {
+    storage_bytes?: number;
+    handle?: string;
+    previous_handle?: string;
+    status?: 'reserved';
+  };
   guards?: SqlGuard[];
   // Bootstrap is only used by account claim. All normal domain writes follow the auth guard.
   bootstrap?: D1PreparedStatement[];

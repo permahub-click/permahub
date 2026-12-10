@@ -38,7 +38,9 @@ impl Remote {
         let (owner, repo) = path.split_once('/').context("Expected owner/repository")?;
         ensure!(
             owner.starts_with("ed25519:") && lower_hex(&owner[8..], 64),
-            "Invalid owner identity"
+            "Invalid owner identity: expected ed25519: followed by 64 lowercase hex characters. \
+             Use permahub://ed25519:<owner-public-key>/<repository>, or copy the repository's \
+             clone_url from permahub bucket repos."
         );
         ensure!(
             !repo.is_empty()
@@ -58,6 +60,105 @@ impl Remote {
     fn target(&self) -> String {
         format!("/api/v1/bucket/{}/{}/refs", self.owner, self.repo)
     }
+}
+#[derive(Debug, Clone, PartialEq)]
+struct AliasRemote {
+    url: String,
+    path: String,
+    repo: String,
+}
+#[derive(Debug, Clone, PartialEq)]
+enum RemoteAddress {
+    Legacy(Remote),
+    Alias(AliasRemote),
+}
+impl RemoteAddress {
+    fn parse(url: &str) -> Result<Self> {
+        ensure!(
+            url.encode_utf16().count() <= 2048,
+            "Clone URL exceeds maximum length"
+        );
+        let path = url
+            .strip_prefix("permahub://")
+            .context("Expected permahub:// URL")?;
+        if path.starts_with("ed25519:") {
+            return Ok(Self::Legacy(Remote::parse(url)?));
+        }
+        let parts: Vec<_> = path.split('/').collect();
+        ensure!(
+            parts.len() == 3 || parts.len() == 4,
+            "Invalid clone URL: expected permahub://<owner-handle>/<bucket-name>/<repo-name> \
+             or permahub://<workspace-handle>/<project-slug>/<bucket-name>/<repo-name>. \
+             Legacy URLs use permahub://ed25519:<owner-public-key>/<repository>; \
+             copy clone_url from permahub bucket repos."
+        );
+        ensure!(slug(parts[0]), "Invalid public handle");
+        if parts.len() == 4 {
+            ensure!(slug(parts[1]), "Invalid project slug");
+        }
+        let repo = parts[parts.len() - 1];
+        ensure!(slug(repo), "Invalid repository name");
+        let bucket = decode_bucket_segment(parts[parts.len() - 2])?;
+        let mut canonical: Vec<String> = parts.iter().map(|part| (*part).to_string()).collect();
+        canonical[parts.len() - 2] = encode_segment(&bucket);
+        let path = canonical.join("/");
+        Ok(Self::Alias(AliasRemote {
+            url: format!("permahub://{path}"),
+            path,
+            repo: repo.into(),
+        }))
+    }
+}
+fn slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+}
+fn decode_bucket_segment(segment: &str) -> Result<String> {
+    let mut decoded = Vec::with_capacity(segment.len());
+    let mut bytes = segment.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let hi = bytes.next().and_then(|b| (b as char).to_digit(16));
+            let lo = bytes.next().and_then(|b| (b as char).to_digit(16));
+            decoded.push(
+                hi.zip(lo)
+                    .map(|(hi, lo)| ((hi << 4) | lo) as u8)
+                    .context("Invalid bucket URL encoding")?,
+            );
+        } else {
+            ensure!(
+                !matches!(byte, b'?' | b'#'),
+                "Bucket URL characters must be percent-encoded"
+            );
+            decoded.push(byte);
+        }
+    }
+    let bucket = String::from_utf8(decoded).context("Invalid bucket UTF-8 encoding")?;
+    ensure!(
+        !bucket.is_empty()
+            && bucket.encode_utf16().count() <= 128
+            && bucket != "."
+            && bucket != ".."
+            && !bucket.contains(['/', '\\'])
+            && !bucket.chars().any(char::is_control),
+        "Invalid bucket name in clone URL"
+    );
+    Ok(bucket)
+}
+fn encode_segment(segment: &str) -> String {
+    let mut encoded = String::new();
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 fn lower_hex(s: &str, size: usize) -> bool {
     s.len() == size
@@ -333,7 +434,7 @@ fn cli_helper(command: &str, request: &Value) -> Result<Value> {
     serde_json::from_slice(&output).context("Invalid native helper response")
 }
 impl Api {
-    fn new(remote: &Remote) -> Result<Self> {
+    fn new() -> Result<Self> {
         let configured = std::env::var("PERMAHUB_API_URL")
             .unwrap_or_else(|_| "https://api.permahub.click".into());
         let url = reqwest::Url::parse(&configured)?;
@@ -352,36 +453,88 @@ impl Api {
             "API must be an HTTPS origin, or HTTP loopback for local development"
         );
         let base = url.as_str().trim_end_matches('/').to_string();
-        let mut api = Self {
+        Ok(Self {
             client: Client::builder()
                 .timeout(Duration::from_secs(120))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             base,
             managed_bucket: None,
-        };
-        if has_account_binding()? {
-            let discovered = api.auth_request(remote, "discover", json!({}))?;
-            ensure!(
-                discovered["configured"].is_boolean(),
-                "Invalid account discovery response"
-            );
-            if discovered["configured"] == true && discovered["managed"] == true {
-                let bucket = discovered["bucket_id"]
-                    .as_str()
-                    .context("Managed repository has no bucket")?;
-                ensure!(
-                    !bucket.is_empty()
-                        && bucket.len() <= 128
-                        && bucket
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
-                    "Invalid managed bucket ID"
-                );
-                api.managed_bucket = Some(bucket.to_string());
+        })
+    }
+    fn resolve(&mut self, address: &RemoteAddress) -> Result<Remote> {
+        match address {
+            RemoteAddress::Legacy(remote) => {
+                if has_account_binding()? {
+                    let discovered = self.auth_request(remote, "discover", json!({}))?;
+                    ensure!(
+                        discovered["configured"].is_boolean(),
+                        "Invalid account discovery response"
+                    );
+                    if discovered["configured"] == true && discovered["managed"] == true {
+                        self.managed_bucket = Some(Self::bucket_id(&discovered)?);
+                    }
+                }
+                Ok(remote.clone())
+            }
+            RemoteAddress::Alias(alias) => {
+                if has_account_binding()? {
+                    let result = cli_helper(
+                        "git-auth",
+                        &json!({"api":self.base,"operation":"resolve","url":alias.url}),
+                    )?;
+                    ensure!(
+                        result["configured"].is_boolean(),
+                        "Invalid account resolution response"
+                    );
+                    if result["configured"] == true {
+                        return self.resolved_alias(alias, &result, true);
+                    }
+                }
+                let result = self.request(&format!("/api/v1/git/resolve/{}", alias.path), None)?;
+                self.resolved_alias(alias, &result, false)
             }
         }
-        Ok(api)
+    }
+    fn bucket_id(result: &Value) -> Result<String> {
+        let bucket = result["bucket_id"]
+            .as_str()
+            .context("Managed repository has no bucket")?;
+        ensure!(
+            !bucket.is_empty()
+                && bucket.len() <= 128
+                && bucket.as_bytes()[0].is_ascii_alphanumeric()
+                && bucket
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            "Invalid managed bucket ID"
+        );
+        Ok(bucket.to_string())
+    }
+    fn resolved_alias(
+        &mut self,
+        alias: &AliasRemote,
+        result: &Value,
+        signed: bool,
+    ) -> Result<Remote> {
+        let owner = result["legacy_owner"]
+            .as_str()
+            .context("Resolved repository has no canonical owner")?;
+        ensure!(
+            result["repo"].as_str() == Some(alias.repo.as_str()),
+            "Resolved repository does not match the clone URL"
+        );
+        let remote = Remote::parse(&format!("permahub://{owner}/{}", alias.repo))?;
+        let bucket = Self::bucket_id(result)?;
+        let authenticated = result["authenticated"]
+            .as_bool()
+            .context("Invalid repository resolution authorization")?;
+        ensure!(
+            signed || !authenticated,
+            "Anonymous resolver cannot grant authenticated access"
+        );
+        self.managed_bucket = authenticated.then_some(bucket);
+        Ok(remote)
     }
     fn auth_request(&self, remote: &Remote, operation: &str, mut payload: Value) -> Result<Value> {
         let object = payload
@@ -722,12 +875,13 @@ fn read_batch(input: &mut impl BufRead, first: String, prefix: &str) -> Result<V
 }
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let remote = Remote::parse(
+    let address = RemoteAddress::parse(
         args.get(2)
             .or(args.get(1))
             .context("Usage: git-remote-permahub <name> <url>")?,
     )?;
-    let api = Api::new(&remote)?;
+    let mut api = Api::new()?;
+    let mut remote = None;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     loop {
@@ -744,7 +898,11 @@ fn run() -> Result<()> {
                 writeln!(output, "fetch\npush\noption\n")?;
             }
             "list" | "list for-push" => {
-                let snapshot = api.refs(&remote)?;
+                if remote.is_none() {
+                    remote = Some(api.resolve(&address)?);
+                }
+                let remote = remote.as_ref().unwrap();
+                let snapshot = api.refs(remote)?;
                 let refs = snapshot["refs"]
                     .as_object()
                     .context("Invalid ref response")?;
@@ -779,6 +937,10 @@ fn run() -> Result<()> {
                 }
             }
             _ if line.starts_with("fetch ") => {
+                if remote.is_none() {
+                    remote = Some(api.resolve(&address)?);
+                }
+                let remote = remote.as_ref().unwrap();
                 let batch = read_batch(&mut input, line, "fetch ")?;
                 let roots: Result<Vec<Oid>> = batch
                     .iter()
@@ -790,10 +952,14 @@ fn run() -> Result<()> {
                         )?)
                     })
                     .collect();
-                fetch_objects(&api, &remote, &Repository::open_from_env()?, &roots?)?;
+                fetch_objects(&api, remote, &Repository::open_from_env()?, &roots?)?;
                 writeln!(output)?;
             }
             _ if line.starts_with("push ") => {
+                if remote.is_none() {
+                    remote = Some(api.resolve(&address)?);
+                }
+                let remote = remote.as_ref().unwrap();
                 let batch = read_batch(&mut input, line, "push ")?;
                 for spec in &batch {
                     let dst = spec.split_once(':').map(|(_, dst)| dst).unwrap_or(spec);
@@ -802,7 +968,7 @@ fn run() -> Result<()> {
                         "Invalid protocol destination ref"
                     );
                 }
-                let result = push(&api, &remote, &batch);
+                let result = push(&api, remote, &batch);
                 for spec in &batch {
                     let dst = spec.split_once(':').map(|(_, dst)| dst).unwrap_or(spec);
                     match &result {

@@ -44,6 +44,7 @@ export const productKind = enumeration(['bucket', 'sites', 'fullstack', 'appforg
 export type ProductKind = Infer<typeof productKind>;
 export const creditKind = enumeration(['STORAGE_CREDIT', 'COMPUTE_CREDIT'] as const);
 export type CreditKind = Infer<typeof creditKind>;
+export const publicHandle = slug;
 export const commandFields = { idempotency_key: opaqueId, expected_version: integer };
 export const claimAccountPayload = strictObject({ ...commandFields, legacy_owner: text(/^ed25519:[0-9a-f]{64}$/, 72), workspace_name: label });
 export const createWorkspacePayload = strictObject({ ...commandFields, name: label });

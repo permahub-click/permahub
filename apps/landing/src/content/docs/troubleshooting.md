@@ -10,6 +10,18 @@ legacyAnchor: "limits"
 
 Confirm installation completed and add `~/.local/bin` to PATH. Check both `command -v permahub` and `command -v git-remote-permahub`. Git clone needs the helper as well as the CLI.
 
+## Git clone says “Invalid owner identity”
+
+Use `permahub://ed25519:<64-lowercase-hex-owner-public-key>/<repository>`. A project slug, Bucket name, or account display name cannot replace the owner identity. This error is local URL validation; the Git helper has not called the API yet.
+
+For example, `permahub://hackonteam/hackonteam` is invalid. Find the repository's `legacy_owner` and `name` in **Bucket** → **Resource history and evidence** → **bucket/repos**, or run `permahub bucket repos --environment sandbox` after logging in to the correct API and account. See [Bucket & Git](/docs/bucket-git/#find-the-correct-remote) for API/environment selection, and the [MVP testing guide](/docs/mvp-testing-vi/) for an end-to-end checklist. Keep the canonical repository owner in the URL when using a collaborator or additional device key.
+
+## Clone is empty, or authenticated repository access fails
+
+Creating a project, Bucket, or repository metadata does not upload Git objects or create an initial commit. An empty clone is expected until a successful push has published refs. A successful empty clone alone does not prove that the requested repository metadata exists; confirm it in the signed repository query.
+
+Use the same API as the dashboard. The CLI defaults to production; the public beta uses `PERMAHUB_API_URL=https://permahub-api-beta.hackonteam.workers.dev` and `PERMAHUB_ENVIRONMENT=sandbox`. For managed private repositories, use a current CLI/helper, unlock the intended key, run `permahub login --environment sandbox`, and approve this device in the account with access. Browser login does not automatically bind a terminal key. A 404 or permission error alone does not distinguish a missing repository from restricted access.
+
 ## The CLI requires a passphrase or cannot decrypt a key
 
 Set `PERMAHUB_KEY_PASSPHRASE` using the hidden Bash prompt in [local setup](/docs/quickstart/). Check that you are opening the intended file and using its passphrase. A corrupted file or wrong passphrase cannot be fixed by claiming the account again. Do not delete your key directory or regenerate your identity to troubleshoot.

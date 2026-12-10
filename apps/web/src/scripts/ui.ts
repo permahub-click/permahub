@@ -97,6 +97,28 @@ export function detailRows(values: [string, string][]) {
   for (const [name, value] of values) list.append(node('dt', name), node('dd', value));
   return list;
 }
+export function cloneUrlBlock(repo: { clone_url?: unknown; legacy_clone_url?: unknown }): HTMLElement {
+  const block = node('p', '', 'small');
+  const clone = typeof repo.clone_url === 'string' && repo.clone_url ? repo.clone_url : null;
+  const legacy = typeof repo.legacy_clone_url === 'string' && repo.legacy_clone_url ? repo.legacy_clone_url : null;
+  const value = clone ?? legacy;
+  if (!value) {
+    block.append(node('span', 'No clone URL: this repository name is outside Git transport naming rules.', 'muted'));
+    return block;
+  }
+  block.append(node('span', clone ? 'Clone URL: ' : 'Legacy clone URL: '), node('code', value));
+  const status = node('span', '', 'muted');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  status.setAttribute('aria-atomic', 'true');
+  const copy = action('Copy', () => {
+    void copyValue(value, status);
+  });
+  copy.classList.add('inline-copy');
+  copy.setAttribute('aria-label', clone ? 'Copy clone URL' : 'Copy legacy clone URL');
+  block.append(copy, document.createTextNode(' '), status);
+  return block;
+}
 export async function copyValue(value: string, feedback: HTMLElement) {
   try {
     await navigator.clipboard.writeText(value);

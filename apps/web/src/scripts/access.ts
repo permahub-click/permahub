@@ -1,6 +1,6 @@
 import { getAccountClient, getAccountId, getWorkspaceScope, refreshWorkspaceProjects, workspaceCommand } from './workspace';
 import { record, type Row, type V2Client } from './v2-api';
-import { action, node, timestamp, errorText, formError, clearFormError, badge } from './ui';
+import { action, node, timestamp, errorText, formError, clearFormError, badge, cloneUrlBlock } from './ui';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const scopeSelect = byId<HTMLSelectElement>('access-scope');
@@ -206,7 +206,11 @@ function renderPersonal(): void {
       void run(async () => {
         const page = await client().query('bucket/repos', { resource_id: bucket.id });
         records.replaceChildren();
-        for (const repo of page.items) records.append(node('p', `${repo.name} · ${repo.visibility}`));
+        for (const repo of page.items) {
+          const item = node('section', '', 'record-row');
+          item.append(node('strong', `${repo.name} · ${repo.visibility}`), cloneUrlBlock(repo));
+          records.append(item);
+        }
         if (!page.items.length) records.append(node('p', 'No repositories yet.', 'muted'));
       });
     });

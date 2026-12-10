@@ -4,6 +4,7 @@ import {
   createProjectPayload,
   createWorkspacePayload,
   environment,
+  slug,
   type CommandResult,
 } from '@permahub/shared/contracts/v2';
 import { V2Client, V2Error, record, type Row, type Page } from './v2-api';
@@ -72,6 +73,7 @@ let workspaces: Row[] = [],
 const cursors: Record<string, string | null> = {};
 const listReads = new Map<string, AbortController>();
 let pending = false;
+let workspaceHandleOwner = false;
 const commands = new Map<string, { fingerprint: string; key: string }>();
 let operationRead = new AbortController();
 select('account-environment').value = environment(import.meta.env.PUBLIC_PERMAHUB_ENV || 'sandbox');
@@ -114,8 +116,41 @@ function updateButtons(): void {
   node('connected-workspace')
     .querySelectorAll<HTMLButtonElement>('button')
     .forEach((button) => {
-      button.disabled = pending;
+      button.disabled = pending || (button.closest('#workspace-handle-form') !== null && !workspaceHandleOwner);
     });
+}
+function renderHandles(): void {
+  input('account-handle').value = typeof currentAccount?.handle === 'string' ? currentAccount.handle : '';
+  node('account-handle-state').textContent = currentAccount?.handle
+    ? `Current account handle: ${currentAccount.handle}`
+    : 'Account handle unavailable. Refresh the connection to try again.';
+  node<HTMLFormElement>('account-handle-form').hidden = typeof currentAccount?.handle_version !== 'number';
+  const workspace = workspaces.find((row) => row.id === select('workspace-select').value);
+  workspaceHandleOwner = false;
+  input('workspace-handle').value = typeof workspace?.handle === 'string' ? workspace.handle : '';
+  node('workspace-handle-form').hidden = true;
+  node('workspace-handle-state').textContent = workspace
+    ? `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. Checking owner permission…`
+    : 'Select a workspace to view its handle.';
+  node('account-handle-feedback').textContent = '';
+  node('workspace-handle-feedback').textContent = '';
+}
+async function loadWorkspaceHandlePermission(workspace: Row, turn: number): Promise<void> {
+  const caller = client;
+  if (!caller) return;
+  try {
+    const permission = await caller.request('/api/v2/access/query', 'access.query', {
+      scope: 'workspace', resource_id: workspace.id,
+    }, scopeRead.signal);
+    if (caller !== client || turn !== generation || select('workspace-select').value !== workspace.id) return;
+    workspaceHandleOwner = record(permission) && permission.role === 'owner' && typeof workspace.handle_version === 'number';
+    node('workspace-handle-form').hidden = !workspaceHandleOwner;
+    node('workspace-handle-state').textContent = `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. ${workspaceHandleOwner ? 'You can change this handle as the workspace owner.' : 'Only the workspace owner can change this handle.'}`;
+    updateButtons();
+  } catch (error) {
+    if (caller === client && turn === generation && !scopeRead.signal.aborted)
+      node('workspace-handle-state').textContent = `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. Owner permission could not be checked. Refresh workspace to retry. ${errorText(error)}`;
+  }
 }
 function invalidate(): void {
   scopeRead.abort();
@@ -337,6 +372,8 @@ async function loadProjects(preferred?: string): Promise<void> {
   const workspace = workspaces.find((row) => row.id === select('workspace-select').value),
     turn = generation;
   node('workspace-context').textContent = workspace ? String(workspace.name) : 'No workspace selected';
+  renderHandles();
+  if (workspace) void loadWorkspaceHandlePermission(workspace, turn);
   if (!workspace) {
     node('workspace-projects').replaceChildren(el('p', 'Create a workspace to organize your projects.'));
     return;
@@ -498,6 +535,34 @@ select('project-select').addEventListener('change', () => {
   reflectProjectSelection();
   invalidate();
 });
+for (const kind of ['account', 'workspace'] as const) {
+  node(`${kind}-handle-form`).addEventListener('submit', (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    void run(async () => {
+      const caller = client, scope = getWorkspaceScope(), turn = generation;
+      if (!caller || !currentAccount) throw new Error('Connect your account first.');
+      if (kind === 'workspace' && (!scope || !workspaceHandleOwner)) throw new Error('Only the selected workspace owner can change its handle.');
+      const source = kind === 'account' ? currentAccount : scope!.workspace;
+      if (typeof source.handle_version !== 'number') throw new Error('Refresh the current handle before saving.');
+      const handle = slug(String(new FormData(form).get('handle') ?? '').trim(), 'payload.handle');
+      const result = await workspaceCommand(
+        kind === 'account' ? '/api/v2/accounts/handle' : `/api/v2/workspaces/${source.id}/handle`,
+        kind === 'account' ? 'accounts.handle.set' : 'workspaces.handle.set',
+        { handle, expected_version: source.handle_version }, caller,
+      );
+      if (caller !== client || turn !== generation) return;
+      if (kind === 'account') {
+        const identity = await caller.request('/api/v2/identity/query', 'identity.query', {});
+        if (caller !== client || turn !== generation || !record(identity) || !record(identity.account)) return;
+        currentAccount = identity.account;
+      }
+      await loadWorkspaces(String(scope?.workspace.id ?? ''));
+      node(`${kind}-handle-feedback`).textContent = `Handle saved as ${handle}. Previous URLs still resolve. Operation ${result.operation_id}.`;
+      feedback(`Handle saved as ${handle}.`);
+    }, form);
+  });
+}
 node('workspace-refresh').addEventListener('click', () => void run(() => loadWorkspaces()));
 node('account-disconnect').addEventListener('click', disconnect);
 for (const id of ['account-id', 'account-key-id', 'account-environment'])

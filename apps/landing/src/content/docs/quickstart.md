@@ -57,3 +57,5 @@ unset PERMAHUB_KEY_PASSPHRASE
 ```
 
 Repeat the hidden prompt when a later CLI command needs to sign with an encrypted key. The dashboard asks for the passphrase separately.
+
+Next, [connect your workspace](/docs/workspace/) and follow the [MVP testing checklist](/docs/mvp-testing-vi/) to choose the matching account/API environment and try Bucket/Git safely.
