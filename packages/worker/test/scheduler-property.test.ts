@@ -324,3 +324,69 @@ describe('PH-DATA-001 durable renewal state machine',()=>{
     }),{seed:20261212,numRuns:8});
   });
 });
+
+describe('Historical renewal fences', () => {
+  it('HB-031 / HB-033 - authority changes before or after publication preserve the original pointer', async () => {
+    await fc.assert(fc.asyncProperty(
+      fc.constantFrom('prepare','verify'),fc.constantFrom('account','policy','pointer'),fc.integer({min:0,max:12}),
+      async (phase,change,size)=>{
+        const f = await fixture(size);
+        async function invalidate() {
+          const statement = change==='account' ? db.prepare("UPDATE accounts SET status='suspended' WHERE id=?").bind(f.account)
+            : change==='policy' ? db.prepare('UPDATE meter_policies SET version=version+1 WHERE account_id=?').bind(f.account)
+            : db.prepare('UPDATE product_active_generations SET version=version+1 WHERE resource_id=?').bind(f.resource);
+          expect((await statement.run()).meta.changes).toBe(1);
+        }
+        const {prepare,verify}=f.port;
+        if (phase==='prepare') f.port.prepare=async(input)=>{const result=await prepare(input);await invalidate();return result;};
+        else f.port.verify=async(input)=>{await verify(input);await invalidate();};
+        await f.run();
+        expect((await f.pointer())?.generation_id).toBe(f.source);
+        expect(f.calls.publish).toBe(phase==='prepare'?0:1);
+        expect((await f.job()).state).not.toBe('verified');
+        const total=await db.prepare('SELECT SUM(bytes) AS n FROM storage_byte_attribution WHERE account_id=?').bind(f.account).first();
+        expect(total).toEqual({n:phase==='prepare'?size:2*size});
+      }),{seed:31033,numRuns:12,examples:[['prepare','policy',1],['verify','account',1],['verify','pointer',0]]});
+  });
+  it('HB-036 - generated reservations publish exactly when the remaining allowance suffices',async()=>{
+    await fc.assert(fc.asyncProperty(fc.integer({min:1,max:32}),fc.nat(24),fc.nat(24),fc.integer({min:-1,max:1}),async(size,used,reserved,delta)=>{
+      const f=await fixture(size);
+      const cap=used+reserved+size+delta;
+      await db.batch([
+        db.prepare('UPDATE meter_policies SET limit_amount=? WHERE account_id=?').bind(cap,f.account),
+        db.prepare("INSERT INTO usage_counters(account_id,meter,window,used,reserved) VALUES(?,'storage_bytes','irys-devnet',?,?)").bind(f.account,used,reserved),
+      ]);
+      await f.run();
+      const expected=delta<0?0:1;
+      expect(f.calls.publish).toBe(expected);
+      expect((await f.job()).state==='verified').toBe(Boolean(expected));
+      expect(await db.prepare('SELECT used,reserved FROM usage_counters WHERE account_id=?').bind(f.account).first()).toEqual({used:used+size*expected,reserved});
+    }),{seed:36036,numRuns:10,examples:[[1,0,0,-1],[1,3,2,0]]});
+  });
+});
+
+describe('PH-DATA-003 - lifetime storage attribution',()=>{
+  it('keeps eight verified 60 MiB generations across seven renewal races',async()=>{
+    const size=60*1024*1024;
+    const f=await fixture(size);
+    await db.prepare('UPDATE meter_policies SET limit_amount=? WHERE account_id=?').bind(8*size,f.account).run();
+    await db.prepare("INSERT INTO usage_counters(account_id,meter,window,used,reserved) VALUES(?,'storage_bytes','irys-devnet',?,0)").bind(f.account,size).run();
+    for(let cycle=1;cycle<=8;cycle++){
+      const at=100+(cycle-1)*52*86400;
+      const before=await f.pointer();
+      await Promise.all([f.run(at,'left'),f.run(at,'right')]);
+      const expected=Math.min(8,cycle+1);
+      expect(f.calls.publish).toBe(expected-1);
+      const after=await f.pointer();
+      expect(after?.version).toBe(expected);
+      if (cycle===8) expect(after).toEqual(before);
+      else expect(after?.generation_id).not.toBe(before?.generation_id);
+      const rows=await db.prepare('SELECT source_kind,source_id,bytes,state FROM storage_byte_attribution WHERE account_id=?').bind(f.account).all<{source_kind:string;source_id:string;bytes:number;state:string}>();
+      expect(rows.results).toHaveLength(expected);
+      expect(new Set(rows.results.map(x=>x.source_id)).size).toBe(expected);
+      expect(rows.results.every(x=>x.source_kind==='generation'&&x.state==='verified'&&x.bytes===size)).toBe(true);
+      expect(rows.results.reduce((n,x)=>n+x.bytes,0)).toBe(expected*size);
+      expect(await db.prepare('SELECT used,reserved FROM usage_counters WHERE account_id=?').bind(f.account).first()).toEqual({used:expected*size,reserved:0});
+    }
+  });
+});
