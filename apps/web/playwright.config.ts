@@ -7,7 +7,7 @@ const web = 'http://127.0.0.1:14321';
 export default defineConfig({
   testDir: './e2e',
   testIgnore: 'dashboard-fixtures.spec.ts',
-  outputDir: '/tmp/opencode/permahub-web-e2e-results',
+  outputDir: process.env.PERMAHUB_E2E_RESULTS || '/tmp/opencode/permahub-web-e2e-results',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
@@ -18,11 +18,15 @@ export default defineConfig({
   webServer: [
     {
       command:
-        'bunx wrangler d1 migrations apply permahub-local-control --local --config wrangler.local.jsonc --persist-to /tmp/opencode/permahub-web-e2e-state && bunx wrangler dev --config wrangler.local.jsonc --ip 127.0.0.1 --port 18787 --persist-to /tmp/opencode/permahub-web-e2e-state',
+        'bunx wrangler d1 migrations apply permahub-local-control --local --config wrangler.local.jsonc --persist-to "$PERMAHUB_E2E_STATE" && bunx wrangler dev --config wrangler.local.jsonc --ip 127.0.0.1 --port 18787 --persist-to "$PERMAHUB_E2E_STATE"',
       cwd: `${root}/packages/worker`,
       url: `${api}/api/v1/bucket/ed25519:${'0'.repeat(64)}/repos`,
       timeout: 120_000,
-      env: { CI: 'true', WRANGLER_SEND_METRICS: 'false' },
+      env: {
+        CI: 'true',
+        WRANGLER_SEND_METRICS: 'false',
+        PERMAHUB_E2E_STATE: process.env.PERMAHUB_E2E_STATE || '/tmp/opencode/permahub-web-e2e-state',
+      },
       reuseExistingServer: false,
     },
     {
