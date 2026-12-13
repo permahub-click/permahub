@@ -50,6 +50,12 @@ export class RenewalJournal {
         document TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS renewal_stage_locators ON renewal_stages(locator_hash);
+      CREATE INDEX IF NOT EXISTS renewal_stage_expiry ON renewal_stages(state,expires_at);
+      CREATE TABLE IF NOT EXISTS renewal_asset_evidence (
+        generation_id TEXT NOT NULL REFERENCES renewal_stages(generation_id), locator TEXT NOT NULL,
+        receipt TEXT NOT NULL, readback_verified INTEGER NOT NULL CHECK(readback_verified IN (0,1)),
+        PRIMARY KEY (generation_id,locator)
+      ) WITHOUT ROWID;
     `);
     return new RenewalJournal(db);
   }
@@ -57,7 +63,23 @@ export class RenewalJournal {
     const row = this.db.prepare('SELECT document FROM renewal_stages WHERE source_id=?').get(sourceId) as
       | { document: string }
       | undefined;
-    return row ? (JSON.parse(row.document) as RenewalStage) : undefined;
+    return row ? this.restore(row.document) : undefined;
+  }
+  private restore(document: string): RenewalStage {
+    const stage = JSON.parse(document) as RenewalStage;
+    if (stage.state !== 'publishing' || !stage.generationId) return stage;
+    const assets = new Map(stage.assets.map((asset) => [asset.locator, asset]));
+    const rows = this.db
+      .prepare('SELECT locator,receipt,readback_verified FROM renewal_asset_evidence WHERE generation_id=?')
+      .all(stage.generationId) as { locator: string; receipt: string; readback_verified: number }[];
+    for (const row of rows) {
+      const asset = assets.get(row.locator);
+      if (!asset || (asset.receipt && JSON.stringify(asset.receipt) !== row.receipt))
+        throw new ProviderError('INTEGRITY_MISMATCH', 'Publication evidence differs from stage');
+      asset.receipt = JSON.parse(row.receipt);
+      asset.readbackVerified = asset.readbackVerified || row.readback_verified === 1;
+    }
+    return stage;
   }
   private locatorHash(locators: readonly string[]): string {
     return createHash('sha256')
@@ -114,18 +136,19 @@ export class RenewalJournal {
   }
   refresh(stage: RenewalStage, expiresAt: number): RenewalStage {
     const refreshed = { ...stage, expiresAt };
-    this.db
+    const result = this.db
       .prepare(
-        "UPDATE renewal_stages SET expires_at=?,document=? WHERE source_id=? AND request_hash=? AND state='prepared'",
+        "UPDATE renewal_stages SET expires_at=?,document=? WHERE source_id=? AND request_hash=? AND state='prepared' AND document=?",
       )
-      .run(expiresAt, JSON.stringify(refreshed), stage.sourceId, stage.requestHash);
-    return this.get(stage.sourceId)!;
+      .run(expiresAt, JSON.stringify(refreshed), stage.sourceId, stage.requestHash, JSON.stringify(stage));
+    if (!result.changes) throw new ProviderError('RESOURCE_BUSY', 'Prepared stage changed during refresh');
+    return refreshed;
   }
   publication(generationId: string): RenewalStage | undefined {
     const row = this.db.prepare('SELECT document FROM renewal_stages WHERE generation_id=?').get(generationId) as
       | { document: string }
       | undefined;
-    return row ? (JSON.parse(row.document) as RenewalStage) : undefined;
+    return row ? this.restore(row.document) : undefined;
   }
   claim(stage: RenewalStage, generationId: string, manifestSha256: string, now: number): RenewalStage {
     const attempted: RenewalStage = { ...stage, generationId, manifestSha256, state: 'publishing' };
@@ -145,24 +168,20 @@ export class RenewalJournal {
       throw new ProviderError('OUTCOME_UNKNOWN', 'Publication already attempted or stage expired', 'unknown');
     return attempted;
   }
-  recordAsset(stage: RenewalStage, locator: string, receipt: NativeReceipt, readbackVerified = false): RenewalStage {
-    const current = this.publication(stage.generationId!);
-    if (!current || current.state !== 'publishing')
-      throw new ProviderError('OUTCOME_UNKNOWN', 'Publication claim changed', 'unknown');
-    const previous = JSON.stringify(current);
-    const asset = current.assets.find((item) => item.locator === locator);
-    if (!asset) throw new ProviderError('INTEGRITY_MISMATCH', 'Unknown published asset');
-    if (asset.receipt && JSON.stringify(asset.receipt) !== JSON.stringify(receipt))
+  // Persist only the small proof for each asset. Rewriting every signed payload
+  // on every acknowledgement makes the per-generation byte cost quadratic.
+  recordAsset(stage: RenewalStage, locator: string, receipt: NativeReceipt, readbackVerified = false): void {
+    const asset = stage.assets.find((item) => item.locator === locator);
+    const encoded = JSON.stringify(receipt);
+    if (!asset || locator !== receipt.id || (asset.receipt && JSON.stringify(asset.receipt) !== encoded))
       throw new ProviderError('INTEGRITY_MISMATCH', 'Published receipt changed');
-    asset.receipt = receipt;
-    asset.readbackVerified = asset.readbackVerified || readbackVerified;
     const result = this.db
-      .prepare(
-        "UPDATE renewal_stages SET document=? WHERE source_id=? AND generation_id=? AND state='publishing' AND document=?",
-      )
-      .run(JSON.stringify(current), current.sourceId, current.generationId!, previous);
+      .prepare(`INSERT INTO renewal_asset_evidence(generation_id,locator,receipt,readback_verified)
+        SELECT generation_id,?,?,? FROM renewal_stages WHERE generation_id=? AND source_id=? AND state='publishing'
+        ON CONFLICT(generation_id,locator) DO UPDATE SET readback_verified=MAX(readback_verified,excluded.readback_verified)
+        WHERE receipt=excluded.receipt`)
+      .run(locator, encoded, Number(readbackVerified), stage.generationId!, stage.sourceId);
     if (!result.changes) throw new ProviderError('OUTCOME_UNKNOWN', 'Publication evidence changed', 'unknown');
-    return current;
   }
   complete(stage: RenewalStage, receiptRef: string): void {
     const current = this.publication(stage.generationId!);

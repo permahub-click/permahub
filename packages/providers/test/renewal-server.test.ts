@@ -262,3 +262,35 @@ test('publisher releases each occupied slot on denial and success', async () => 
   for (let i = 0; i < 12; i++) expect((await f.request('/prepare', f.prepare)).status).toBe(200);
   expect(f.events.filter((e) => e === 'sign')).toHaveLength(1);
 });
+
+test('evidence survives restart independently for each asset and never regresses or changes identity', async () => {
+  const f = await fixture();
+  expect((await f.request('/prepare', f.prepare)).status).toBe(200);
+  const template = f.journal.get('source')!;
+  const second = { ...template.assets[0]!, locator: 'z'.repeat(43), path: 'two' };
+  const stage = f.journal.prepared({ ...template, sourceId: 'multi', assets: [...template.assets, second] });
+  const attempted = f.journal.claim(stage, 'multi-op', 'sha256:' + 'c'.repeat(64), 1);
+  f.journal.recordAsset(attempted, f.proof.id, f.proof, true);
+  f.journal.recordAsset(attempted, f.proof.id, f.proof, false);
+  expect(() => f.journal.recordAsset(attempted, f.proof.id, { ...f.proof, timestamp: 2 })).toThrow();
+  expect(() => f.journal.recordAsset(attempted, second.locator, f.proof)).toThrow();
+  expect(() => f.journal.complete(attempted, 'missing')).toThrow();
+  const reopened = await f.reopen();
+  expect(reopened.publication('multi-op')?.assets[0]).toMatchObject({ receipt: f.proof, readbackVerified: true });
+  expect(reopened.publication('multi-op')?.assets[1]?.receipt).toBeUndefined();
+  reopened.recordAsset(attempted, second.locator, { ...f.proof, id: second.locator }, true);
+  reopened.complete(attempted, 'complete');
+  expect(() => reopened.recordAsset(attempted, f.proof.id, f.proof)).toThrow();
+  expect((await f.reopen()).publication('multi-op')?.state).toBe('verified');
+});
+
+test('concurrent publish requests for the same generation perform one effect', async () => {
+  const f = await fixture();
+  const prepared = (await (await f.request('/prepare', f.prepare)).json()) as { contents: (typeof f.content)[] };
+  const body = { ...prepared, generation_id: 'parallel', manifest_sha256: `sha256:${await f.hash(prepared.contents)}` };
+  const responses = await Promise.all(Array.from({ length: 6 }, () => f.request('/publish', body)));
+  expect(responses.some((r) => r.status === 200)).toBe(true);
+  for (const response of responses) expect([200, 503]).toContain(response.status);
+  expect(f.events.filter((event) => event === 'upload')).toHaveLength(1);
+  expect(f.journal.publication('parallel')?.state).toBe('verified');
+});
