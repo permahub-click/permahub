@@ -1,0 +1,309 @@
+import { test, expect, type Page } from '@playwright/test';
+import { createPrivateKey, createPublicKey, randomBytes } from 'node:crypto';
+
+const index = (page: Page) => page.locator('[data-resource-index=all]');
+const projects = ['bucket', 'sites', 'fullstack', 'appforge'];
+type Failure = '503' | 'denied' | 'malformed' | 'timeout' | 'empty';
+
+async function fixture(page: Page, failures: Record<string, Failure> = {}, holdFullstack?: Promise<void>) {
+  const calls: Record<string, number> = {};
+  const account = 'acct_fixture';
+  const state = { failures, calls, validUsage: true, starts: 0 };
+  let publicKey = '';
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    const { hostname, pathname, origin } = new URL(request.url());
+    if (hostname !== '127.0.0.1') return route.abort();
+    if (!pathname.startsWith('/api/')) return route.continue();
+    if (pathname === '/api/auth/login') return route.fulfill({ contentType: 'text/html', body: 'Local fixture' });
+    const input = request.postDataJSON();
+    const ok = (json: unknown) => route.fulfill({ json });
+    if (pathname === '/api/auth/device/start') {
+      state.starts++;
+      publicKey = input.public_key;
+      return ok({
+        device_id: 'fixture',
+        polling_token: 'c'.repeat(64),
+        verification_uri: `${origin}/api/auth/device/fixture`,
+        user_code: 'TEST-CODE',
+        expires_at: Math.floor(Date.now() / 1000) + 600,
+        interval: 5,
+      });
+    }
+    if (pathname === '/api/auth/device/poll')
+      return ok({
+        status: 'approved',
+        account_id: account,
+        key_id: `key_${publicKey}`,
+        public_key: publicKey,
+        environment: 'local',
+      });
+    if (pathname === '/api/v2/identity/query')
+      return ok({ account: { id: account, status: 'active', auth_version: 1 }, keys: [] });
+    const pageResult = { next_cursor: null, observed_at: 1, items: [] };
+    if (pathname === '/api/v2/workspaces/query')
+      return ok({
+        ...pageResult,
+        items: [
+          { id: 'a', name: 'First', version: 1 },
+          { id: 'b', name: 'Nhóm phát triển ứng dụng thứ hai', version: 1 },
+        ],
+      });
+    if (pathname === '/api/v2/projects/query') {
+      const workspace_id = input.payload.workspace_id;
+      return ok({
+        ...pageResult,
+        items: projects.map((kind) => ({
+          kind,
+          id: `${workspace_id}-${kind}`,
+          slug: `${kind}-project`,
+          workspace_id,
+          version: 1,
+        })),
+      });
+    }
+    if (pathname === '/api/v2/usage/query') {
+      const verified_bytes = 8 * 60 * 1024 ** 2;
+      const totals = { verified_bytes, preparing_bytes: 1024, attributed_bytes: verified_bytes + 1024 };
+      return ok({
+        ...pageResult,
+        storage: {
+          ...totals,
+          account_id: state.validUsage ? account : 'other',
+          basis: 'registered-content',
+          unit: 'bytes',
+          workspaces: [{ workspace_id: 'a', ...totals }],
+        },
+      });
+    }
+    if (/^\/api\/v2\/(bucket|sites|services|appforge\/apps)\/query$/.test(pathname)) {
+      const id = input.payload.project_id;
+      calls[id] = (calls[id] ?? 0) + 1;
+      if (id === 'a-fullstack') await holdFullstack;
+      switch (failures[id]) {
+        case '503':
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: 'DEPENDENCY_UNAVAILABLE', request_id: 'fixture_index_unavailable' } },
+          });
+        case 'denied':
+          return route.fulfill({ status: 403, body: 'access denied' });
+        case 'malformed':
+          return ok({ ...pageResult, items: [{ name: 'missing id' }] });
+        case 'timeout':
+          return route.abort('timedout');
+        case 'empty':
+          return ok(pageResult);
+        default:
+          return ok({
+            ...pageResult,
+            items: [{ id: `item-${id}`, name: `Resource ${id}`, project_id: id, version: 1 }],
+          });
+      }
+    }
+    return ok(pageResult);
+  });
+  await page.goto('/login');
+  await expect(page).toHaveURL(/\/api\/auth\/login\?device_id=fixture/);
+  await page.goto('/overview?account_auth=complete');
+  await expect(page.locator('#signing-context')).toHaveText('Account connected');
+  await expect(page.locator('#workspace-select option')).toHaveCount(2);
+  await expect(index(page)).toHaveAttribute('aria-busy', 'false');
+  await expect(index(page).locator('[data-index-count]')).toHaveText(
+    /^(?:\d+ resources?(?: · Refresh incomplete)?|Resources unavailable for this view\.)$/,
+  );
+  expect(errors).toEqual([]);
+  return state;
+}
+
+for (const width of [320, 390, 768, 1199, 1200]) {
+  test(`Account opens and switches workspace by keyboard at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme: width === 390 ? 'dark' : 'light' });
+    await fixture(page);
+    const opener = page.getByRole('button', { name: 'Account and workspace', exact: true });
+    await expect(opener).toHaveCount(1);
+    expect((await opener.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Account and workspace' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Close workspace settings' })).toBeFocused();
+    const picker = dialog.locator('#workspace-select');
+    for (let step = 0; step < 6 && !(await picker.evaluate((el) => document.activeElement === el)); ++step)
+      await page.keyboard.press('Tab');
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(picker).toHaveValue('b');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    await expect(index(page).getByText('Resource b-sites')).toBeVisible();
+    await expect(index(page)).not.toContainText('Resource a-sites');
+    await expect(page.locator('#breadcrumb-workspace')).toContainText('thứ hai');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(page.locator('#overview-usage')).toContainText('Workspace storage totals unavailable');
+    if (width === 320) {
+      await page.addStyleTag({ content: 'html {font-size:200% !important}' });
+      await opener.click();
+      await expect(picker).toBeVisible();
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(opener).toBeFocused();
+    }
+  });
+}
+
+test('a slow project cannot block successful scopes while the index is loading', async ({ page }) => {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const connected = fixture(page, {}, wait);
+  try {
+    await expect(index(page).locator('[data-resource-open]')).toHaveCount(3);
+    await expect(index(page)).toHaveAttribute('aria-busy', 'true');
+    await expect(index(page).locator('.empty')).toHaveCount(0);
+  } finally {
+    release();
+    await connected;
+  }
+  await expect(index(page).locator('[data-resource-open]')).toHaveCount(4);
+});
+
+test('503 preserves three successful scopes and retries only the failed project', async ({ page }) => {
+  const { calls, failures } = await fixture(page, { 'a-fullstack': '503' });
+  const root = index(page);
+  await expect(root.locator('[data-resource-open]')).toHaveCount(3);
+  await expect(root).toContainText('fixture_index_unavailable');
+  await expect(root).toContainText('DEPENDENCY_UNAVAILABLE');
+  await root.locator('[data-index-filter]').selectOption('fullstack');
+  await expect(root.locator('[data-index-count]')).toHaveText('Resources unavailable for this view.');
+  await expect(root.locator('.empty')).toHaveCount(0);
+  const before = { ...calls };
+  delete failures['a-fullstack'];
+  await root.getByRole('button', { name: 'Retry resources', exact: true }).click();
+  await expect(root.getByText('Resource a-fullstack')).toBeVisible();
+  expect(calls).toEqual({ ...before, 'a-fullstack': 2 });
+  await root.locator('[data-index-filter]').selectOption('all');
+  await expect(root.locator('[data-resource-open]')).toHaveCount(4);
+});
+
+test('timeout and malformed response preserve stale rows until success or permission loss', async ({ page }) => {
+  const { failures } = await fixture(page);
+  failures['a-sites'] = 'timeout';
+  failures['a-appforge'] = 'malformed';
+  const root = index(page);
+  await root.locator('[data-index-refresh]').click();
+  await expect(root.getByRole('alert')).toHaveCount(2);
+  await expect(root.locator('[data-resource-open]')).toHaveCount(4);
+  await expect(root.getByText(/Showing previous results/)).toHaveCount(2);
+  failures['a-sites'] = 'denied';
+  await root.getByRole('button', { name: /Retry Static Sites/ }).click();
+  await expect(root.locator('[data-resource-open]')).toHaveCount(3);
+  await expect(root).not.toContainText('Resource a-sites');
+  await expect(page.locator('#continue-resources')).not.toContainText('Resource a-sites');
+  delete failures['a-appforge'];
+  await root.getByRole('button', { name: /Retry AppForge/ }).click();
+  await expect(root.getByRole('alert')).toHaveCount(1);
+  await expect(root).not.toContainText('Showing previous results');
+});
+
+test('all unavailable stays distinct from a successful empty index', async ({ page }) => {
+  const failures: Record<string, Failure> = {};
+  for (const kind of projects) failures[`a-${kind}`] = '503';
+  await fixture(page, failures);
+  const root = index(page);
+  await expect(root.getByRole('alert')).toHaveCount(4);
+  await expect(root.locator('.empty')).toHaveCount(0);
+  for (const kind of projects) failures[`a-${kind}`] = 'empty';
+  await root.locator('[data-index-refresh]').click();
+  await expect(root.getByRole('button', { name: 'Create project' })).toBeVisible();
+  await expect(root.locator('[data-index-count]')).toHaveText('0 resources');
+});
+
+test('Usage shows lifetime totals, preparing bytes and rejects another account', async ({ page }) => {
+  const state = await fixture(page);
+  await expect(page.locator('#overview-usage')).toContainText('480.00 MiB (503316480 B)');
+  await page.locator('.sidebar [data-route=usage]').click();
+  const records = page.locator('#usage-records');
+  await expect(records).toContainText('480.00 MiB (503317504 B)');
+  await expect(records).toContainText('Verified: 480.00 MiB (503316480 B)');
+  await expect(records).toContainText('Preparing: 1.0 KiB (1024 B)');
+  await expect(records).toContainText('older versions and renewals');
+  await expect(records).toContainText('limiting rollback history does not free quota');
+  await page.reload();
+  await expect(records).toContainText('Verified: 480.00 MiB (503316480 B)');
+  state.validUsage = false;
+  await page.locator('#usage-refresh').click();
+  await expect(records).toContainText('Storage totals unavailable');
+  await expect(records).not.toContainText('503317504');
+});
+
+test('device key survives reload and disconnect, Forget removes it from this browser', async ({ page }) => {
+  const state = await fixture(page);
+  await expect(page.locator('#workspace-connection')).toContainText('Saved browser key');
+  await page.locator('.sidebar [data-account-open]').click();
+  await page.locator('#account-disconnect').click();
+  await expect(page.locator('#signing-context')).not.toHaveText('Account connected');
+  await page.reload();
+  await expect(page.locator('#signing-context')).toHaveText('Account connected');
+  expect(state.starts).toBe(1);
+  await page.locator('.sidebar [data-route=settings]').click();
+  await expect(page.locator('[data-surface=settings]')).toContainText('Disconnecting keeps it saved');
+  await page.locator('#account-device-forget').click();
+  await expect(page.locator('#account-device-status')).toContainText('device key was removed');
+  await page.reload();
+  await expect(page.locator('#signing-context')).toHaveText('Sign in to your account');
+  await expect(page.locator('#account-device-forget')).toBeHidden();
+  expect(
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        const req = indexedDB.open('permahub-device-identity-v1', 1);
+        req.onsuccess = () => resolve(req.result);
+      });
+      try {
+        return await new Promise<number>((resolve) => {
+          const count = db.transaction('identities').objectStore('identities').count();
+          count.onsuccess = () => resolve(count.result);
+        });
+      } finally {
+        db.close();
+      }
+    }),
+  ).toBe(0);
+});
+
+test('CLI import is memory-only and clears on reload', async ({ page }) => {
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    return url.hostname === '127.0.0.1' && !url.pathname.startsWith('/api/') ? route.continue() : route.abort();
+  });
+  const seed = randomBytes(32);
+  const key = createPrivateKey({
+    key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const identity = {
+    version: 1,
+    algorithm: 'ed25519',
+    private_key: seed.toString('hex'),
+    public_key: createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex'),
+  };
+  await page.goto('/overview');
+  await page.locator('#identity-open').click();
+  await page.locator('#key-file').setInputFiles({
+    name: 'fixture.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(identity)),
+  });
+  await page.locator('#key-import-submit').click();
+  await expect(page.locator('#settings-key-context')).toContainText('Imported CLI identity in page memory');
+  await page.reload();
+  await expect(page.locator('#settings-key-context')).toHaveText('No CLI key imported.');
+  await expect(page.locator('#connect-form button')).toBeDisabled();
+  await expect(page.locator('#forget-key')).toBeDisabled();
+});

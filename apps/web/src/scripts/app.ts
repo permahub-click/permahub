@@ -36,7 +36,8 @@ function updateSigningContext(): void {
   const accountConnected = !!getAccountClient();
   $('signing-context').textContent = accountConnected ? 'Account connected' : key ? canSign() ? 'Key matches explored owner' : 'Key loaded · connect account' : 'Sign in to your account';
   $('identity-open').textContent = key ? 'Manage signing key' : 'Identity options';
-  $('settings-key-context').textContent = key ? `In-memory signing identity: ${owner}` : 'No signing key loaded.';
+  $('settings-key-context').textContent = key ? `Imported CLI identity in page memory: ${owner}` : 'No CLI key imported.';
+  $<HTMLButtonElement>('forget-key').disabled = !key;
   const reason = mutationPending ? 'A signed update is pending. Wait for its response before submitting another.' : canSign() ? 'Matching owner key loaded in memory. Server authorization is checked on submission.' : 'Explore an owner and load their matching signing key to authorize legacy changes.';
   $('binding-signing-reason').textContent = reason;
   $<HTMLButtonElement>('binding-submit').disabled = mutationPending || !canSign();
@@ -103,7 +104,7 @@ function clearScope(): void {
   currentOwner = ''; ownerInput.value = ''; if (!getWorkspaceScope()) $('workspace-context').textContent = 'No owner selected';
   $<HTMLFormElement>('domain-form').reset();
   for (const id of ['repositories', 'deployment-list', 'domain-list']) panelMessage(id, 'Explore an owner to load public records.');
-  $('key-status').textContent = key ? 'Signing key remains in page memory. Public owner scope cleared.' : 'No signing key loaded.'; updateSigningContext();
+  $('key-status').textContent = key ? 'Imported CLI key remains in page memory. Public owner scope cleared.' : 'No CLI key imported.'; updateSigningContext();
 }
 async function refresh(updateUrl = true): Promise<void> {
   const owner = ownerInput.value.trim();
@@ -348,7 +349,7 @@ $('identity-import-form').addEventListener('submit', event => {
   } catch (error) { $('key-status').textContent = message(error); $('key-status').focus(); }
   finally { input.value = ''; passphrase.value = ''; identityImportPending = false; updateSigningContext(); }
 }); });
-$('forget-key').addEventListener('click', () => { key = null; setWorkspaceKey(null); ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; $('key-status').textContent = 'Signing key cleared.'; updateSigningContext(); notice('Signing key cleared from page memory.'); });
+$('forget-key').addEventListener('click', () => { key = null; setWorkspaceKey(null); ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; $('key-status').textContent = 'Imported CLI key cleared.'; updateSigningContext(); notice('Imported CLI key cleared from page memory.'); });
 // Page disposal, including back/forward cache, must not retain an imported identity.
 window.addEventListener('pagehide', () => { key = null; setWorkspaceKey(null); ++identityGeneration; $<HTMLInputElement>('key-file').value = ''; $<HTMLInputElement>('key-passphrase').value = ''; ownerRead.abort(); cancelRepoReads(); updateSigningContext(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { $('key-status').textContent = 'Signing key cleared when this page was left.'; updateSigningContext(); } });

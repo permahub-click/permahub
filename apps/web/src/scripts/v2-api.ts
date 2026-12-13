@@ -13,6 +13,7 @@ export interface Page {
   next_cursor: string | null;
   observed_at: number;
   policy_status?: string;
+  storage?: unknown;
   steps?: Row[];
 }
 export function record(value: unknown): value is Row {
@@ -36,6 +37,7 @@ export class V2Error extends Error {
     public requestId = '',
     public retryable = false,
     public operationId = '',
+    public httpStatus = 0,
   ) {
     super(message);
   }
@@ -96,6 +98,10 @@ export class V2Client {
       throw new V2Error(
         'DEPENDENCY_UNAVAILABLE',
         `API response could not be read (${response.status}). Check operation history before retrying a command.`,
+        '',
+        false,
+        '',
+        response.status,
       );
     }
     if (!response.ok) {
@@ -106,6 +112,7 @@ export class V2Client {
         typeof error.request_id === 'string' ? error.request_id : '',
         error.retryable === true,
         typeof error.operation_id === 'string' ? error.operation_id : '',
+        response.status,
       );
     }
     this.bookmark = response.headers.get('X-D1-Bookmark') || this.bookmark;

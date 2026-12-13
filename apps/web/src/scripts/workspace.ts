@@ -9,6 +9,7 @@ import {
 } from '@permahub/shared/contracts/v2';
 import { V2Client, V2Error, record, type Row, type Page } from './v2-api';
 import { pollOperation } from './operation-polling';
+import { destinationFromPath } from './navigation';
 import { formError, clearFormError, errorText as formErrorText } from './ui';
 
 const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -23,7 +24,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className 
 const time = (value: unknown) => (typeof value === 'number' ? new Date(value * 1000).toLocaleString() : 'Not observed');
 const show = (value: unknown) => (value === null || value === undefined ? 'Unknown' : String(value));
 
-function formatMeterValue(meter: unknown, raw: unknown): string {
+export function formatMeterValue(meter: unknown, raw: unknown): string {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return show(raw);
   const name = String(meter ?? '');
   if (name.includes('bytes')) {
@@ -37,6 +38,32 @@ function formatMeterValue(meter: unknown, raw: unknown): string {
   return String(raw);
 }
 
+function hasStorageTotals(value: unknown): value is Row {
+  return (
+    record(value) &&
+    [value.verified_bytes, value.preparing_bytes, value.attributed_bytes].every(
+      (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0,
+    ) &&
+    Number(value.verified_bytes) + Number(value.preparing_bytes) === value.attributed_bytes
+  );
+}
+export function accountStorage(value: unknown) {
+  if (
+    !hasStorageTotals(value) ||
+    !currentAccount ||
+    value.account_id !== currentAccount.id ||
+    value.unit !== 'bytes' ||
+    value.basis !== 'registered-content' ||
+    !Array.isArray(value.workspaces)
+  )
+    return null;
+  return {
+    attributed_bytes: value.attributed_bytes,
+    verified_bytes: value.verified_bytes,
+    preparing_bytes: value.preparing_bytes,
+    workspaces: value.workspaces.filter(hasStorageTotals),
+  };
+}
 function renderEntitlementsCard(target: HTMLElement, ent: Row): void {
   const card = el('section', '', 'record-row');
   card.append(el('h3', `Plan Quotas · ${show(ent.policy_version)}`));
@@ -66,6 +93,7 @@ let key: SigningKey | null = null,
 let currentAccount: Row | null = null,
   currentRecovery: Row | null = null;
 let claimingClient: V2Client | null = null;
+export let projectListState: 'loading' | 'failed' | 'ready' = 'ready';
 let workspaces: Row[] = [],
   projects: Row[] = [],
   scopeRead = new AbortController(),
@@ -139,17 +167,26 @@ async function loadWorkspaceHandlePermission(workspace: Row, turn: number): Prom
   const caller = client;
   if (!caller) return;
   try {
-    const permission = await caller.request('/api/v2/access/query', 'access.query', {
-      scope: 'workspace', resource_id: workspace.id,
-    }, scopeRead.signal);
+    const permission = await caller.request(
+      '/api/v2/access/query',
+      'access.query',
+      {
+        scope: 'workspace',
+        resource_id: workspace.id,
+      },
+      scopeRead.signal,
+    );
     if (caller !== client || turn !== generation || select('workspace-select').value !== workspace.id) return;
-    workspaceHandleOwner = record(permission) && permission.role === 'owner' && typeof workspace.handle_version === 'number';
+    workspaceHandleOwner =
+      record(permission) && permission.role === 'owner' && typeof workspace.handle_version === 'number';
     node('workspace-handle-form').hidden = !workspaceHandleOwner;
-    node('workspace-handle-state').textContent = `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. ${workspaceHandleOwner ? 'You can change this handle as the workspace owner.' : 'Only the workspace owner can change this handle.'}`;
+    node('workspace-handle-state').textContent =
+      `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. ${workspaceHandleOwner ? 'You can change this handle as the workspace owner.' : 'Only the workspace owner can change this handle.'}`;
     updateButtons();
   } catch (error) {
     if (caller === client && turn === generation && !scopeRead.signal.aborted)
-      node('workspace-handle-state').textContent = `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. Owner permission could not be checked. Refresh workspace to retry. ${errorText(error)}`;
+      node('workspace-handle-state').textContent =
+        `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. Owner permission could not be checked. Refresh workspace to retry. ${errorText(error)}`;
   }
 }
 function invalidate(): void {
@@ -189,6 +226,9 @@ export async function connectDeviceIdentity(
 export function clearAccountIdentity(): void {
   setWorkspaceKey(null);
   window.dispatchEvent(new CustomEvent('permahub:account-identity', { detail: null }));
+}
+export function connectedKeyLabel(): string {
+  return key && 'kind' in key ? 'Saved browser key' : 'CLI key in page memory';
 }
 export function getWorkspaceScope(): WorkspaceScope | null {
   const workspace = workspaces.find((item) => item.id === select('workspace-select').value);
@@ -366,9 +406,13 @@ export async function refreshWorkspaceProjects(): Promise<void> {
   await loadWorkspaces();
 }
 async function loadProjects(preferred?: string): Promise<void> {
+  projectListState = 'loading';
   projects = [];
   select('project-select').replaceChildren();
+  node('workspace-projects').replaceChildren(el('p', 'Loading projects…'));
   invalidate();
+  if (destinationFromPath(location.pathname) === 'usage')
+    void loadList('usage').catch((error) => feedback(errorText(error), true));
   const workspace = workspaces.find((row) => row.id === select('workspace-select').value),
     turn = generation;
   node('workspace-context').textContent = workspace ? String(workspace.name) : 'No workspace selected';
@@ -378,18 +422,29 @@ async function loadProjects(preferred?: string): Promise<void> {
     node('workspace-projects').replaceChildren(el('p', 'Create a workspace to organize your projects.'));
     return;
   }
-  const rows = await allPages('projects', { workspace_id: workspace.id });
-  if (turn !== generation) return;
-  if (
-    !rows.every(
-      (row) =>
-        typeof row.id === 'string' &&
-        typeof row.slug === 'string' &&
-        typeof row.kind === 'string' &&
-        typeof row.version === 'number',
+  let rows: Row[];
+  try {
+    rows = await allPages('projects', { workspace_id: workspace.id });
+    if (turn !== generation) return;
+    if (
+      !rows.every(
+        (row) =>
+          typeof row.id === 'string' &&
+          typeof row.slug === 'string' &&
+          typeof row.kind === 'string' &&
+          typeof row.version === 'number' &&
+          (row.workspace_id === undefined || row.workspace_id === workspace.id),
+      )
     )
-  )
-    throw new Error('Unsupported project metadata');
+      throw new Error('Unsupported project metadata');
+  } catch (error) {
+    if (turn !== generation) return;
+    projectListState = 'failed';
+    node('workspace-projects').replaceChildren(el('p', 'Projects unavailable. Refresh your workspace to try again.'));
+    window.dispatchEvent(new CustomEvent('permahub:workspace', { detail: getWorkspaceScope() }));
+    throw error;
+  }
+  projectListState = 'ready';
   projects = rows;
   const picker = select('project-select');
   option(picker, '', 'Choose a project');
@@ -540,16 +595,20 @@ for (const kind of ['account', 'workspace'] as const) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     void run(async () => {
-      const caller = client, scope = getWorkspaceScope(), turn = generation;
+      const caller = client,
+        scope = getWorkspaceScope(),
+        turn = generation;
       if (!caller || !currentAccount) throw new Error('Connect your account first.');
-      if (kind === 'workspace' && (!scope || !workspaceHandleOwner)) throw new Error('Only the selected workspace owner can change its handle.');
+      if (kind === 'workspace' && (!scope || !workspaceHandleOwner))
+        throw new Error('Only the selected workspace owner can change its handle.');
       const source = kind === 'account' ? currentAccount : scope!.workspace;
       if (typeof source.handle_version !== 'number') throw new Error('Refresh the current handle before saving.');
       const handle = slug(String(new FormData(form).get('handle') ?? '').trim(), 'payload.handle');
       const result = await workspaceCommand(
         kind === 'account' ? '/api/v2/accounts/handle' : `/api/v2/workspaces/${source.id}/handle`,
         kind === 'account' ? 'accounts.handle.set' : 'workspaces.handle.set',
-        { handle, expected_version: source.handle_version }, caller,
+        { handle, expected_version: source.handle_version },
+        caller,
       );
       if (caller !== client || turn !== generation) return;
       if (kind === 'account') {
@@ -558,7 +617,8 @@ for (const kind of ['account', 'workspace'] as const) {
         currentAccount = identity.account;
       }
       await loadWorkspaces(String(scope?.workspace.id ?? ''));
-      node(`${kind}-handle-feedback`).textContent = `Handle saved as ${handle}. Previous URLs still resolve. Operation ${result.operation_id}.`;
+      node(`${kind}-handle-feedback`).textContent =
+        `Handle saved as ${handle}. Previous URLs still resolve. Operation ${result.operation_id}.`;
       feedback(`Handle saved as ${handle}.`);
     }, form);
   });
@@ -581,6 +641,26 @@ function renderTable(target: HTMLElement, page: Page, kind: string, append: bool
           : 'Policy records are shown as returned. Unapproved limits remain unconfigured.',
       ),
     );
+    const storage = accountStorage(page.storage);
+    const card = el('section', '', 'record-row');
+    card.append(el('h3', 'Lifetime storage · account'));
+    if (storage) {
+      card.append(
+        el('p', `Total counted toward quota: ${formatMeterValue('bytes', storage.attributed_bytes)}`),
+        el(
+          'p',
+          `Verified: ${formatMeterValue('bytes', storage.verified_bytes)} · Preparing: ${formatMeterValue('bytes', storage.preparing_bytes)}`,
+        ),
+      );
+    } else card.append(el('p', 'Storage totals unavailable. Refresh usage to try again.'));
+    card.append(
+      el(
+        'p',
+        'Every verified generation counts, including older versions and renewals. Switching the active version or limiting rollback history does not free quota. Preparing bytes also count until resolved.',
+        'muted small',
+      ),
+    );
+    target.append(card);
     const ent = (page as Page & { entitlements?: Row | null }).entitlements;
     if (ent && record(ent)) renderEntitlementsCard(target, ent);
   }

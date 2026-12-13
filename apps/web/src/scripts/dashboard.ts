@@ -1,6 +1,10 @@
 import { createProjectPayload, label } from '@permahub/shared/contracts/v2';
 import { destinations, destinationFromPath, type Destination } from './navigation';
 import {
+  accountStorage,
+  connectedKeyLabel,
+  formatMeterValue,
+  projectListState,
   getWorkspaceScope,
   getWorkspaceProjects,
   selectWorkspaceContext,
@@ -9,7 +13,8 @@ import {
   workspaceCommand,
   type WorkspaceScope,
 } from './workspace';
-import { record, type Row, type Page, V2Client } from './v2-api';
+import { record, type Row, V2Client } from './v2-api';
+import { refreshScope, type ResourceScope } from './resource-index';
 import { node, icon, action, badge, timestamp, errorText, formError, clearFormError, detailRows } from './ui';
 
 const definitions = {
@@ -103,15 +108,13 @@ document.addEventListener('click', (event) => {
   }
 });
 
-let resources: Resource[] = [],
-  loaded = false,
-  loading = false,
-  loadError = '';
+let resources: Resource[] = [];
+let scopes: ResourceScope<Kind>[] = [];
+let usageRead = new AbortController();
 let contextClient: V2Client | null = null,
   contextWorkspace = '',
   contextProjects = '';
 let resourceRead = new AbortController(),
-  resourceTurn = 0,
   restoring = false;
 const starred = new Set<string>(); // Viewer preference, limited to this authorized page session.
 const resourceKey = (resource: Resource) => `${resource.project.workspace_id ?? contextWorkspace}:${resource.row.id}`;
@@ -178,6 +181,11 @@ function renderIndices() {
     const target = index.root.querySelector<HTMLElement>('[data-index-results]')!;
     const count = index.root.querySelector<HTMLElement>('[data-index-count]')!;
     target.dataset.view = index.view;
+    const relevant = scopes.filter(
+      ({ kind }) => (index.kind === 'all' || index.kind === kind) && (index.filter === 'all' || index.filter === kind),
+    );
+    const loading = !!scope && (projectListState === 'loading' || relevant.some((item) => item.pending));
+    const failures = relevant.filter((item) => item.failure && !item.pending);
     index.root.setAttribute('aria-busy', String(loading));
     target.replaceChildren();
     if (!scope) {
@@ -191,19 +199,34 @@ function renderIndices() {
       count.textContent = 'No authorized workspace loaded.';
       continue;
     }
-    if (loadError) {
+    if (projectListState === 'failed') {
+      target.append(
+        empty(
+          'Projects unavailable.',
+          'Refresh your workspace in Account to try again.',
+          action('Open account', openAccount),
+        ),
+      );
+      count.textContent = 'Resources unavailable.';
+      continue;
+    }
+    for (const failed of failures) {
       const warning = node('div', '', 'inline-alert error-summary');
       warning.setAttribute('role', 'alert');
-      warning.append(
-        node('p', `Resources could not be refreshed. ${loadError}`),
-        action('Retry resources', () => void loadResources()),
+      const label = `${definitions[failed.kind].label} · ${failed.project.slug}`;
+      const retry = action(
+        failures.length === 1 ? 'Retry resources' : `Retry ${label}`,
+        () => void loadResources(failed),
       );
+      retry.disabled = scopes.some((item) => item.pending);
+      const text = node(
+        'p',
+        `${label} unavailable. ${failed.rows.length ? 'Showing previous results. ' : ''}${failed.failure}`,
+      );
+      text.id = `resource-failure-${index.kind}-${failed.project.id}`;
+      retry.setAttribute('aria-describedby', text.id);
+      warning.append(text, retry);
       target.append(warning);
-    }
-    if (loading && !loaded) {
-      target.append(empty('Loading your resources…', 'Reading signed metadata from your workspace.'));
-      count.textContent = 'Loading resources…';
-      continue;
     }
     const query = index.query.toLocaleLowerCase();
     const rows = resources.filter(
@@ -212,7 +235,12 @@ function renderIndices() {
         (index.filter === 'all' || index.filter === resource.kind) &&
         `${resource.row.name} ${resource.project.slug}`.toLocaleLowerCase().includes(query),
     );
-    if (!rows.length && !loadError) {
+    if (!rows.length && (loading || failures.length)) {
+      count.textContent = loading ? 'Loading resources…' : 'Resources unavailable for this view.';
+      if (loading) target.append(empty('Loading your resources…', 'Reading signed metadata from your workspace.'));
+      continue;
+    }
+    if (!rows.length) {
       const filtered = Boolean(index.query || index.filter !== 'all');
       target.append(
         empty(
@@ -241,7 +269,7 @@ function renderIndices() {
       for (const resource of rows) list.append(renderResource(resource));
       target.append(list);
     }
-    count.textContent = `${rows.length} resource${rows.length === 1 ? '' : 's'}${loadError ? ' · Last available records; refresh incomplete' : loading ? ' · Refreshing…' : ''}`;
+    count.textContent = `${rows.length} resource${rows.length === 1 ? '' : 's'}${failures.length ? ' · Refresh incomplete' : loading ? ' · Refreshing…' : ''}`;
   }
   renderFind();
 }
@@ -312,24 +340,33 @@ function renderOverview() {
   byId('attention-section').hidden = !attention.childElementCount;
 }
 async function loadUsage(scope: WorkspaceScope) {
+  usageRead.abort();
+  usageRead = new AbortController();
+  const { signal } = usageRead;
   const target = byId('overview-usage');
   target.textContent = 'Loading measurements…';
   try {
-    const page = await scope.client.query('usage', {}, resourceRead.signal);
-    if (!sameWorkspace(scope)) return;
+    const page = await scope.client.query('usage', {}, signal);
+    if (signal.aborted || !sameWorkspace(scope)) return;
     target.replaceChildren();
-    const storage = (page as Page & { storage?: Row }).storage;
-    const workspaceStorage =
-      record(storage) && Array.isArray(storage.workspaces)
-        ? storage.workspaces.find((item: unknown) => record(item) && item.workspace_id === scope.workspace.id)
-        : null;
-    if (record(workspaceStorage))
+    const storage = accountStorage(page.storage);
+    const workspaceStorage = storage?.workspaces.find((item) => item.workspace_id === scope.workspace.id);
+    if (storage)
+      target.append(detailRows([['Account storage total', formatMeterValue('bytes', storage.attributed_bytes)]]));
+    if (workspaceStorage) {
       target.append(
         detailRows([
-          ['Registered content', `${workspaceStorage.attributed_bytes} bytes`],
-          ['Basis', 'Registered references, not provider physical storage'],
+          ['Workspace storage', formatMeterValue('bytes', workspaceStorage.attributed_bytes)],
+          ['Verified over lifetime', formatMeterValue('bytes', workspaceStorage.verified_bytes)],
+          ['Preparing', formatMeterValue('bytes', workspaceStorage.preparing_bytes)],
         ]),
+        node(
+          'p',
+          'Includes older verified generations and renewals. These totals measure registered content, not physical storage.',
+          'muted small',
+        ),
       );
+    } else target.append(node('p', 'Workspace storage totals unavailable.', 'muted small'));
     if (!page.items.length && !record(workspaceStorage))
       target.append(node('p', 'No usage meters observed. This does not mean zero usage.', 'muted'));
     for (const meter of page.items.slice(0, 3))
@@ -346,55 +383,55 @@ async function loadUsage(scope: WorkspaceScope) {
       ),
     );
   } catch (error) {
-    if (sameWorkspace(scope) && !resourceRead.signal.aborted)
+    if (sameWorkspace(scope) && !signal.aborted)
       target.textContent = `Measurements unavailable. ${errorText(error)} Open Usage to retry.`;
   }
 }
-async function loadResources() {
+async function loadResources(retry?: ResourceScope<Kind>) {
   const scope = getWorkspaceScope();
-  if (!scope) {
-    renderIndices();
-    return;
-  }
+  if (!scope || projectListState !== 'ready') return;
+  if (retry && (!scopes.includes(retry) || scopes.some((item) => item.pending))) return;
   resourceRead.abort();
   resourceRead = new AbortController();
-  const signal = resourceRead.signal,
-    turn = ++resourceTurn;
-  loading = true;
-  loadError = '';
-  renderIndices();
-  const projects = [...getWorkspaceProjects()];
-  try {
-    const next: Resource[] = [];
-    for (let start = 0; start < projects.length; start += 4) {
-      const groups = await Promise.all(
-        projects.slice(start, start + 4).map(async (project) => {
-          const kind = kindOf(project.kind);
-          if (!kind) return [];
-          const rows = await allPages(scope.client, definitions[kind].query, { project_id: project.id }, signal);
-          if (
-            !rows.every(
-              (row) => typeof row.id === 'string' && typeof row.name === 'string' && typeof row.version === 'number',
-            )
-          )
-            throw new Error('Unsupported resource metadata.');
-          return rows.map((row) => ({ row, project, kind }));
-        }),
-      );
-      next.push(...groups.flat());
+  const { signal } = resourceRead;
+  if (!retry) {
+    const prior = new Map(scopes.map((item) => [item.project.id, item]));
+    scopes = [];
+    for (const project of getWorkspaceProjects()) {
+      const kind = kindOf(project.kind);
+      if (!kind) continue;
+      const old = prior.get(project.id);
+      const rows = old?.kind === kind && old.project.version === project.version ? old.rows : [];
+      scopes.push({ kind, project, rows, pending: true });
     }
-    if (turn !== resourceTurn || !sameWorkspace(scope)) return;
-    resources = next;
-    loaded = true;
+  } else retry.pending = true;
+  const requested = retry ? [retry] : scopes;
+  function renderSnapshot() {
+    resources = scopes.flatMap(({ kind, project, rows }) => rows.map((row) => ({ kind, project, row })));
     renderOverview();
     renderStarred();
-  } catch (error) {
-    if (turn === resourceTurn && !signal.aborted && sameWorkspace(scope)) loadError = errorText(error);
-  } finally {
-    if (turn === resourceTurn && sameWorkspace(scope)) {
-      loading = false;
-      renderIndices();
-    }
+    renderIndices();
+  }
+  renderSnapshot();
+  // Coalesce fast responses into one repaint without waiting for a slow sibling.
+  let frame = 0;
+  const publish = () => {
+    frame = 0;
+    if (!signal.aborted && sameWorkspace(scope)) renderSnapshot();
+  };
+  for (let start = 0; start < requested.length; start += 4) {
+    await Promise.all(
+      requested.slice(start, start + 4).map(async (item) => {
+        await refreshScope(
+          item,
+          () => allPages(scope.client, definitions[item.kind].query, { project_id: item.project.id }, signal),
+          signal,
+          errorText,
+        );
+        if (!signal.aborted && !frame) frame = requestAnimationFrame(publish);
+      }),
+    );
+    if (signal.aborted || !sameWorkspace(scope)) return;
   }
 }
 
@@ -455,17 +492,15 @@ async function restoreRoute() {
 function workspaceChanged() {
   const scope = getWorkspaceScope();
   byId('workspace-onboarding').hidden = !!scope;
-  byId('workspace-connection').textContent = scope ? 'Connected · key in memory' : 'Connect your identity';
+  byId('workspace-connection').textContent = scope ? `Connected · ${connectedKeyLabel()}` : 'Connect your identity';
   byId('breadcrumb-workspace').textContent = scope ? String(scope.workspace.name) : 'Workspace';
   const nextWorkspace = String(scope?.workspace.id ?? '');
   if (contextClient !== (scope?.client ?? null) || contextWorkspace !== nextWorkspace) {
     if (contextClient !== (scope?.client ?? null)) starred.clear();
     resourceRead.abort();
-    ++resourceTurn;
+    usageRead.abort();
     resources = [];
-    loaded = false;
-    loading = false;
-    loadError = '';
+    scopes = [];
     contextProjects = '';
     contextClient = scope?.client ?? null;
     contextWorkspace = nextWorkspace;
@@ -476,12 +511,25 @@ function workspaceChanged() {
     renderOverview();
     renderStarred();
     renderIndices();
-    if (!scope)
-      byId('overview-usage').textContent =
-        'Connect your workspace to load measured usage. Storage and compute stay separate.';
+    byId('overview-usage').textContent = scope
+      ? 'Loading measurements…'
+      : 'Connect your workspace to load measured usage. Storage and compute stay separate.';
   }
   populateProjectContexts();
   if (scope) {
+    if (projectListState !== 'ready') {
+      resourceRead.abort();
+      contextProjects = '';
+      if (projectListState === 'failed') {
+        byId('overview-usage').textContent = 'Measurements unavailable. Open Usage to retry.';
+        resources = [];
+        scopes = [];
+        renderOverview();
+        renderStarred();
+      }
+      renderIndices();
+      return;
+    }
     const fingerprint = JSON.stringify(getWorkspaceProjects().map((project) => [project.id, project.version]));
     if (contextProjects !== fingerprint) {
       contextProjects = fingerprint;

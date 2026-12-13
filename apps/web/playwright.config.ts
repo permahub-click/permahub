@@ -6,6 +6,7 @@ const api = 'http://127.0.0.1:18787';
 const web = 'http://127.0.0.1:14321';
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: 'dashboard-fixtures.spec.ts',
   outputDir: '/tmp/opencode/permahub-web-e2e-results',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

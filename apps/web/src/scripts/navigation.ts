@@ -31,7 +31,7 @@ export const destinations = {
     label: 'Publish release',
     description: 'Choose verified content, review your Site and sign a channel change.',
   },
-  settings: { label: 'Settings', description: 'Control this browser’s appearance and memory-only signing identity.' },
+  settings: { label: 'Settings', description: 'Manage your theme, saved browser key and imported CLI identity.' },
 } as const;
 export type Destination = keyof typeof destinations;
 export function destinationFromPath(path: string): Destination {
