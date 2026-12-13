@@ -164,10 +164,10 @@ export function createBucketDataRouter(ports: GitReadPorts = {}) {
     if ((payload.kind === 'object' && !payload.sha) || (payload.kind === 'refs' && payload.sha))
       throw new ContractError('payload.sha');
     await attachResourceAuthority(ctx, id, 'read');
-    const result = await executePrivateQuery<{ owner: string }>(ctx, [
+    const result = await executePrivateQuery<{ owner: string; default_branch: string }>(ctx, [
       ctx.db
         .prepare(
-          'SELECT l.owner FROM bucket_repositories r JOIN legacy_owners l ON l.account_id=r.account_id WHERE r.bucket_id=? AND r.name=? AND r.account_id=?',
+          'SELECT l.owner,r.default_branch FROM bucket_repositories r JOIN legacy_owners l ON l.account_id=r.account_id WHERE r.bucket_id=? AND r.name=? AND r.account_id=?',
         )
         .bind(id, payload.repo, resourceAccount(ctx)),
     ]);
@@ -183,7 +183,7 @@ export function createBucketDataRouter(ports: GitReadPorts = {}) {
     };
     const response =
       payload.kind === 'refs'
-        ? snapshot
+        ? { ...snapshot, head: `refs/heads/${result[0]!.results[0]!.default_branch}` }
         : await reachableGitObject(payload.sha!, snapshot.refs, read, budget).then((value) => ({
             mapping: value.mapping,
             content_base64: base64url(value.data),

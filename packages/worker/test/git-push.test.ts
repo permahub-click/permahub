@@ -288,3 +288,26 @@ describe('signed Git push',()=>{
     expect(await count('commands')).toBe(0);
   });
 });
+
+it('advertises the managed default for an empty public repository and ignores a stale cached HEAD after a change',async()=>{
+  const {key}=await setup();
+  const url='https://api.permahub.click/api/v1/bucket/'+owner(key)+'/repo/refs';
+  expect(await (await SELF.fetch(url)).json()).toEqual({head:'refs/heads/trunk',refs:{}});
+  await env.PERMAHUB_KV.put('refs:'+owner(key)+'/repo',JSON.stringify({head:'refs/heads/trunk',refs:{}}));
+  await db.prepare("UPDATE bucket_repositories SET default_branch='feature',version=version+1 WHERE id='repo'").run();
+  expect(await (await SELF.fetch(url)).json()).toEqual({head:'refs/heads/feature',refs:{}});
+});
+
+it('ignores a legacy client HEAD when committing to a managed public repository',async()=>{
+  const {key}=await setup();
+  const path = '/api/v1/bucket/'+owner(key)+'/repo/refs';
+  const sha='7'.repeat(40);
+  await runInDurableObject(catalog(runtime),async(_,state)=>{
+    state.storage.sql.exec('INSERT INTO objects VALUES(?,?)',sha,JSON.stringify({git_sha1:sha,object_type:'commit'}));
+    state.storage.sql.exec('INSERT INTO repository_objects VALUES(?,?,?)',owner(key),'repo',sha);
+  });
+  const envelope=await signEnvelope(key,'refs',path,{head:'refs/heads/local',updates:[{name:'refs/heads/local',old:ZERO_SHA,new:sha,force:false}]});
+  const reply=await SELF.fetch('https://api.permahub.click'+path,{method:'POST',body:JSON.stringify(envelope)});
+  expect(reply.status,await reply.clone().text()).toBe(200);
+  expect(await reply.json()).toMatchObject({head:'refs/heads/trunk',refs:{'refs/heads/local':sha}});
+});

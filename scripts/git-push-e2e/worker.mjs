@@ -152,6 +152,7 @@ try {
   }
   await git('init', '-b', 'main');
   await git('remote', 'add', 'origin', `permahub://${owner}/repo`);
+  assert.equal(await git('ls-remote', 'origin'), '');
   for (let i = 0; i < count - 2; i++) await writeFile(join(repo, `file-${i}`), `fixture ${i}\n`);
   await git('add', '.');
   await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Fixture');
@@ -210,6 +211,24 @@ try {
     assert.equal(await git('ls-remote', 'origin', 'refs/heads/main'), `${next}\trefs/heads/main`);
     assert.deepEqual(blocked, []);
     console.log(`PASS clean fast-forward, 3 new uploads, ${count} objects reused, ${totalBytes} bytes charged`);
+    await git('switch', '-c', 'feature');
+    await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Feature');
+    const feature = await git('rev-parse', 'HEAD');
+    await git('push', 'origin', 'feature');
+    await git('tag', 'v1');
+    await git('push', 'origin', 'refs/tags/v1');
+    const clone = async (branch, revision) => {
+      const destination = join(home, 'clone-' + branch);
+      await git('clone', `permahub://${owner}/repo`, destination);
+      assert.equal(await git('-C', destination, 'symbolic-ref', '--short', 'HEAD'), branch);
+      assert.equal(await git('-C', destination, 'rev-parse', 'HEAD'), revision);
+    };
+    await clone('main', next);
+    await db.prepare("UPDATE bucket_repositories SET default_branch='feature',version=version+1 WHERE id='repo'").run();
+    await clone('feature', feature);
+    assert.deepEqual(blocked, []);
+    console.log('PASS empty refs, feature and tag push, clone main and changed remote default');
+
   }
 } finally {
   if (server?.listening) await new Promise((resolve) => server.close(resolve));

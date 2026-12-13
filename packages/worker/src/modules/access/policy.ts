@@ -178,7 +178,7 @@ export async function legacyBucketPolicy(
   env: Env,
   owner: string,
   repo?: string,
-): Promise<{ restricted: boolean; accountId: string | null; bucketIds: string[] }> {
+): Promise<{ restricted: boolean; accountId: string | null; bucketIds: string[]; defaultBranch?: string }> {
   if (!env.CONTROL_DB) return { restricted: false, accountId: null, bucketIds: [] };
   const db = env.CONTROL_DB.withSession('first-primary');
   const account = await db
@@ -188,13 +188,14 @@ export async function legacyBucketPolicy(
   if (!account) return { restricted: false, accountId: null, bucketIds: [] };
   const result = await db
     .prepare(
-      `SELECT r.bucket_id,r.visibility,${liveResourcePredicate('r.bucket_id')} AS live FROM bucket_repositories r WHERE r.account_id=? ${repo ? 'AND r.name=?' : ''}`,
+      `SELECT r.bucket_id,r.visibility,r.default_branch,${liveResourcePredicate('r.bucket_id')} AS live FROM bucket_repositories r WHERE r.account_id=? ${repo ? 'AND r.name=?' : ''}`,
     )
     .bind(account.account_id, ...(repo ? [repo] : []))
-    .all<{ bucket_id: string; visibility: string; live: number }>();
+    .all<{ bucket_id: string; visibility: string; default_branch: string; live: number }>();
   return {
     restricted: result.results.some((r) => r.visibility === 'private' || !r.live),
     accountId: account.account_id,
+    defaultBranch: repo ? result.results[0]?.default_branch : undefined,
     bucketIds: result.results.map((r) => r.bucket_id),
   };
 }

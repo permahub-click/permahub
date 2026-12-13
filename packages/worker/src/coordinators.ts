@@ -464,6 +464,8 @@ export class RepoCoordinator extends DurableObject<Env> {
       return await this.ctx.blockConcurrencyWhile(async () => {
         try {
         await authorize();
+        const managedHead = push ? undefined : (await legacyBucketPolicy(this.env,owner,repo)).defaultBranch;
+        const remoteHead = push?.head ?? (managedHead ? 'refs/heads/' + managedHead : null);
         const raced=await this.receipt(operationId,owner,repo,requestHash);if(raced)return raced;
         this.ctx.storage.transactionSync(() => {
           const sql = this.ctx.storage.sql;
@@ -478,7 +480,8 @@ export class RepoCoordinator extends DurableObject<Env> {
           }
           for (const u of p.updates) { if (u.new === ZERO) sql.exec('DELETE FROM refs WHERE name=?', u.name); else sql.exec('INSERT INTO refs VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha', u.name, u.new); }
           const snapshot = this.snapshot();
-          if (p.head && (push || snapshot.refs[p.head])) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", p.head);
+          const requestedHead = remoteHead ?? (p.head && snapshot.refs[p.head] ? p.head : undefined);
+          if (requestedHead) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", requestedHead);
           else if (!snapshot.refs[snapshot.head]) { const head = snapshot.refs['refs/heads/main'] ? 'refs/heads/main' : Object.keys(snapshot.refs).find(r => r.startsWith('refs/heads/')); if (head) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", head); }
           const committedAt=Math.floor(Date.now()/1000);
           for(const u of p.updates)sql.exec('INSERT INTO command_receipts VALUES(?,?,?,?)',operationId,u.name,u.new,committedAt);

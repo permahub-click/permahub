@@ -250,7 +250,12 @@ app.get('/api/v1/bucket/:owner/repos', async c => {
 });
 app.get('/api/v1/bucket/:owner/:repo/refs', async c => {
   const o = owner(c.req.param('owner')), r = repo(c.req.param('repo')), key = `refs:${o}/${r}`;
-  await requirePublicBucket(c.env, o, r);
+  const policy = await legacyBucketPolicy(c.env, o, r);
+  requireValue(!policy.restricted, 'Repository requires authenticated bucket access', 404);
+  if (policy.defaultBranch) {
+    const snapshot = await rpc(repoStub(c.env, o, r), '/refs');
+    return c.json({ ...snapshot, head: 'refs/heads/' + policy.defaultBranch }, 200, { 'Cache-Control': 'no-store' });
+  }
   let refs = await c.env.PERMAHUB_KV.get(key, 'json');
   if (!refs) { refs = await rpc(repoStub(c.env, o, r), '/refs'); c.executionCtx.waitUntil(c.env.PERMAHUB_KV.put(key, JSON.stringify(refs))); }
   return c.json(refs);
