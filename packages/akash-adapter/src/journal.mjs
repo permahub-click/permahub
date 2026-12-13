@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { chmodSync } from 'node:fs';
+import { chmodSync, mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 import { AdapterError, finite, hash } from './protocol.mjs';
 
 // One local durable volume; SQLite serializes admission and dispatch across processes.
@@ -81,6 +82,26 @@ export class SqliteJournal {
         .prepare("UPDATE operations SET state='dispatching',updated_at=? WHERE operation_id=? AND state='accepted'")
         .run(now, id).changes === 1
     );
+  }
+  capacity() {
+    const { operations, inbox } = this.db
+      .prepare('SELECT (SELECT count(*) FROM operations) AS operations, (SELECT count(*) FROM inbox) AS inbox')
+      .get();
+    return {
+      operations,
+      inbox,
+      maxOperations: this.maxOperations,
+      maxInbox: this.maxInbox,
+      full: operations >= this.maxOperations || inbox >= this.maxInbox,
+    };
+  }
+  // Offline maintenance only. Keep the original ledger and all replay records intact.
+  exportSnapshot(parent) {
+    const dir = mkdtempSync(join(parent, 'akash-snapshot-'));
+    const file = join(dir, 'journal.sqlite');
+    this.db.prepare('VACUUM INTO ?').run(file);
+    chmodSync(file, 0o600);
+    return file;
   }
   close() {
     this.db.close();

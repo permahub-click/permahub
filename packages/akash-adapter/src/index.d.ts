@@ -22,6 +22,8 @@ export interface JournalOperation {
 }
 export class SqliteJournal {
   constructor(path: string, config: { maxOperations: number; maxInbox: number });
+  capacity(): { operations: number; inbox: number; maxOperations: number; maxInbox: number; full: boolean };
+  exportSnapshot(parent: string): string;
   get(id: string): JournalOperation | null;
   admit(
     command: { operation_id: string; account_id: string; workload_id: string; kind: string },
