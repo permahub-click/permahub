@@ -31,7 +31,7 @@ function render(): void {
   const cancel = document.getElementById('account-login-cancel') as HTMLButtonElement | null;
   if (cancel) cancel.hidden = !current?.pending;
   const retry = document.getElementById('account-connect-retry') as HTMLButtonElement | null;
-  if (retry) { retry.hidden = !connectionFailed || !current?.assignment; retry.disabled = busy; }
+  if (retry) { retry.hidden = !connectionFailed || !(current?.assignment || current?.pending); retry.disabled = busy; }
   document.getElementById('account-login-actions')!.hidden = !!current?.assignment && !initiateLogin() && !connectionFailed;
 }
 async function database(): Promise<IDBDatabase> {
@@ -67,16 +67,34 @@ async function authRequest(path: string, body: Record<string, unknown>, signal?:
   if (api.pathname !== '/' || api.username || api.password || api.search || api.hash || (api.protocol !== 'https:' && !(local && configuredEnvironment === 'local' && api.protocol === 'http:'))) {
     throw new Error('Account sign-in needs a trusted HTTPS API origin.');
   }
-  const response = await fetch(new URL(path, api), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    cache: 'no-store', credentials: 'omit', redirect: 'error',
-    signal: AbortSignal.any([active.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
-  });
-  const data: unknown = await response.json();
-  if (!response.ok || !record(data)) {
-    const error = record(data) && record(data.error) ? data.error.message : record(data) ? data.error : null;
-    throw new Error(typeof error === 'string' ? error : `Account sign-in is unavailable (${response.status}).`);
+  const requestSignal = AbortSignal.any([active.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]);
+  let response: Response;
+  let data: unknown;
+  try {
+    response = await fetch(new URL(path, api), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: requestSignal,
+    });
+    if (response.ok) data = await response.json();
+  } catch (error) {
+    if (active.signal.aborted || signal?.aborted) throw new DOMException('Sign-in stopped.', 'AbortError');
+    if (error instanceof DOMException && error.name === 'AbortError') throw new Error('Sign-in was interrupted. Please retry.');
+    if (requestSignal.reason?.name === 'TimeoutError') throw new Error('Sign-in timed out. Check your connection and retry.');
+    if (error instanceof SyntaxError) throw new Error('The sign-in service sent an unreadable response. Retry later.');
+    throw new Error('Cannot reach the sign-in service. Check your network and retry, or use an identity file.');
   }
+  if (response.status === 503) throw new Error('Account sign-in is temporarily unavailable.');
+  if (response.status >= 500) throw new Error('The sign-in server could not complete the request. Retry later.');
+  if ([401, 403, 410].includes(response.status)) {
+    if (signal && !signal.aborted && current?.pending) {
+      current = { key: current.key };
+      await stored(current);
+    }
+    if (response.status === 410) throw new Error('Device authorization expired. Sign in again.');
+    if (response.status === 403) throw new Error('Device authorization was declined. Sign in again.');
+    throw new Error('The device credentials were not accepted. Sign in again.');
+  }
+  if (!response.ok || !record(data)) throw new Error('Account sign-in could not be completed. Retry later.');
   return data;
 }
 function readPending(data: Record<string, unknown>): Pending {
@@ -125,11 +143,23 @@ async function poll(): Promise<void> {
     throw new Error('Device authorization expired. Sign in again to create a new request.');
   }
 }
+function continueAuthorization(pending: Pending) {
+  if (initiateLogin()) {
+    const login = new URL('/api/auth/login', api);
+    login.searchParams.set('device_id', pending.device_id);
+    location.assign(login.href);
+  } else location.assign(pending.verification_uri);
+}
 async function start(): Promise<void> {
   if (busy) return;
   busy = true;
   active.abort(); active = new AbortController(); render();
   try {
+    if (current?.pending && current.pending.expires_at > Date.now() / 1000) {
+      const pending = readPending({ ...current.pending });
+      continueAuthorization(pending);
+      return;
+    }
     feedback('Creating a private signing key on this device…');
     const device = current?.key ?? await generateDeviceKey();
     if (device.privateKey.extractable) throw new Error('This browser could not create a protected device key.');
@@ -143,13 +173,7 @@ async function start(): Promise<void> {
     current = { key: device, pending };
     await stored(current);
     feedback(`Continue to authorize this browser · code ${pending.user_code}.`);
-    if (initiateLogin()) {
-      // AuthKit's initiate-login entry must start OAuth without another sign-in click.
-      // Explicit device consent still happens after the provider callback.
-      const login = new URL('/api/auth/login', api);
-      login.searchParams.set('device_id', pending.device_id);
-      location.assign(login.href);
-    } else location.assign(pending.verification_uri);
+    continueAuthorization(pending);
   } catch (error) { feedback(error instanceof Error ? error.message : String(error), true); }
   finally { busy = false; render(); }
 }

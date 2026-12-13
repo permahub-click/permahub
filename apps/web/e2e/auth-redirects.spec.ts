@@ -350,7 +350,12 @@ test('WorkOS initiate login creates a persistent device and starts OAuth automat
     extractable: false,
     deviceId,
   });
-  // Opening the static entry with a trailing slash reuses the protected key.
+  // Reopening the entry must resume the same unexpired authorization.
+  await page.goto('/login/');
+  await expect(page).toHaveURL(`${api}${loginPath}`);
+  expect(requests).toHaveLength(1);
+  // Once it expires the browser needs a fresh request signed by the same key.
+  await page.clock.setFixedTime(new Date(Date.now() + 601_000));
   await page.goto('/login/');
   await expect(page).toHaveURL(`${api}${loginPath}`);
   expect(requests).toHaveLength(2);
@@ -474,4 +479,60 @@ test('initiate login shows API failure and permits a keyboard retry on mobile', 
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(`${api}${loginPath}`);
   expect(starts).toBe(2);
+});
+
+test('offline device poll retries the saved request without reenrollment', async ({ page }) => {
+  const fixture = await browserAuthorizationFixture(page);
+  await page.route(`${api}/api/auth/device/poll`, (route) => route.abort('internetdisconnected'), { times: 1 });
+  await page.goto('/overview?account_auth=complete');
+  await expect(page.locator('#account-login-status')).toContainText('Check your network');
+  await page.locator('#account-connect-retry').press('Enter');
+  await expect(page.locator('#account-state')).toContainText(`Connected ${fixture.accountId}`);
+  expect(fixture.stats.starts).toBe(1);
+  expect(fixture.stats.polls).toBe(1);
+});
+
+for (const [status, message] of [
+  [401, 'credentials'],
+  [403, 'declined'],
+  [410, 'expired'],
+  [502, 'server'],
+] as const) {
+  test(`device poll handles ${status} without reflecting response details`, async ({ page }) => {
+    const fixture = await browserAuthorizationFixture(page);
+    await page.route(`${api}/api/auth/device/poll`, (route) =>
+      route.fulfill({ status, body: 'internal fixture details' }),
+    );
+    await page.goto('/overview?account_auth=complete');
+    const output = page.locator('#account-login-status');
+    await expect(output).toContainText(message);
+    await expect(output).not.toContainText('internal fixture details');
+    await expect(page.locator('#account-connect-retry')).toBeVisible({ visible: status === 502 });
+    expect(fixture.stats.starts).toBe(1);
+  });
+}
+
+test('device start timeout offers recovery without exposing a browser error', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (ms) =>
+      ms === 30_000 ? AbortSignal.abort(new DOMException('fixture timeout', 'TimeoutError')) : original(ms);
+  });
+  await page.route(`${api}/api/auth/device/start`, (route) => route.abort());
+  await page.goto('/login');
+  await expect(page.locator('#account-login-status')).toContainText('Sign-in timed out');
+  await expect(page.locator('#account-login-actions button')).toBeEnabled();
+});
+
+test('stopping a pending poll keeps the cancellation message and clears the pending request', async ({ page }) => {
+  const fixture = await browserAuthorizationFixture(page);
+  await page.route(`${api}/api/auth/device/poll`, (route) => route.fulfill({ json: { status: 'pending' } }));
+  await page.goto('/overview?account_auth=complete');
+  const status = page.locator('#account-login-status');
+  await expect(status).toContainText('Waiting for account authorization');
+  await page.locator('.sidebar [data-account-open]').click();
+  await page.locator('#account-login-cancel').click();
+  await expect(status).toContainText('Stopped waiting');
+  await expect.poll(() => browserBinding(page)).toMatchObject({ pendingDeviceId: null });
+  expect(fixture.stats.starts).toBe(1);
 });
