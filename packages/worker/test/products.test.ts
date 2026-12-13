@@ -446,6 +446,60 @@ describe('four products actual D1 persistence',()=>{
   expect((await query(f.app,f.k,'/appforge/releases/query','appforge.releases.query')).items[0]!.verification_scope).toBe('referenced-bytes');
   await expect(db.prepare("UPDATE forge_releases SET manifest_json='{}' WHERE id=?").bind(release.resource_id).run()).rejects.toThrow();
  });
+ it.each(['removed','viewer','claim race','replayed'] as const)('PH-APP-001/002 checks the backup actor at publication and returns current replay state (%s)',async(scenario)=>{
+   const effects:string[]=[];
+   const ports:ProductPorts={...fixturePorts(),backupReservationSeconds:3600,backupForge:async input=>{
+     effects.push(input.mode);
+     return {network:'irys-devnet',locator:'f'.repeat(43),contentSha256:input.contentSha256,size:new TextEncoder().encode(input.document).length,evidenceRef:'fixture-readback',verifiedAt:Math.floor(Date.now()/1000)};
+   }};
+   const app=makeApp(ports),f=await setup('appforge',app),member=await key('35');
+   await result(await post(app,member,'/accounts/claim','accounts.claim',{...fields(0),legacy_owner:`ed25519:${member.public_key}`,workspace_name:'Member'}));
+   await db.prepare("INSERT INTO access_members SELECT 'workspace',workspace_id,?,'collaborator',1,1,NULL FROM projects WHERE id=?").bind(acct(member),f.project).run();
+   await result(await post(app,f.k,`/appforge/apps/${f.id}/drafts`,'appforge.drafts.save',{...fields(0),metadata:{name:'Snapshot'},manifest:{schema_version:1,artifacts:[{kind:'oci-image',path:'runtime',image,sha256:'a'.repeat(64),size:20}]}}));
+   const release=await result(await post(app,f.k,`/appforge/apps/${f.id}/releases`,'appforge.releases.create',{...fields(1),label:'v1',draft_version:1}));
+   await db.prepare("INSERT INTO meter_policies VALUES(?,'storage_bytes','irys-devnet','STORAGE_CREDIT',1,1000000,'fixture',1)").bind(acct(f.k)).run();
+   const path=`/appforge/releases/${release.resource_id}/backup`,payload=fields(1);
+   const submit=()=>post(app,member,path,'appforge.backup',payload);
+   const admitted=await result(await submit(),202);
+   const event=(await claimOutbox(db.withSession('first-primary'),'test-backup',60,100)).find(e=>e.command_id===admitted.operation_id)!;
+   const dispatch=()=>dispatchForgeBackupEvent(db.withSession('first-primary'),event,ports);
+   if(scenario==='replayed') {
+     await dispatch();
+     expect(await db.prepare("SELECT json_extract(result,'$.status') AS status FROM commands WHERE id=?").bind(admitted.operation_id).first('status')).toBe('succeeded');
+     // Earlier deployments persisted the status column but retained the admission response.
+     await db.prepare('UPDATE commands SET result=? WHERE id=?').bind(JSON.stringify(admitted),admitted.operation_id).run();
+     const replies=await Promise.all([submit(),submit()]);
+     for(const response of replies)expect(await result(response)).toEqual({...admitted,status:'succeeded'});
+     expect(effects).toEqual(['publish']);
+     expect(await count('forge_backups')).toBe(1);
+     expect(await count('usage_receipts')).toBe(1);
+     return;
+   }
+   if(scenario==='claim race') {
+     // Inject removal after preflight and before the claim statement executes.
+     const session=db.withSession('first-primary');
+     const racing=new Proxy(session,{get(target,prop){
+       if(prop!=='prepare')return Reflect.get(target,prop);
+       return (sql:string)=>{
+         const st=target.prepare(sql);
+         if(!sql.startsWith('UPDATE forge_backup_jobs SET phase='))return st;
+         return {bind:(...values:unknown[])=>({first:async()=>{
+           await db.prepare("UPDATE access_members SET removed_at=unixepoch() WHERE role='collaborator' AND account_id=?").bind(acct(member)).run();
+           return st.bind(...values).first();
+         }})};
+       };
+     }});
+     await expect(dispatchForgeBackupEvent(racing,event,ports)).rejects.toMatchObject({code:'VERSION_CONFLICT'});
+     expect(effects).toEqual([]);
+     expect(await db.prepare('SELECT phase FROM forge_backup_jobs').first('phase')).toBe('prepared');
+     return;
+   }
+   await db.prepare(`UPDATE access_members SET ${scenario==='removed'?'removed_at=unixepoch()':"role='viewer'"} WHERE account_id=? AND role='collaborator'`).bind(acct(member)).run();
+   await expect(dispatch()).rejects.toMatchObject({code:'FORBIDDEN'});
+   expect(effects).toEqual([]);
+   expect(await count('forge_backups')).toBe(0);
+   expect(await db.prepare('SELECT phase FROM forge_backup_jobs').first('phase')).toBe('prepared');
+ });
  it('backs up only verified AppForge metadata and references through a scoped Devnet fixture port',async()=>{
   const calls:unknown[]=[];
   const ports:ProductPorts={...fixturePorts(), backupReservationSeconds:3600, backupForge:async input=>{

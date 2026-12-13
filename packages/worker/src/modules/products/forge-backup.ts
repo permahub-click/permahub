@@ -3,6 +3,7 @@ import { ControlError, settleReservation } from '../control-plane/commands';
 import { assertCommandAuthorization, type OutboxEvent } from '../control-plane/delivery';
 import type { ProductPorts } from './domain';
 import * as C from './contracts';
+import { resourcePermission } from '../access/policy';
 
 /** Outbox consumer for an already admitted, reserved scoped backup. The trusted
  * publisher owns its journal: publish claims once; reconcile MUST NOT repeat a
@@ -27,10 +28,13 @@ export async function dispatchForgeBackupEvent(db: D1DatabaseSession, event: Out
     .first();
   if (!owned) throw new ControlError('VERSION_CONFLICT', 409, 'Backup outbox lease is stale');
   const job = await db
-    .prepare('SELECT * FROM forge_backup_jobs WHERE command_id=? AND release_id=? AND account_id=?')
+    .prepare(
+      `SELECT j.*,c.account_id AS actor FROM forge_backup_jobs j JOIN commands c ON c.id=j.command_id AND c.type='appforge.backup' AND c.resource_id=j.release_id WHERE j.command_id=? AND j.release_id=? AND j.account_id=?`,
+    )
     .bind(event.command_id, event.resource_id, event.account_id)
     .first<{
       command_id: string;
+      actor: string;
       release_id: string;
       account_id: string;
       document: string;
@@ -60,8 +64,17 @@ export async function dispatchForgeBackupEvent(db: D1DatabaseSession, event: Out
   if (!receipt) {
     if (!ports.backupForge)
       throw new ControlError('DEPENDENCY_UNAVAILABLE', 503, 'Trusted backup publisher unavailable');
+    const access = resourcePermission('f.app_id', job.actor, 'write');
+    const canPublish = `EXISTS(SELECT 1 FROM forge_releases f WHERE f.id=forge_backup_jobs.release_id AND f.account_id=forge_backup_jobs.account_id AND ${access.predicate})`;
     if (job.phase === 'prepared') {
       await assertCommandAuthorization(db, event.command_id);
+      if (
+        !(await db
+          .prepare(`SELECT 1 FROM forge_backup_jobs WHERE command_id=? AND ${canPublish}`)
+          .bind(event.command_id, ...access.values)
+          .first())
+      )
+        throw new ControlError('FORBIDDEN', 403, 'Current AppForge write permission is required');
       const admitted = await db
         .prepare(
           "SELECT 1 FROM reservations r JOIN meter_policies p ON p.account_id=r.account_id AND p.meter=r.meter AND p.window=r.window AND p.version=r.policy_version WHERE r.command_id=? AND r.state='held' AND r.amount=? AND r.expires_at>? AND p.approved_by IS NOT NULL AND p.approved_at IS NOT NULL AND p.limit_amount IS NOT NULL",
@@ -74,9 +87,19 @@ export async function dispatchForgeBackupEvent(db: D1DatabaseSession, event: Out
       job.phase === 'prepared' &&
       (await db
         .prepare(
-          "UPDATE forge_backup_jobs SET phase='attempted',version=version+1 WHERE command_id=? AND phase='prepared' AND version=? AND EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) AND EXISTS(SELECT 1 FROM commands c JOIN accounts a ON a.id=c.account_id JOIN account_keys k ON k.id=c.key_id AND k.account_id=c.account_id WHERE c.id=forge_backup_jobs.command_id AND a.status='active' AND a.auth_version=c.auth_version AND k.status='active' AND k.role='owner' AND c.status IN ('accepted','running')) AND EXISTS(SELECT 1 FROM reservations r JOIN meter_policies p ON p.account_id=r.account_id AND p.meter=r.meter AND p.window=r.window AND p.version=r.policy_version WHERE r.command_id=forge_backup_jobs.command_id AND r.state='held' AND r.amount=forge_backup_jobs.size AND r.expires_at>? AND p.approved_by IS NOT NULL AND p.approved_at IS NOT NULL AND p.limit_amount IS NOT NULL) RETURNING command_id",
+          `UPDATE forge_backup_jobs SET phase='attempted',version=version+1 WHERE command_id=? AND phase='prepared' AND version=? AND EXISTS(SELECT 1 FROM outbox WHERE event_id=? AND version=? AND lease_owner=? AND lease_until>? AND delivered_at IS NULL) AND EXISTS(SELECT 1 FROM commands c JOIN accounts a ON a.id=c.account_id JOIN account_keys k ON k.id=c.key_id AND k.account_id=c.account_id WHERE c.id=forge_backup_jobs.command_id AND c.account_id=? AND a.status='active' AND a.auth_version=c.auth_version AND k.status='active' AND k.role='owner' AND c.status IN ('accepted','running')) AND EXISTS(SELECT 1 FROM reservations r JOIN meter_policies p ON p.account_id=r.account_id AND p.meter=r.meter AND p.window=r.window AND p.version=r.policy_version WHERE r.command_id=forge_backup_jobs.command_id AND r.state='held' AND r.amount=forge_backup_jobs.size AND r.expires_at>? AND p.approved_by IS NOT NULL AND p.approved_at IS NOT NULL AND p.limit_amount IS NOT NULL) AND ${canPublish} RETURNING command_id`,
         )
-        .bind(event.command_id, job.version, event.event_id, event.version, event.lease_owner, now(), now())
+        .bind(
+          event.command_id,
+          job.version,
+          event.event_id,
+          event.version,
+          event.lease_owner,
+          now(),
+          job.actor,
+          now(),
+          ...access.values,
+        )
         .first());
     if (job.phase === 'prepared' && !claimed)
       throw new ControlError('VERSION_CONFLICT', 409, 'Backup admission or lease changed before publication');
@@ -137,7 +160,9 @@ export async function dispatchForgeBackupEvent(db: D1DatabaseSession, event: Out
   if (!reservation) throw new ControlError('INTEGRITY_MISMATCH', 422, 'Backup reservation missing');
   await settleReservation(db, reservation.id, 'forge-backup:' + event.command_id, job.size);
   await db
-    .prepare("UPDATE commands SET status='succeeded' WHERE id=? AND status='accepted'")
+    .prepare(
+      "UPDATE commands SET status='succeeded',result=json_set(result,'$.status','succeeded') WHERE id=? AND type='appforge.backup' AND status IN ('accepted','running')",
+    )
     .bind(event.command_id)
     .run();
   // Caller (dispatchOutbox) acknowledges delivery once this consumer returns.

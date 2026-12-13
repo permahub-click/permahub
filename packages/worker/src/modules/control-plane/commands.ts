@@ -257,7 +257,21 @@ async function replayCommand(ctx: ControlContext, row: CommandRow, hash: string)
   await rejectNonce(ctx);
   const guards = [authorizationGuard(ctx), ...(ctx.accessGuards ?? [])];
   try {
-    await ctx.db.batch([...guards.map((guard) => sqlGuard(ctx, crypto.randomUUID(), guard)), nonceStatement(ctx)]);
+    const statements = [...guards.map((guard) => sqlGuard(ctx, crypto.randomUUID(), guard)), nonceStatement(ctx)];
+    // Legacy backup rows can contain the initial acceptance JSON even after
+    // successful settlement. Observe the current status inside the replay fence.
+    const backup = ctx.envelope.action === 'appforge.backup';
+    if (backup)
+      statements.push(
+        ctx.db
+          .prepare(
+            `SELECT status FROM commands WHERE id=json_extract(?, '$.operation_id') AND account_id=? AND type='appforge.backup' AND request_hash=?`,
+          )
+          .bind(row.result, ctx.envelope.account_id, hash),
+      );
+    const results = await ctx.db.batch<{ status: string }>(statements);
+    if (backup && results.at(-1)?.results[0]?.status === 'succeeded')
+      return { ...JSON.parse(row.result), status: 'succeeded' };
   } catch {
     await rejectNonce(ctx);
     await checkGuards(ctx, guards);
