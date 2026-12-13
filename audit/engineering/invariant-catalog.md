@@ -88,7 +88,7 @@ Verification vocabulary: Formally proven; Exhaustively verified within a bounded
 - Preconditions: valid refs, registered complete repository closure, expected old SHAs. Postcondition: projection failure does not lose authoritative commit receipt.
 - Code: coordinators.ts RepoCoordinator; products/contracts.ts; shared NAME_RE; Rust Remote/push; handles.ts.
 - Scenarios: concurrent branch pushes, tag update, delete default branch, empty remote, branch rename, mixed case1..100 chars,Unicode,reserved names, legacy consumers.
-- Status: CAS/receipts baseline tested; **HEAD/name parts refuted by source** local HEAD sent on every push and API accepts unsupported names. PH-GIT-006/007; differential corpus pending.
+- Phase 5 status — managed HEAD tested through empty, default, feature, tag and remote default change with local Git and D1. PH-GIT-006/007 have bounded regression evidence. Both Rust transports exercise 21 examples and TypeScript checks 400 generated strings. DO-only legacy refs have no D1 default.
 
 ## I-STORE-01 — Lifetime immutable storage attribution
 

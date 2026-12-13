@@ -28,3 +28,7 @@ API currently admits repository names broader than the Git helper. Existing name
 ## Execution gates
 
 Phase 2: Git/renewal/recovery shared correctness. Phase 3: truthful readiness/UI/config/backup. Phase 4: bounded reads, isolation, observability. Phase 5: execute only characterized deletions, compare benchmarks and full regressions, then update final inventory. Each batch records preserved behavior and any intentionally tightened unsafe contract.
+
+## Phase 5 execution
+
+The shared repository rule now supplies creation validation and the HTML pattern. Both helper transports use the Rust slug predicate and share JSON examples with TypeScript. Managed refs derive HEAD from current control-plane metadata. DO-only repositories retain their own HEAD because they lack a control-plane row. Historical status documents point to one capability inventory. No package or module removal is claimed for this batch. The new AppForge loading guard prevents edits before versioned fields are available.

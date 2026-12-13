@@ -114,3 +114,9 @@ Read [provider implementation and verification evidence](packages/providers/READ
 The existing `permahub deploy` new-write path currently fails before uploading because native verified Site activation is still being integrated. Existing signed rollback, binding operations and historical reads remain compatible. Do not describe this temporary block as a completed static publication workflow.
 
 Akash Sandbox requires an approved isolated chain/provider, independent signer capability and finite approved policy. A pinned OCI image must exist in a real registry and pass provenance/pull verification. Source builds require a separately configured isolated builder and trusted publisher; no user code runs in the Worker or adapter. Missing infrastructure produces explicit errors rather than successful-looking records. These gates apply to all four Free domains without moving any domain to a paid tier.
+
+### Updating workflow pins and the dependency inventory
+
+Review the upstream maintainer, release notes and diff from the current commit. Resolve a release with `git ls-remote https://github.com/OWNER/REPO.git refs/tags/vX 'refs/tags/vX^{}'`. Use the peeled commit for an annotated tag. For dtolnay/rust-toolchain use `refs/heads/stable`. Check the selected commit against the upstream release or branch before editing the workflow. Record the full SHA and keep the version comment. Preserve read-only contents and disabled checkout credential persistence. Run `bun run check:actions` and the affected CI jobs before merging.
+
+After a reviewed dependency change, regenerate the inventory with `bun run sbom`, inspect changes to versions, direct dependencies and lockfile hashes, then run `bun run sbom --check` and the regression suite. The inventory covers the root Bun and Cargo lockfiles, including optional platforms. It does not establish what runs in production.
