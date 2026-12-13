@@ -137,16 +137,23 @@ async function allPages(client: V2Client, kind: string, payload: Row, signal: Ab
   return rows;
 }
 function starButton(resource: Resource) {
-  const selected = starred.has(resourceKey(resource));
+  const key = resourceKey(resource);
+  function update(item: HTMLButtonElement) {
+    const selected = starred.has(key);
+    item.setAttribute('aria-label', `${selected ? 'Unstar' : 'Star'} ${resource.row.name}`);
+    item.setAttribute('aria-pressed', String(selected));
+  }
   const button = action('', () => {
-    if (starred.has(resourceKey(resource))) starred.delete(resourceKey(resource));
-    else starred.add(resourceKey(resource));
-    renderIndices();
+    if (starred.has(key)) starred.delete(key);
+    else starred.add(key);
+    document.querySelectorAll<HTMLButtonElement>('.star-button').forEach((item) => {
+      if (item.dataset.starKey === key) update(item);
+    });
     renderStarred();
   });
   button.className = 'star-button';
-  button.setAttribute('aria-label', `${selected ? 'Unstar' : 'Star'} ${resource.row.name}`);
-  button.setAttribute('aria-pressed', String(selected));
+  button.dataset.starKey = key;
+  update(button);
   button.append(icon('star'));
   return button;
 }
@@ -580,13 +587,18 @@ function openFind() {
 }
 byId('find-open').addEventListener('click', openFind);
 findQuery.addEventListener('input', renderFind);
+function composing(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229;
+}
 findQuery.addEventListener('keydown', (event) => {
+  if (composing(event)) return;
   if (event.key === 'Enter') {
     event.preventDefault();
     byId('find-results').querySelector<HTMLElement>('button,a')?.click();
   }
 });
 document.addEventListener('keydown', (event) => {
+  if (composing(event)) return;
   const target = event.target as HTMLElement;
   const typing =
     target instanceof HTMLInputElement ||
@@ -911,10 +923,15 @@ publicationForm.addEventListener('submit', (event) => {
     );
     byId<HTMLInputElement>('publication-confirm').checked = false;
     publicationStep(3);
+    byId('publication-review-heading').focus();
     return;
   }
   if (!byId<HTMLInputElement>('publication-confirm').checked) {
-    formError(publicationForm, new Error('Review the target Site and confirm the public content before publishing.'));
+    formError(
+      publicationForm,
+      new Error('Review the target Site and confirm the public content before publishing.'),
+      'publication-confirm',
+    );
     return;
   }
   const scope = getWorkspaceScope();

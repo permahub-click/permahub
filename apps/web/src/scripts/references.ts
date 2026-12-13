@@ -52,12 +52,14 @@ export function addReference(form: HTMLFormElement, value: Row = {}) {
   size.step = '1';
   row.append(grid);
   const remove = action('Remove reference', () => {
+    const neighbor = row.nextElementSibling ?? row.previousElementSibling;
     row.remove();
     form.dataset.referenceSource = 'fields';
     [...target.children].forEach((item, index) => {
+      item.querySelector('button')!.setAttribute('aria-label', `Remove artifact reference ${index + 1}`);
       item.querySelector('legend')!.textContent = `Artifact reference ${index + 1}`;
     });
-    if (!target.childElementCount) form.querySelector<HTMLButtonElement>('[data-reference-add]')?.focus();
+    (neighbor?.querySelector('button') ?? form.querySelector<HTMLButtonElement>('[data-reference-add]'))?.focus();
   });
   remove.setAttribute('aria-label', `Remove artifact reference ${target.childElementCount + 1}`);
   row.append(remove);

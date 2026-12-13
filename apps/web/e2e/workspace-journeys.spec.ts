@@ -345,11 +345,21 @@ test('[local Worker] resource search, product filter, grid, find and memory-only
     'aria-pressed',
     'true',
   );
+  const favorite = all.locator('.star-button:focus');
+  await expect(favorite).toHaveAccessibleName(`Unstar ${siteName}`);
+  await page.keyboard.press('Space');
+  await expect(favorite).toHaveAccessibleName(`Star ${siteName}`);
+  await expect(favorite).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Space');
   await expect(page.locator('#starred-resources')).toContainText(siteName);
   await page.locator('#starred-resources a').filter({ hasText: siteName }).click();
   await expect(page.locator('[data-product=sites] [data-resource-select]')).toHaveValue(site.resource.resource_id);
   await page.locator('#find-open').click();
   await page.locator('#find-query').fill(bucketName);
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    await page.locator('#find-query').dispatchEvent('keydown', { key: 'Enter', ...ime });
+    await expect(page.locator('#find-query')).toBeFocused();
+  }
   await expect(page.locator('#find-results')).toContainText(bucketName);
   await page
     .locator('#find-results')
@@ -609,6 +619,18 @@ test('[local Worker] AppForge reference fields validate paths and save a version
   await draft.locator('[name=name]').fill('Typed reference application');
   const rows = draft.locator('[data-reference-row]');
   await expect(rows).toHaveCount(1);
+  for (let i = 0; i < 3; i++) await draft.locator('[data-reference-add]').click();
+  for (const [removed, focused] of [
+    [2, 2],
+    [1, 1],
+    [2, 1],
+  ] as const) {
+    await draft.getByRole('button', { name: `Remove artifact reference ${removed}` }).click();
+    await expect(draft.getByRole('button', { name: `Remove artifact reference ${focused}` })).toBeFocused();
+    await expect(rows.locator('legend')).toHaveText(
+      Array.from({ length: await rows.count() }, (_, i) => `Artifact reference ${i + 1}`),
+    );
+  }
   await rows.first().locator('[data-reference-field=path]').fill('README.md');
   await rows.first().locator('[data-reference-field=locator]').fill('browser_fixture_reference');
   await rows.first().locator('[data-reference-field=sha256]').fill('a'.repeat(64));
@@ -760,7 +782,10 @@ test('[failure fixture] publish review filters fixture states and real Worker re
   await page.locator('#publication-next').click();
   await expect(page.locator('#publication-review')).toContainText('Fixture evidence is not provider verification');
   await expect(page.locator('#publication-review')).toContainText('generation_verified_ui_fixture');
-  await page.locator('#publication-confirm').check();
+  await expect(page.locator('#publication-review-heading')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#publication-confirm')).toBeFocused();
+  await page.keyboard.press('Space');
   await page.locator('#publication-back').click();
   await expect(page.locator('#publication-label')).toHaveValue('Fixture review');
   await page.locator('#publication-next').click();
@@ -768,6 +793,8 @@ test('[failure fixture] publish review filters fixture states and real Worker re
   await page.locator('#publication-next').click();
   await expect(page.locator('#publication-form [data-form-error]')).toContainText('confirm the public content');
   expect(commands).toHaveLength(0);
+  await expect(page.locator('#publication-confirm')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#publication-confirm')).toHaveAccessibleDescription(/confirm the public content/);
   await page.locator('#publication-confirm').check();
   const rejected = page.waitForResponse(
     (response) => new URL(response.url()).pathname === `/api/v2/sites/${site.resource.resource_id}/releases`,
