@@ -1,8 +1,9 @@
+import { Database } from 'bun:sqlite';
 import { test, expect } from 'bun:test';
 import fc from 'fast-check';
 import { uploadChunksDeduplicated } from '../packages/cli/src/upload';
 import { displayLogPage } from '../apps/web/src/scripts/log-viewer';
-import { NAME_RE, REPOSITORY_INPUT_PATTERN } from '../packages/shared/src/index';
+import { NAME_RE, REPOSITORY_INPUT_PATTERN, flashNamespace, systemDomainOwner, RESERVED_DOMAINS, cloudAlias } from '../packages/shared/src/index';
 
 test('HB-026 repeated bytes preserve every manifest position under asynchronous resolution', async () => {
   await fc.assert(fc.asyncProperty(fc.array(fc.integer({min:0,max:8}),{minLength:1,maxLength:64}),async ids=>{
@@ -38,4 +39,50 @@ test('PH-GIT-007 both clients agree with the ASCII repository grammar',()=>{
     expect(NAME_RE.test(name)).toBe(valid);
     expect(html.test(name)).toBe(valid);
   }),{numRuns:400,seed:7005});
+});
+
+test('HB-003 generated aliases for reserved service labels stay reserved',()=>{
+  for(const label of ['api','dashboard','www']) {
+    for(const name of [label, label+'.permahub',label+'.permahub.click']) {
+      for(const value of [name,name.toUpperCase()+'.']) expect(RESERVED_DOMAINS.has(cloudAlias(value))).toBe(true);
+    }
+  }
+});
+
+test('HB-004 public suffixes do not acquire FlashNS authority by normalization',()=>{
+  fc.assert(fc.property(fc.integer({min:0,max:999999}),fc.constantFrom('com','org','net','example','permahub.click.example'),(n,suffix)=>{
+    expect(flashNamespace('app'+n+'.'+suffix)).toBe(false);
+    expect(flashNamespace('app'+n+'.permahub.click')).toBe(true);
+  }),{numRuns:100,seed:405});
+});
+
+test('HB-005 apex ownership requires a configured matching identity',()=>{
+  fc.assert(fc.property(fc.uint8Array({minLength:32,maxLength:32}),bytes=>{
+    const configured='ed25519:'+Buffer.from(bytes).toString('hex');
+    const different=configured.slice(0,-1)+(configured.endsWith('0')?'1':'0');
+    for(const name of ['permahub.click','www.permahub.click']) {
+      expect(systemDomainOwner(name,configured)).toBe(false);
+      expect(systemDomainOwner(name,different,configured)).toBe(false);
+      expect(systemDomainOwner(name,configured,configured)).toBe(true);
+    }
+  }),{numRuns:100,seed:505});
+});
+
+test('PH-DOC-003 published quota examples agree with the seeded free-v1 policy', async()=>{
+  const db = new Database(':memory:');
+  try {
+    await db.exec(await Bun.file(new URL('../packages/worker/migrations/0009_entitlement_versions.sql',import.meta.url)).text());
+    const row=db.query("SELECT * FROM entitlement_versions WHERE policy_version='free-v1'").get() as Record<string,number>;
+    const docs=await Bun.file(new URL('../CAPABILITIES.md',import.meta.url)).text();
+    for (const value of [
+      row.storage_bytes_limit! / 2**20 + ' MiB per account',
+      row.storage_workspace_bytes_limit! / 2**30 + ' GiB per workspace',
+      row.storage_global_bytes_limit! / 2**30 + ' GiB globally',
+      row.writes_daily_limit + ' writes per UTC day',
+      row.repository_count_limit + ' repositories',
+      row.renewal_cycle_days + '-day cycle',
+      'preparation day '+row.renewal_preparation_day,
+      'rollback setting of '+row.rollback_retention_generations+' generations',
+    ]) expect(docs).toContain(value);
+  } finally { db.close(); }
 });
