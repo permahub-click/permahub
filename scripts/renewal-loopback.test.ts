@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
+import { cleanupRenewalFixture } from './test-isolation';
 import { join } from 'node:path';
 import { canonicalize, sha256 } from '../packages/shared/src/index';
 import { createRenewalPublisherServer } from '../packages/providers/src/renewal-server';
@@ -44,8 +45,6 @@ test('real Worker adapter to durable publisher HTTP loopback uses one digest bou
   } finally {
     await new Promise<void>((resolve, reject) => { server.close((error) => error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve()); server.closeAllConnections(); });
     journal.close();
-    const target = await realpath(dir);
-    if (target !== dir || !target.startsWith('/tmp/permahub-renewal-loopback-') || target.slice(5).includes('/')) throw new Error('Unsafe cleanup');
-    await rm(target, { recursive: true });
+    await cleanupRenewalFixture(dir, 'renewal-loopback');
   }
 });

@@ -1,5 +1,6 @@
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { mkdtemp } from 'node:fs/promises';
+import { cleanupRenewalFixture } from './test-isolation';
+import { join } from 'node:path';
 import { RenewalJournal } from '../packages/providers/src/renewal-journal';
 import { nativeFixture } from '../packages/providers/test/fixture';
 
@@ -33,7 +34,6 @@ for (const count of [1, 16, 64]) {
     console.log(JSON.stringify({ count, medianMs: samples[2], samples }));
   } finally {
     db.close();
-    if (await realpath(dir) !== dir || dirname(dir) !== '/tmp' || !dir.startsWith('/tmp/permahub-journal-bench-')) throw new Error('Invalid benchmark directory');
-    await rm(dir, {recursive:true});
+    await cleanupRenewalFixture(dir, 'journal-bench');
   }
 }

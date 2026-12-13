@@ -3,6 +3,18 @@
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
+      "apps/**",
+      "packages/**",
+      "scripts/**",
+      "!!**/dist",
+      "!!**/target",
+      "!!**/.astro",
+      "!!**/.wrangler",
+      "!!**/node_modules"
+    ]
+  },
+  "formatter": {
+    "includes": [
       "packages/worker/src/modules/**",
       "packages/providers/**",
       "packages/builds/**",
@@ -33,9 +45,11 @@
       "packages/cli/src/test-isolation.test.ts",
       "apps/web/src/scripts/resource-index*.ts",
       "scripts/cli-lifecycle.ts"
-    ]
+    ],
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120
   },
-  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "javascript": { "formatter": { "quoteStyle": "single", "semicolons": "always" } },
   "linter": {
     "rules": {

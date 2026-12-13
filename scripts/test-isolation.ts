@@ -27,3 +27,11 @@ export function fixtureEnvironment(home: string): Record<string, string> {
     WRANGLER_SEND_METRICS: 'false',
   };
 }
+
+export async function cleanupRenewalFixture(dir: string, kind: 'journal-bench' | 'renewal-loopback') {
+  const resolved = realpathSync(dir);
+  if (resolved !== dir || !resolved.startsWith(`/tmp/permahub-${kind}-`) || resolved.slice(5).includes('/')) {
+    throw new Error('Refusing cleanup outside the renewal fixture');
+  }
+  await rm(resolved, { recursive: true });
+}
