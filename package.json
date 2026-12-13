@@ -5,6 +5,8 @@
   "type": "module",
   "workspaces": ["packages/shared", "packages/cli", "packages/worker", "packages/providers", "packages/builds", "packages/akash-adapter", "apps/web", "apps/landing"],
   "scripts": {
+    "check:actions": "bun scripts/check-actions.ts && bun test ./scripts/check-actions.test.ts",
+    "sbom": "bun scripts/sbom.ts",
     "lint": "biome lint .",
     "format:check": "biome format .",
     "test:e2e": "playwright test --config apps/web/playwright.config.ts",
