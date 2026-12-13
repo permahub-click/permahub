@@ -12,7 +12,7 @@ use std::{
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::Duration,
@@ -95,14 +95,15 @@ fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
     let binding = directory.join(format!("account-{}.json", &binding_id[..32]));
     std::fs::write(&binding, serde_json::to_vec(&json!({"api":api,"environment":"local","account_id":"acct_invited_member","key_id":format!("key_{public}"),"public_key":public})).unwrap()).unwrap();
     std::fs::set_permissions(&binding, std::fs::Permissions::from_mode(0o600)).unwrap();
-    // Test-only native storage receipt. The auth bridge itself runs the real CLI,
-    // reads its real private file and signs canonical requests across the Rust pipe.
     let cli_source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cli/src/index.ts")
         .canonicalize()
         .unwrap();
+    let upload_count = home.path().join("upload-count");
+    std::fs::write(&upload_count, "0").unwrap();
+    // Fixture uploader records every call in isolated HOME and returns a verified fake receipt.
     let bridge = home.path().join("permahub-fixture-cli");
-    std::fs::write(&bridge, format!("#!/usr/bin/env bun\nimport {{ main }} from {};\nif(process.argv[2] === 'storage-upload') {{ const input = await Bun.stdin.json(); console.log(JSON.stringify({{version:1,id:Buffer.from(input.content_sha256,'hex').toString('base64url'),backend:'irys',network:'irys-devnet',verified:true,content_sha256:input.content_sha256}})); }} else {{ await main(); }}\n", serde_json::to_string(&cli_source.to_string_lossy()).unwrap())).unwrap();
+    std::fs::write(&bridge, format!("#!/usr/bin/env bun\nimport {{ main }} from {};\nimport {{ readFileSync, writeFileSync }} from 'node:fs';\nif(process.argv[2] === 'storage-upload') {{ const input = await Bun.stdin.json(); const countPath = {}; writeFileSync(countPath, String(Number(readFileSync(countPath,'utf8'))+1)); console.log(JSON.stringify({{version:1,id:Buffer.from(input.content_sha256,'hex').toString('base64url').slice(0,43),backend:'irys',network:'irys-devnet',verified:true,content_sha256:input.content_sha256}})); }} else {{ await main(); }}\n", serde_json::to_string(&cli_source.to_string_lossy()).unwrap(), serde_json::to_string(&upload_count.to_string_lossy()).unwrap())).unwrap();
     std::fs::set_permissions(&bridge, std::fs::Permissions::from_mode(0o700)).unwrap();
     let done = Arc::new(AtomicBool::new(false));
     let stop = done.clone();
@@ -116,8 +117,14 @@ fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
     let ref_writes = write_refs.clone();
     let public_gets = Arc::new(AtomicUsize::new(0));
     let gets = public_gets.clone();
+    let unknown_permit = Arc::new(AtomicBool::new(false));
+    let unknown_for_server = unknown_permit.clone();
+    let unknown_key = Arc::new(Mutex::new(None::<String>));
+    let unknown_key_for_server = unknown_key.clone();
     let canonical_owner = owner.clone();
     let public_for_server = public.clone();
+    let admitted_batches = Arc::new(Mutex::new(HashMap::<usize, Vec<Value>>::new()));
+    let batches_for_server = admitted_batches.clone();
     let server = thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             let (mut stream, _) = match listener.accept() {
@@ -187,27 +194,96 @@ fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
                             json!({"mapping":{"git_sha1":sha,"tx_id":"a".repeat(43),"object_type":kind,"size":data.len(),"chunked":false},"content_base64":URL_SAFE_NO_PAD.encode(data)}),
                         )
                     }
-                } else if path == "/api/v2/legacy-alias/write" {
-                    assert_eq!(envelope["action"], "legacy_alias_write");
-                    assert_eq!(envelope["payload"]["legacy_owner"], canonical_owner);
-                    assert_eq!(envelope["payload"]["repo"], "repo");
-                    if !allowed.load(Ordering::Relaxed) {
+                } else if path.starts_with("/api/v2/bucket/bucket-private/git/push/") {
+                    let action = path.rsplit('/').next().unwrap();
+                    assert_eq!(envelope["action"], format!("bucket.git.push.{action}"));
+                    assert_eq!(
+                        envelope["payload"]["repo"].as_str().unwrap_or("repo"),
+                        "repo"
+                    );
+                    if action == "admit" && !allowed.load(Ordering::Relaxed) {
                         denied.fetch_add(1, Ordering::Relaxed);
                         (
                             403,
                             json!({"error":{"code":"FORBIDDEN","message":"Viewer cannot write","retryable":false}}),
                         )
                     } else {
-                        match envelope["payload"]["action"].as_str().unwrap() {
-                            "objects.register" => {
+                        match action {
+                            "admit" => {
+                                if unknown_for_server.load(Ordering::Relaxed) {
+                                    let key = envelope["payload"]["idempotency_key"]
+                                        .as_str()
+                                        .unwrap()
+                                        .to_string();
+                                    let mut prior = unknown_key_for_server.lock().unwrap();
+                                    if let Some(prior) = prior.as_ref() {
+                                        assert_eq!(
+                                            prior, &key,
+                                            "unknown retry must reuse its admitted idempotency key"
+                                        );
+                                    } else {
+                                        *prior = Some(key);
+                                    }
+                                }
+                                let hashes = envelope["payload"]["objects"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|o| o["git_sha1"].clone())
+                                    .collect::<Vec<_>>();
+                                let batches = hashes
+                                    .chunks(16)
+                                    .enumerate()
+                                    .map(|(index, shas)| {
+                                        batches_for_server
+                                            .lock()
+                                            .unwrap()
+                                            .insert(index, shas.to_vec());
+                                        json!({"batch_index":index,"shas":shas,"state":"admitted"})
+                                    })
+                                    .collect::<Vec<_>>();
+                                (
+                                    200,
+                                    json!({"operation_id":"gitop_fixture","expires_at":1_900_000_000,"batches":batches,"state":"admitted"}),
+                                )
+                            }
+                            "status" => (
+                                200,
+                                json!({"operation_id":"gitop_fixture","bucket_id":"bucket-private","repo":"repo","state":"uploading"}),
+                            ),
+                            "permit" => {
+                                let index =
+                                    envelope["payload"]["batch_index"].as_u64().unwrap() as usize;
+                                let state = if unknown_for_server.load(Ordering::Relaxed) {
+                                    "outcome_unknown"
+                                } else {
+                                    "upload_attempted"
+                                };
+                                (
+                                    200,
+                                    json!({"operation_id":"gitop_fixture","batch_index":index,"shas":batches_for_server.lock().unwrap().get(&index).unwrap().clone(),"state":state}),
+                                )
+                            }
+                            "register" => {
                                 registrations.fetch_add(1, Ordering::Relaxed);
+                                (
+                                    200,
+                                    json!({"operation_id":"gitop_fixture","batch_index":envelope["payload"]["batch_index"],"state":"registered"}),
+                                )
                             }
-                            "refs/update" => {
+                            "commit" => {
                                 ref_writes.fetch_add(1, Ordering::Relaxed);
+                                (
+                                    200,
+                                    json!({"operation_id":"gitop_fixture","state":"committed","receipt":{"operation_id":"gitop_fixture","status":"committed","refs":{},"receipts":[]}}),
+                                )
                             }
-                            action => panic!("unexpected {action}"),
+                            "abort" => (
+                                200,
+                                json!({"operation_id":"gitop_fixture","state":"failed"}),
+                            ),
+                            _ => panic!("unexpected push action {action}"),
                         }
-                        (200, json!({"status":"accepted","receipt":{}}))
                     }
                 } else {
                     panic!("Unexpected private API route {path}")
@@ -285,19 +361,259 @@ fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
         std::fs::read(destination.path().join("clone/private.bin")).unwrap(),
         content
     );
-    let viewer = git(&["-C", "clone", "push", "origin", ":refs/heads/main"]);
+    let viewer = git(&["-C", "clone", "push", "origin", "HEAD:refs/heads/denied"]);
+    assert_eq!(
+        std::fs::read_to_string(&upload_count).unwrap(),
+        "0",
+        "viewer denial must happen before uploader calls"
+    );
     writes_allowed.store(true, Ordering::Relaxed);
+    for args in [
+        vec!["-C", "clone", "config", "user.name", "Fixture"],
+        vec![
+            "-C",
+            "clone",
+            "config",
+            "user.email",
+            "fixture@example.invalid",
+        ],
+    ] {
+        let configured = git(&args);
+        assert!(configured.status.success());
+    }
+    std::fs::write(
+        destination.path().join("clone/new.bin"),
+        b"new admitted object",
+    )
+    .unwrap();
+    let _ = git(&["-C", "clone", "add", "new.bin"]);
+    let committed = git(&["-C", "clone", "commit", "-m", "Admitted upload"]);
+    assert!(
+        committed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&committed.stderr)
+    );
     let collaborator = git(&["-C", "clone", "push", "origin", "HEAD:refs/heads/review"]);
-    done.store(true, Ordering::Relaxed);
-    server.join().unwrap();
-    assert!(!viewer.status.success());
-    assert!(denied_writes.load(Ordering::Relaxed) > 0);
     assert!(
         collaborator.status.success(),
         "{}",
         String::from_utf8_lossy(&collaborator.stderr)
     );
+    unknown_permit.store(true, Ordering::Relaxed);
+    std::fs::write(
+        destination.path().join("clone/unknown.bin"),
+        b"unknown outcome",
+    )
+    .unwrap();
+    let _ = git(&["-C", "clone", "add", "unknown.bin"]);
+    let unknown_commit = git(&["-C", "clone", "commit", "-m", "Unknown upload outcome"]);
+    assert!(unknown_commit.status.success());
+    let before_unknown = std::fs::read_to_string(&upload_count).unwrap();
+    let unknown_push = git(&["-C", "clone", "push", "origin", "HEAD:refs/heads/review"]);
+    assert!(!unknown_push.status.success());
+    let retry_unknown = git(&["-C", "clone", "push", "origin", "HEAD:refs/heads/review"]);
+    assert!(!retry_unknown.status.success());
+    assert_eq!(
+        std::fs::read_to_string(&upload_count).unwrap(),
+        before_unknown,
+        "unknown permits must never call the uploader, including retries"
+    );
+    done.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    assert!(!viewer.status.success());
+    assert!(denied_writes.load(Ordering::Relaxed) > 0);
     assert!(registered.load(Ordering::Relaxed) > 0);
+    assert!(
+        std::fs::read_to_string(&upload_count)
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            > 0
+    );
     assert_eq!(write_refs.load(Ordering::Relaxed), 1);
     assert_eq!(public_gets.load(Ordering::Relaxed), 0);
+}
+
+// Exercise the real helper binary across process boundaries. This second fixture
+// simulates just the CLI transport, with no sockets, keys or provider SDK.
+struct PushFixture(tempfile::TempDir);
+impl PushFixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let mut tree = repo.treebuilder(None).unwrap();
+        tree.insert("file", repo.blob(b"fixture").unwrap(), 0o100644)
+            .unwrap();
+        let tree = repo.find_tree(tree.write().unwrap()).unwrap();
+        let sig = git2::Signature::now("Fixture", "test@example.invalid").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "fixture", &tree, &[])
+            .unwrap();
+        std::fs::create_dir(dir.path().join(".permahub")).unwrap();
+        std::fs::write(dir.path().join(".permahub/account-local.json"), "{}").unwrap();
+        let bridge = dir.path().join("bridge");
+        std::fs::write(&bridge, r#"#!/usr/bin/env bun
+import {appendFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
+const input = await Bun.stdin.json(), {action, payload:p} = input, fault = process.env.FAULT;
+const op = 'op_123', meta = {operation_id:op,batch_index:0};
+const reply = data => console.log(JSON.stringify(data));
+const saved = () => JSON.parse(readFileSync('intent'));
+const shas = () => saved().objects.map(o=>o.git_sha1);
+const attempted = existsSync('permit');
+const registered = existsSync('registered');
+const committed = existsSync('committed');
+appendFileSync('events', (action || input.operation || 'upload')+'\n');
+if(process.argv[2] === 'storage-upload') {
+  if(fault === 'partial' && existsSync('first')) process.exit(1);
+  writeFileSync('first','');
+  reply({version:1,backend:'irys',network:'irys-devnet',verified:true,id:Buffer.from(input.content_sha256,'hex').toString('base64url'),content_sha256:input.content_sha256});
+} else if(input.operation === 'discover') reply({managed:true,configured:true,bucket_id:'bucket1'});
+else if(input.operation === 'read') reply({refs:committed?{'refs/heads/main':saved().updates[0].new}:{}});
+else if(action === 'status') reply({operation_id:fault==='wrong-status'?'other':op,repo:'repo',bucket_id:'bucket1',state:committed?'committed':'uploading'});
+else if(action === 'admit') {
+  if(fault==='denied') reply({admission_rejected:'FORBIDDEN'});
+  else {
+    if(existsSync('intent') && JSON.stringify(p)!==JSON.stringify(saved())) throw Error('replay changed original intent');
+    writeFileSync('intent',JSON.stringify(p));
+    reply({operation_id:op,state:committed?'committed':attempted?'uploading':'admitted',batches:[{batch_index:0,shas:shas(),state:registered?'registered':attempted?'upload_attempted':'admitted'}]});
+  }
+} else if(action === 'permit') {
+  writeFileSync('permit','');
+  if(fault==='lose-permit') process.exit(1);
+  reply({...meta,batch_index:fault==='wrong-permit'?1:0,state:attempted?'outcome_unknown':'upload_attempted',shas:attempted?[]:shas()});
+} else if(action === 'register') {
+  if(fault==='interrupt') process.exit(1);
+  if(fault==='bad-ack') reply({...meta,state:'registering'});
+  else {
+    writeFileSync('registered',JSON.stringify(p.objects));
+    if(fault==='lose-ack') process.exit(1);
+    reply({...meta,state:'registered'});
+  }
+} else if(action === 'commit' && registered) {
+  writeFileSync('committed','');
+  if(fault==='lose-commit') process.exit(1);
+  reply({operation_id:op,state:'committed',receipt:{operation_id:op,status:'committed_projection_pending',receipts:[]}});
+} else if(action==='abort') reply({operation_id:op,state:'outcome_unknown'});
+else throw Error('unexpected call');
+"#).unwrap();
+        std::fs::set_permissions(&bridge, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Self(dir)
+    }
+    fn invoke(&self, command: &str, fault: &str) -> String {
+        let root = self.0.path();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_git-remote-permahub"))
+            .current_dir(root)
+            .args([
+                "origin",
+                &format!("permahub://ed25519:{}/repo", "c".repeat(64)),
+            ])
+            .env("HOME", root)
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("PERMAHUB_API_URL", "http://127.0.0.1:1")
+            .env("PERMAHUB_CLI_BIN", root.join("bridge"))
+            .env("FAULT", fault)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{command}\n").unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    }
+    fn push(&self, fault: &str) -> String {
+        self.invoke("push HEAD:refs/heads/main", fault)
+    }
+    fn journal(&self) -> std::path::PathBuf {
+        self.0.path().join(".git/permahub-push.json")
+    }
+    fn calls(&self, action: &str) -> usize {
+        std::fs::read_to_string(self.0.path().join("events"))
+            .unwrap()
+            .lines()
+            .filter(|x| *x == action)
+            .count()
+    }
+}
+
+#[test]
+fn saved_mappings_survive_interruption_rejection_and_invalid_ack() {
+    for fault in ["interrupt", "bad-ack", "lose-ack"] {
+        let fixture = PushFixture::new();
+        assert!(fixture.push(fault).starts_with("error "), "{fault}");
+        let pending = std::fs::read(fixture.journal()).unwrap();
+        let journal: Value = serde_json::from_slice(&pending).unwrap();
+        assert_eq!(journal["mappings"].as_object().unwrap().len(), 3);
+        assert!(fixture.push("denied").starts_with("error "));
+        assert_eq!(std::fs::read(fixture.journal()).unwrap(), pending);
+        assert!(fixture
+            .invoke("push HEAD:refs/heads/other", "")
+            .starts_with("error "));
+        assert_eq!(fixture.calls("admit"), 2);
+        assert_eq!(fixture.push(""), "ok refs/heads/main\n\n");
+        assert_eq!(fixture.calls("upload"), 3);
+        assert_eq!(fixture.calls("commit"), 1);
+        let registered: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(fixture.0.path().join("registered")).unwrap())
+                .unwrap();
+        assert_eq!(registered.len(), 3);
+        for mapping in registered {
+            assert_eq!(
+                journal["mappings"][mapping["git_sha1"].as_str().unwrap()],
+                mapping
+            );
+        }
+        assert!(!fixture.journal().exists());
+    }
+}
+
+#[test]
+fn unknown_permit_or_incomplete_mapping_never_reuploads() {
+    for (fault, calls) in [("lose-permit", 0), ("wrong-permit", 0), ("partial", 2)] {
+        let fixture = PushFixture::new();
+        assert!(fixture.push(fault).starts_with("error "));
+        assert!(fixture.push("").starts_with("error "));
+        assert!(fixture.journal().is_file());
+        assert_eq!(fixture.calls("upload"), calls, "{fault}");
+        assert_eq!(fixture.calls("register"), 0);
+        assert_eq!(fixture.calls("commit"), 0);
+    }
+}
+
+#[test]
+fn lost_commit_reply_reconciles_even_if_git_omits_push() {
+    for list_only in [true, false] {
+        let fixture = PushFixture::new();
+        assert!(fixture.push("lose-commit").starts_with("error "));
+        assert!(fixture.journal().is_file());
+        if list_only {
+            fixture.invoke("list for-push", "wrong-status");
+            assert!(fixture.journal().is_file());
+            fixture.invoke("list for-push", "");
+            assert_eq!(fixture.calls("status"), 2);
+        } else {
+            assert_eq!(fixture.push(""), "ok refs/heads/main\n\n");
+        }
+        assert_eq!(fixture.calls("upload"), 3);
+        assert_eq!(fixture.calls("commit"), 1);
+        assert!(!fixture.journal().exists());
+    }
+}
+
+#[test]
+fn concurrent_writer_cannot_overwrite_pending_journal() {
+    let fixture = PushFixture::new();
+    let lock = std::fs::File::create(fixture.journal().with_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(fixture.push("").contains("already in progress"));
+    assert_eq!(fixture.calls("admit"), 0);
+    assert_eq!(fixture.calls("upload"), 0);
+    drop(lock);
+    assert_eq!(fixture.push(""), "ok refs/heads/main\n\n");
 }

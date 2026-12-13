@@ -318,3 +318,111 @@ test('failed discovery preserves account rejection instead of silently returning
     ),
   ).rejects.toMatchObject({ code: 'KEY_REVOKED', status: 401 });
 });
+
+test('Git push admission signs a sorted closure with fresh nonces and rejects malformed intent before transport', async () => {
+  const key = await loginKey();
+  await saveAccountBinding(
+    {
+      api,
+      environment: 'local',
+      account_id: 'acct_member',
+      key_id: `key_${key.public_key}`,
+      public_key: key.public_key,
+    },
+    key,
+  );
+  const objects = Array.from({ length: 1600 }, (_, i) => ({
+    git_sha1: (i + 1).toString(16).padStart(40, '0'),
+    object_type: i === 0 ? 'commit' : 'blob',
+    size: 1,
+    chunked: false,
+  })).sort((a, b) => a.git_sha1.localeCompare(b.git_sha1));
+  const envelopes: Record<string, unknown>[] = [];
+  const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+    const envelope = await verifyV2Envelope(JSON.parse(String(init!.body)), {
+      method: 'POST',
+      path: '/api/v2/bucket/bucket_shared/git/push/admit',
+      action: 'bucket.git.push.admit',
+      environment: 'local',
+    });
+    envelopes.push(envelope);
+    return Response.json({ operation_id: 'gitop_1', expires_at: 1_800_000_000, batches: [], state: 'admitted' });
+  };
+  const input = {
+    operation: 'push',
+    api,
+    owner,
+    repo: 'private-repo',
+    bucket_id: 'bucket_shared',
+    action: 'admit',
+    payload: {
+      repo: 'private-repo',
+      idempotency_key: 'same-push',
+      updates: [{ name: 'refs/heads/main', old: '0'.repeat(40), new: objects[0]!.git_sha1, force: false }],
+      objects,
+    },
+  };
+  await gitAuthRequest(input, { selectedEnvironment: 'local', fetch });
+  await gitAuthRequest(input, { selectedEnvironment: 'local', fetch });
+  expect(envelopes).toHaveLength(2);
+  expect(envelopes[0]!.payload).toEqual(envelopes[1]!.payload);
+  expect(envelopes[0]!.nonce).not.toBe(envelopes[1]!.nonce);
+  expect((envelopes[0]!.payload as Record<string, unknown>).objects).toHaveLength(1600);
+  let requests = 0;
+  await expect(
+    gitAuthRequest(
+      { ...input, payload: { ...input.payload, idempotency_key: 'bad key' } },
+      {
+        selectedEnvironment: 'local',
+        fetch: async () => {
+          requests++;
+          return Response.json({});
+        },
+      },
+    ),
+  ).rejects.toThrow();
+  expect(requests).toBe(0);
+});
+
+test('Git permit propagates outcome_unknown without retrying an upload', async () => {
+  const key = await loginKey();
+  await saveAccountBinding(
+    {
+      api,
+      environment: 'local',
+      account_id: 'acct_member',
+      key_id: `key_${key.public_key}`,
+      public_key: key.public_key,
+    },
+    key,
+  );
+  const result = await gitAuthRequest(
+    {
+      operation: 'push',
+      api,
+      owner,
+      repo: 'private-repo',
+      bucket_id: 'bucket_shared',
+      action: 'permit',
+      payload: { operation_id: 'gitop_unknown', batch_index: 0 },
+    },
+    {
+      selectedEnvironment: 'local',
+      fetch: async (_url, init) => {
+        await verifyV2Envelope(JSON.parse(String(init!.body)), {
+          method: 'POST',
+          path: '/api/v2/bucket/bucket_shared/git/push/permit',
+          action: 'bucket.git.push.permit',
+          environment: 'local',
+        });
+        return Response.json({
+          operation_id: 'gitop_unknown',
+          batch_index: 0,
+          shas: ['a'.repeat(40)],
+          state: 'outcome_unknown',
+        });
+      },
+    },
+  );
+  expect(result).toMatchObject({ state: 'outcome_unknown' });
+});

@@ -1,8 +1,18 @@
-import { NAME_RE, OWNER_RE, type KeyFile } from '@permahub/shared';
-import { environment, opaqueId, type Environment } from '@permahub/shared/contracts/v2';
+import { DIRECT_LIMIT, NAME_RE, OWNER_RE, SHA1_RE, TX_RE, validRef, type KeyFile } from '@permahub/shared';
+import {
+  enumeration,
+  environment,
+  integer,
+  literal,
+  opaqueId,
+  strictObject,
+  text,
+  type Environment,
+  type Parser,
+} from '@permahub/shared/contracts/v2';
 import { loadKey } from './keys';
 import { authApiOrigin, loadAccountBinding, type AccountBinding } from './auth';
-import { controlRequest, type ControlOptions } from './control';
+import { ApiFailure, controlRequest, type ControlOptions } from './control';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -52,14 +62,90 @@ function cloneAlias(value: unknown): { url: string; repo: string } {
   }
   if (!bucket || bucket.length > 128 || bucket === '.' || bucket === '..' || /[\/\\\p{Cc}]/u.test(bucket))
     throw new Error('Invalid Git clone alias bucket');
-  parts[parts.length - 2] = encodeURIComponent(bucket).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  parts[parts.length - 2] = encodeURIComponent(bucket).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
   return { url: `permahub://${parts.join('/')}`, repo: parts.at(-1)! };
+}
+const pushAction = enumeration(['admit', 'permit', 'register', 'commit', 'abort', 'status'] as const);
+function bounded<T>(parse: Parser<T>, min: number, max: number): Parser<T[]> {
+  return (value) => {
+    if (!Array.isArray(value) || value.length < min || value.length > max) throw new Error('Invalid Git push list');
+    return value.map((item) => parse(item));
+  };
+}
+const flag = (value: unknown) => {
+  if (typeof value !== 'boolean') throw new Error('Expected Git push flag');
+  return value;
+};
+const sha = text(SHA1_RE, 40);
+const descriptor = {
+  git_sha1: sha,
+  object_type: enumeration(['blob', 'tree', 'commit', 'tag'] as const),
+  size: integer,
+  chunked: flag,
+};
+const mapping = strictObject({
+  ...descriptor,
+  tx_id: text(TX_RE, 43),
+  backend: literal('irys'),
+  network: literal('irys-devnet'),
+});
+const update = strictObject({
+  name: (value: unknown) => {
+    if (typeof value !== 'string' || !validRef(value) || !/^refs\/(heads|tags)\//.test(value))
+      throw new Error('Invalid Git ref');
+    return value;
+  },
+  old: sha,
+  new: sha,
+  force: flag,
+});
+const operation = { operation_id: opaqueId };
+const batch = {
+  ...operation,
+  batch_index: (value: unknown) => {
+    const index = integer(value);
+    if (index >= 100) throw new Error('Invalid Git batch');
+    return index;
+  },
+};
+function pushPayload(action: ReturnType<typeof pushAction>, input: unknown, repo: unknown): Record<string, unknown> {
+  if (action === 'commit' || action === 'abort' || action === 'status') return strictObject(operation)(input);
+  if (action === 'permit') return strictObject(batch)(input);
+  const payload =
+    action === 'register'
+      ? strictObject({ ...batch, objects: bounded(mapping, 1, 16) })(input)
+      : strictObject({
+          repo: text(NAME_RE, 63),
+          idempotency_key: opaqueId,
+          updates: bounded(update, 1, 128),
+          objects: bounded(strictObject(descriptor), 0, 1600),
+        })(input);
+  const hashes = new Set(payload.objects.map((object) => object.git_sha1));
+  if (
+    hashes.size !== payload.objects.length ||
+    payload.objects.some((object) => object.size > 64 * 1024 * 1024 || object.chunked !== object.size > DIRECT_LIMIT)
+  )
+    throw new Error('Invalid Git push objects');
+  if (
+    'updates' in payload &&
+    (payload.repo !== repo ||
+      new Set(payload.updates.map((u) => u.name)).size !== payload.updates.length ||
+      payload.updates.some((u) => u.new !== '0'.repeat(40) && !hashes.has(u.new)))
+  )
+    throw new Error('Invalid Git push intent');
+  return payload;
 }
 /** Narrow bridge for the Rust helper: canonical signing and encrypted keys stay here.
  * No caller-supplied path or account/key identity can cross this boundary.
  */
 export async function gitAuthRequest(input: Record<string, unknown>, options: GitAuthOptions = {}): Promise<unknown> {
-  if (typeof input.api !== 'string' || !['discover', 'resolve', 'read', 'write'].includes(String(input.operation)))
+  if (
+    typeof input.api !== 'string' ||
+    !['discover', 'resolve', 'read', 'write', 'push'].includes(String(input.operation))
+  )
     throw new Error('Invalid authenticated Git request');
   const alias = input.operation === 'resolve' ? cloneAlias(input.url) : undefined;
   if (alias) {
@@ -164,6 +250,40 @@ export async function gitAuthRequest(input: Record<string, unknown>, options: Gi
       'bucket.git.read',
       { repo: input.repo, kind: input.kind, ...(input.kind === 'object' ? { sha: input.sha } : {}) },
     );
+  }
+  if (input.operation === 'push') {
+    if (
+      Object.keys(input).some(
+        (k) => !['operation', 'api', 'owner', 'repo', 'bucket_id', 'action', 'payload'].includes(k),
+      )
+    )
+      throw new Error('Unexpected Git push field');
+    const action = pushAction(input.action);
+    const path = `/api/v2/bucket/${opaqueId(input.bucket_id)}/git/push/${action}`;
+    try {
+      return await controlRequest(
+        control,
+        path,
+        `bucket.git.push.${action}`,
+        pushPayload(action, input.payload, input.repo),
+      );
+    } catch (error) {
+      if (
+        action === 'admit' &&
+        error instanceof ApiFailure &&
+        [
+          'FORBIDDEN',
+          'UNAUTHENTICATED',
+          'KEY_REVOKED',
+          'RESOURCE_NOT_FOUND',
+          'INVALID_ARGUMENT',
+          'NETWORK_DISABLED',
+          'ENTITLEMENT_DISABLED',
+        ].includes(error.code)
+      )
+        return { admission_rejected: error.code };
+      throw error;
+    }
   }
   if (
     Object.keys(input).some(

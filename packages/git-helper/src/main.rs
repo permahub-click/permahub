@@ -292,6 +292,19 @@ struct Mapping {
     backend: String,
     network: String,
 }
+#[derive(Serialize, Deserialize, Default)]
+struct PushJournal {
+    intent_sha256: String,
+    #[serde(default)]
+    remote_sha256: Option<String>,
+    #[serde(default)]
+    old_refs: Vec<String>,
+    idempotency_key: String,
+    #[serde(default)]
+    operation_id: Option<String>,
+    #[serde(default)]
+    mappings: BTreeMap<String, Mapping>,
+}
 #[derive(Serialize, Deserialize)]
 struct ChunkEntry {
     tx_id: String,
@@ -491,7 +504,7 @@ impl Api {
                         return self.resolved_alias(alias, &result, true);
                     }
                 }
-                let result = self.request(&format!("/api/v1/git/resolve/{}", alias.path), None)?;
+                let result = self.request(&format!("/api/v1/git/resolve/{}", alias.path))?;
                 self.resolved_alias(alias, &result, false)
             }
         }
@@ -550,14 +563,20 @@ impl Api {
         if let Some(bucket) = &self.managed_bucket {
             return self.auth_request(remote, "read", json!({"bucket_id":bucket,"kind":"refs"}));
         }
-        self.request(&remote.target(), None)
+        self.request(&remote.target())
     }
-    fn request(&self, path: &str, body: Option<&Value>) -> Result<Value> {
+    fn managed_push(&self, remote: &Remote, action: &str, payload: Value) -> Result<Value> {
+        let bucket = self.managed_bucket.as_deref().context(
+            "Git push requires a managed repository with signed admission; unmanaged legacy pushes are disabled",
+        )?;
+        cli_helper(
+            "git-auth",
+            &json!({"operation":"push","api":self.base,"owner":remote.owner,"repo":remote.repo,"bucket_id":bucket,"action":action,"payload":payload}),
+        )
+    }
+    fn request(&self, path: &str) -> Result<Value> {
         let url = format!("{}{path}", self.base);
-        let response = match body {
-            Some(body) => self.client.post(url).json(body).send()?,
-            None => self.client.get(url).send()?,
-        };
+        let response = self.client.get(url).send()?;
         let status = response.status();
         let data = response.bytes()?;
         ensure!(
@@ -566,25 +585,6 @@ impl Api {
             String::from_utf8_lossy(&data)
         );
         Ok(serde_json::from_slice(&data)?)
-    }
-    fn mutate(&self, remote: &Remote, action: &str, path: &str, payload: Value) -> Result<Value> {
-        if self.managed_bucket.is_some() {
-            let action = match action {
-                "refs" => "refs/update",
-                "objects.register" => "objects.register",
-                _ => bail!("Unsupported managed Git write"),
-            };
-            return self.auth_request(remote, "write", json!({"action":action,"payload":payload,"idempotency_key":uuid::Uuid::new_v4().to_string()}));
-        }
-        let signed = cli_helper(
-            "git-sign",
-            &json!({"action":action,"target":path,"payload":payload}),
-        )?;
-        ensure!(
-            signed["action"] == action && signed["target"] == path && signed["payload"] == payload,
-            "Native signer returned a different intent"
-        );
-        self.request(path, Some(&signed))
     }
     fn upload(&self, data: &[u8], tags: &BTreeMap<String, String>) -> Result<String> {
         ensure!(
@@ -769,15 +769,113 @@ fn fetch_objects(api: &Api, remote: &Remote, repo: &Repository, roots: &[Oid]) -
     }
     Ok(())
 }
-fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
-    let repo = Repository::open_from_env()?;
-    if api.managed_bucket.is_none() {
-        let identity = cli_helper("git-identity", &json!({}))?;
-        ensure!(
-            identity["owner"].as_str() == Some(remote.owner.as_str()),
-            "Signing key does not own this repository"
-        );
+fn push_journal_path(repo: &Repository) -> std::path::PathBuf {
+    repo.path().join("permahub-push.json")
+}
+fn read_push_journal(repo: &Repository) -> Result<Option<PushJournal>> {
+    let path = push_journal_path(repo);
+    let metadata = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    ensure!(
+        !metadata.file_type().is_symlink() && metadata.is_file(),
+        "Git push journal must be a regular file"
+    );
+    Ok(Some(serde_json::from_slice(&std::fs::read(path)?)?))
+}
+fn write_push_journal(repo: &Repository, journal: &PushJournal) -> Result<()> {
+    let path = push_journal_path(repo);
+    let bytes = serde_json::to_vec(journal)?;
+    let temporary = path.with_file_name(format!("permahub-push-{}.tmp", uuid::Uuid::new_v4()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
+    let mut file = options.open(&temporary)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    std::fs::rename(temporary, path)?;
+    #[cfg(unix)]
+    std::fs::File::open(repo.path())?.sync_all()?;
+    Ok(())
+}
+fn clear_push_journal(repo: &Repository) -> Result<()> {
+    let path = push_journal_path(repo);
+    let metadata = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    ensure!(
+        !metadata.file_type().is_symlink() && metadata.is_file(),
+        "Git push journal must be a regular file"
+    );
+    std::fs::remove_file(path)?;
+    #[cfg(unix)]
+    std::fs::File::open(repo.path())?.sync_all()?;
+    Ok(())
+}
+// Lock a stable inode: each checkpoint replaces the journal itself. A dead
+// helper releases the OS lock, even if it could not run a cleanup handler.
+fn lock_push(repo: &Repository) -> Result<std::fs::File> {
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(push_journal_path(repo).with_extension("lock"))?;
+    lock.try_lock()
+        .context("Git push already in progress or file locking unavailable")?;
+    Ok(lock)
+}
+fn remote_hash(api: &Api, remote: &Remote) -> Result<String> {
+    let identity = json!([api.base, api.managed_bucket, remote.owner, remote.repo]);
+    Ok(hex::encode(Sha256::digest(serde_jcs::to_vec(&identity)?)))
+}
+// Git may omit `push` completely after a lost commit reply. Ref equality
+// alone is insufficient: another operation could have advanced the ref.
+fn reconcile_list(api: &Api, remote: &Remote) -> Result<()> {
+    let repo = Repository::open_from_env()?;
+    if !push_journal_path(&repo).try_exists()? {
+        return Ok(());
+    }
+    let _guard = lock_push(&repo)?;
+    let Some(pending) = read_push_journal(&repo)? else {
+        return Ok(());
+    };
+    let Some(id) = pending.operation_id else {
+        return Ok(());
+    };
+    if pending.remote_sha256 != Some(remote_hash(api, remote)?) {
+        return Ok(());
+    }
+    let status = api.managed_push(remote, "status", json!({"operation_id":id}))?;
+    ensure!(
+        status["operation_id"] == id
+            && status["repo"] == remote.repo
+            && status["bucket_id"].as_str() == api.managed_bucket.as_deref(),
+        "Unexpected Git push status identity"
+    );
+    if matches!(
+        status["state"].as_str(),
+        Some("committed" | "failed" | "expired")
+    ) {
+        clear_push_journal(&repo)?;
+    }
+    Ok(())
+}
+fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
+    ensure!(
+        api.managed_bucket.is_some(),
+        "Git push requires a managed repository with signed admission; unmanaged legacy pushes are disabled"
+    );
+    let repo = Repository::open_from_env()?;
+    let _guard = lock_push(&repo)?;
     let snapshot = api.refs(remote)?;
     let refs = snapshot["refs"]
         .as_object()
@@ -807,48 +905,227 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
         updates.push(json!({"name":dst,"old":refs.get(dst).and_then(Value::as_str).unwrap_or(ZERO),"new":new,"force":force}));
     }
     let objects = closure(&repo, &roots)?;
-    let mut existing = HashSet::new();
-    if api.managed_bucket.is_none() {
-        for batch in objects.chunks(256) {
-            let response = api.request(
-                "/api/v1/bucket/objects/lookup",
-                Some(&json!({"shas":batch.iter().map(ToString::to_string).collect::<Vec<_>>()})),
-            )?;
-            if let Some(map) = response["objects"].as_object() {
-                existing.extend(map.keys().cloned());
+    ensure!(
+        objects.len() <= 1600,
+        "Git push exceeds the 1,600-object admission limit"
+    );
+    let odb = repo.odb()?;
+    let mut descriptors = Vec::with_capacity(objects.len());
+    for sha in &objects {
+        let object = odb.read(*sha)?;
+        descriptors.push(json!({"git_sha1":sha.to_string(),"object_type":object.kind().str(),"size":object.data().len(),"chunked":object.data().len() > DIRECT}));
+    }
+    descriptors.sort_by(|a, b| a["git_sha1"].as_str().cmp(&b["git_sha1"].as_str()));
+    let pending = read_push_journal(&repo)?;
+    let remote_sha256 = remote_hash(api, remote)?;
+    if let Some(prior) = &pending {
+        if let Some(identity) = &prior.remote_sha256 {
+            ensure!(
+                identity == &remote_sha256 && prior.old_refs.len() == updates.len(),
+                "A different Git push is pending recovery in this repository"
+            );
+            // Reconstruct the *original* CAS, even after a lost commit reply.
+            // The intent digest below still binds the destination, new SHA,
+            // force flag, old SHA, repository and complete ordered closure.
+            for (update, old) in updates.iter_mut().zip(&prior.old_refs) {
+                update["old"] = json!(old);
             }
         }
     }
-    let missing: Vec<_> = objects
-        .into_iter()
-        .filter(|sha| !existing.contains(&sha.to_string()))
-        .collect();
-    if !missing.is_empty() {
-        let odb = repo.odb()?;
-        let mut batch = Vec::new();
-        for (i, sha) in missing.iter().enumerate() {
-            eprintln!("Uploading Git object {}/{}: {sha}", i + 1, missing.len());
-            let object = odb.read(*sha)?;
-            batch.push(api.upload_object(*sha, object.kind(), object.data())?);
-            if batch.len() == 16 || i + 1 == missing.len() {
-                api.mutate(
-                    remote,
-                    "objects.register",
-                    "/api/v1/bucket/objects/register",
-                    json!({"objects":batch}),
-                )?;
-                batch.clear();
+    let intent = json!({"bucket_id":api.managed_bucket,"repo":remote.repo,"owner":remote.owner,"updates":updates,"objects":descriptors});
+    let intent_sha256 = hex::encode(Sha256::digest(serde_jcs::to_vec(&intent)?));
+    let fresh = pending.is_none();
+    let mut journal = pending.unwrap_or_else(|| PushJournal {
+        intent_sha256: intent_sha256.clone(),
+        idempotency_key: uuid::Uuid::new_v4().to_string(),
+        ..Default::default()
+    });
+    ensure!(
+        journal.intent_sha256 == intent_sha256,
+        "A different Git push is pending recovery in this repository"
+    );
+    if journal.remote_sha256.is_none() {
+        journal.remote_sha256 = Some(remote_sha256);
+        journal.old_refs = updates
+            .iter()
+            .map(|u| u["old"].as_str().unwrap().to_owned())
+            .collect();
+        write_push_journal(&repo, &journal)?;
+    }
+    let admitted = api.managed_push(
+        remote,
+        "admit",
+        json!({"idempotency_key":journal.idempotency_key,"repo":remote.repo,"updates":updates,"objects":descriptors}),
+    )?;
+    if let Some(code) = admitted["admission_rejected"].as_str() {
+        // Permission loss on replay says nothing about the original effect.
+        if fresh {
+            clear_push_journal(&repo)?;
+        }
+        bail!("Git push admission rejected: {code}");
+    }
+    let operation_id = admitted["operation_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("Admission returned no operation ID")?
+        .to_owned();
+    if let Some(prior) = &journal.operation_id {
+        ensure!(
+            prior == &operation_id,
+            "Admission replay returned a different operation ID"
+        );
+    }
+    match admitted["state"].as_str() {
+        Some("expired" | "failed") => {
+            clear_push_journal(&repo)?;
+            bail!("Prior Git push is closed. Retry explicitly to create a new operation");
+        }
+        Some("committed") if journal.operation_id.is_some() => return clear_push_journal(&repo),
+        Some("admitted" | "uploading" | "registering" | "committing") => {}
+        _ => bail!("Unexpected Git push admission state"),
+    }
+    journal.operation_id = Some(operation_id.clone());
+    write_push_journal(&repo, &journal)?;
+    let local_hashes: HashSet<String> = objects.iter().map(ToString::to_string).collect();
+    let batches = admitted["batches"]
+        .as_array()
+        .context("Admission returned no batches")?;
+    ensure!(batches.len() <= 100, "Admission returned too many batches");
+    let mut admitted_hashes = HashSet::new();
+    for (batch_index, batch) in batches.iter().enumerate() {
+        ensure!(
+            batch["batch_index"].as_u64() == Some(batch_index as u64),
+            "Admission batch order is invalid"
+        );
+        let hashes = batch["shas"]
+            .as_array()
+            .context("Admission batch has no hashes")?;
+        ensure!(
+            !hashes.is_empty() && hashes.len() <= 16,
+            "Admission batch exceeds the object limit"
+        );
+        for hash in hashes {
+            let hash = hash.as_str().context("Invalid admitted object hash")?;
+            ensure!(
+                local_hashes.contains(hash) && admitted_hashes.insert(hash.to_string()),
+                "Admission returned an unadvertised or duplicate object"
+            );
+        }
+        ensure!(
+            matches!(
+                batch["state"].as_str(),
+                Some("admitted" | "upload_attempted" | "registering" | "registered")
+            ),
+            "Unexpected Git batch state"
+        );
+    }
+    for (batch_index, batch) in batches.iter().enumerate() {
+        let hashes = batch["shas"].as_array().unwrap();
+        if batch["state"] == "registered" {
+            continue;
+        }
+        let permit = api.managed_push(
+            remote,
+            "permit",
+            json!({"operation_id":operation_id,"batch_index":batch_index}),
+        )?;
+        ensure!(
+            permit["operation_id"] == operation_id && permit["batch_index"] == batch_index,
+            "Upload permit does not match the requested operation and batch"
+        );
+        let permit_state = permit["state"]
+            .as_str()
+            .context("Permit returned no state")?;
+        if permit_state == "registered" {
+            continue;
+        }
+        let mappings_recovered = hashes
+            .iter()
+            .all(|hash| journal.mappings.contains_key(hash.as_str().unwrap_or("")));
+        if permit_state == "outcome_unknown" && !mappings_recovered {
+            bail!("Git upload outcome is unknown for batch {batch_index}; no objects were re-uploaded");
+        }
+        ensure!(
+            permit_state == "upload_attempted"
+                || (permit_state == "outcome_unknown" && mappings_recovered),
+            "Unexpected Git upload permit state: {permit_state}"
+        );
+        if permit_state == "upload_attempted" {
+            ensure!(
+                permit["shas"].as_array() == Some(hashes),
+                "Upload permit hash set differs from admission"
+            );
+        }
+        let mut mappings = Vec::with_capacity(hashes.len());
+        if mappings_recovered {
+            mappings.extend(hashes.iter().map(|hash| {
+                journal
+                    .mappings
+                    .get(hash.as_str().unwrap())
+                    .unwrap()
+                    .clone()
+            }));
+        } else {
+            ensure!(
+                hashes
+                    .iter()
+                    .all(|hash| !journal.mappings.contains_key(hash.as_str().unwrap_or(""))),
+                "Partial local upload journal cannot be safely replayed"
+            );
+            let result = (|| -> Result<()> {
+                for (offset, hash) in hashes.iter().enumerate() {
+                    let sha =
+                        Oid::from_str(hash.as_str().context("Invalid admitted object hash")?)?;
+                    let object = odb.read(sha)?;
+                    eprintln!(
+                        "Uploading Git object batch {}/{} item {}/{}: {sha}",
+                        batch_index + 1,
+                        batches.len(),
+                        offset + 1,
+                        hashes.len()
+                    );
+                    let mapping = api.upload_object(sha, object.kind(), object.data())?;
+                    journal
+                        .mappings
+                        .insert(hash.as_str().unwrap().to_string(), mapping.clone());
+                    write_push_journal(&repo, &journal)?;
+                    mappings.push(mapping);
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                let _ = api.managed_push(remote, "abort", json!({"operation_id":operation_id}));
+                return Err(error);
             }
         }
-    }
-    let head = repo.head().ok().and_then(|h| h.name().map(str::to_string));
-    let mut payload = json!({"updates":updates});
-    if let Some(head) = head {
-        if head.starts_with("refs/heads/") {
-            payload["head"] = json!(head);
+        let registered = api.managed_push(
+            remote,
+            "register",
+            json!({"operation_id":operation_id,"batch_index":batch_index,"objects":mappings}),
+        )?;
+        ensure!(
+            registered["operation_id"] == operation_id
+                && registered["batch_index"] == batch_index
+                && registered["state"] == "registered",
+            "No matching Git batch registration receipt"
+        );
+        for hash in hashes {
+            journal.mappings.remove(hash.as_str().unwrap());
         }
+        write_push_journal(&repo, &journal)?;
     }
-    api.mutate(remote, "refs", &remote.target(), payload)?;
+    let receipt = api.managed_push(remote, "commit", json!({"operation_id":operation_id}))?;
+    ensure!(
+        receipt["state"] == "committed"
+            && receipt["operation_id"] == operation_id
+            && receipt["receipt"]["operation_id"] == operation_id
+            && matches!(
+                receipt["receipt"]["status"].as_str(),
+                Some("committed" | "committed_projection_pending")
+            ),
+        "Git push has no committed receipt"
+    );
+    clear_push_journal(&repo)?;
     Ok(())
 }
 fn read_batch(input: &mut impl BufRead, first: String, prefix: &str) -> Result<Vec<String>> {
@@ -902,6 +1179,11 @@ fn run() -> Result<()> {
                     remote = Some(api.resolve(&address)?);
                 }
                 let remote = remote.as_ref().unwrap();
+                if line == "list for-push" && api.managed_bucket.is_some() {
+                    if let Err(err) = reconcile_list(&api, remote) {
+                        eprintln!("Pending Git push not reconciled: {err}");
+                    }
+                }
                 let snapshot = api.refs(remote)?;
                 let refs = snapshot["refs"]
                     .as_object()
