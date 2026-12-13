@@ -175,6 +175,8 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
   };
   const active = () => resources.find((row) => row.id === picker.value);
   function buttons(): void {
+    // Initial draft hydration can replace every field, including typed references.
+    if (kind === 'appforge') find<HTMLFieldSetElement>('[data-draft-fields]').disabled = pending || !draftReady;
     root.querySelectorAll<HTMLButtonElement>('button[type="submit"]').forEach((button) => {
       const command = button.closest('form')?.dataset.productCommand;
       button.disabled =

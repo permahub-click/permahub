@@ -287,9 +287,23 @@ test('AppForge drafts and immutable releases work in Free; backup reports a real
   await project(page, 'appforge');
   await page.locator('.sidebar [data-route=appforge]').click();
   const forge = page.locator('[data-product=appforge]');
-  await resource(forge, 'Research viewer');
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/api/v2/appforge/drafts/query', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const create = forge.locator('[data-product-command=create]');
+  await create.locator('[name=name]').fill('Research viewer');
+  await create.locator('button').click();
+  await expect(forge.locator('[data-resource-select] option')).toHaveCount(1);
   await forge.getByText('Edit versioned metadata and artifact references', { exact: true }).click();
   const draft = forge.locator('[data-product-command=draft]');
+  await expect(draft.locator('[name=description]')).toBeDisabled();
+  resume();
+  await expect(draft.locator('[name=description]')).toBeEnabled();
   await draft.locator('[name=name]').fill('Research viewer');
   await draft.locator('[name=description]').fill('<img src=x onerror=alert(1)>');
   await expect(draft.locator('[name=expected_version]')).toHaveValue('0');
