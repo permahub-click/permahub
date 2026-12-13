@@ -20,7 +20,7 @@ import { createRuntimeStorageRenewalPort } from './modules/products/renewal-port
 import { ContractError } from '@permahub/shared/contracts/v2';
 import { ControlError } from './modules/control-plane/commands';
 import { resolvePublicGitAlias } from './modules/control-plane/handles';
-import { recordTrustedWorkloadObservation } from './modules/products/reconciliation';
+import { backlog, observePage, reportScheduled } from './modules/control-plane/scheduler';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
 import { consumeEgress } from './modules/products/quota';
 import { buildsRouter } from './modules/builds';
@@ -292,46 +292,42 @@ app.notFound(c => c.json({ error: 'Not found' }, 404));
 export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    if (!env.CONTROL_DB) return;
+    if (!env.CONTROL_DB) {
+      ctx.waitUntil(reportScheduled('control-db', async () => ({ skipped: true })));
+      return;
+    }
     const db = env.CONTROL_DB.withSession('first-primary');
     const consumers: ConsumerEnv = {
       ...env,
       STORAGE_RENEWAL: env.STORAGE_RENEWAL ?? createRuntimeStorageRenewalPort(db, env),
     };
-    const run = (name: string, task: Promise<unknown>) => task.catch((error) => console.error('Scheduled consumer failed:', name, error));
     ctx.waitUntil(Promise.all([
-      run('git-push-expiry', expireGitPushes(db)),
-      run('account-auth-cleanup', cleanupAccountAuth(db)),
-      run('outbox', dispatchOutboxEvents(db, consumers, { limit: 25 })),
-                              run('builds', dispatchPendingBuilds(db, consumers, { limit: 10 })),
-                              run('expiry', pollExpiredWorkloads(db, consumers, { limit: 25 })),
-                              run('renewals', scheduleRenewals(db, consumers, { limit: 10 })),
-                              run('cleanup', cleanupOrphanResources(db, consumers, { limit: 25 })),
-                              run('akash-observe', (async () => {
-                                if (!env.AKASH_OBSERVATION_ADAPTER) return;
-                                const running = await db
-                                .prepare("SELECT id, account_id FROM product_workloads WHERE desired_state='running' AND network='akash-sandbox' ORDER BY id LIMIT 25")
-                                .all<{ id: string; account_id: string }>();
-                                for (const w of running.results) {
-                                  try {
-                                    await recordTrustedWorkloadObservation(db, w.account_id, w.id, env.AKASH_OBSERVATION_ADAPTER);
-                                  } catch (error) {
-                                    console.error('Akash observation poll failed:', w.id, error);
-                                  }
-                                }
-                              })()),
-                              run('credential-cleanup', (async () => {
-                                if (!env.WORKLOAD_CREDENTIALS) return;
-                                const stopped = await db.prepare("SELECT id,account_id,desired_generation FROM product_workloads w WHERE desired_state='stopped' AND network='akash-sandbox' AND NOT EXISTS(SELECT 1 FROM workload_credential_cleanup c WHERE c.workload_id=w.id AND c.generation=w.desired_generation) ORDER BY id LIMIT 25").all<{id:string;account_id:string;desired_generation:number}>();
-                                for (const w of stopped.results) {
-                                  try {
-                                    await env.WORKLOAD_CREDENTIALS.revoke({accountId:w.account_id,workloadId:w.id,generation:w.desired_generation});
-                                    await db.prepare('INSERT INTO workload_credential_cleanup VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(w.id,w.desired_generation,Math.floor(Date.now()/1000)).run();
-                                  } catch {
-                                    // No success marker: retry this scoped revocation on the next poll.
-                                  }
-                                }
-                              })()),
+      reportScheduled('backlog', () => backlog(db)),
+      reportScheduled('git-push-expiry', () => expireGitPushes(db)),
+      reportScheduled('account-auth-cleanup', () => cleanupAccountAuth(db)),
+      reportScheduled('outbox', () => dispatchOutboxEvents(db, consumers, { limit: 25 })),
+      reportScheduled('builds', () => dispatchPendingBuilds(db, consumers, { limit: 10 })),
+      reportScheduled('expiry', () => pollExpiredWorkloads(db, consumers, { limit: 25 })),
+      reportScheduled('renewals', () => scheduleRenewals(db, consumers, { limit: 10 })),
+      reportScheduled('cleanup', () => cleanupOrphanResources(db, consumers, { limit: 25 })),
+      reportScheduled('akash-observe', () => observePage(db, env.AKASH_OBSERVATION_ADAPTER)),
+      reportScheduled('credential-cleanup', async () => {
+        if (!env.WORKLOAD_CREDENTIALS) return { skipped: true };
+        const result = { scanned: 0, completed: 0, failed: 0 };
+        const stopped = await db.prepare("SELECT id,account_id,desired_generation FROM product_workloads w WHERE desired_state='stopped' AND network='akash-sandbox' AND NOT EXISTS(SELECT 1 FROM workload_credential_cleanup c WHERE c.workload_id=w.id AND c.generation=w.desired_generation) ORDER BY id LIMIT 25").all<{id:string;account_id:string;desired_generation:number}>();
+        for (const w of stopped.results) {
+          result.scanned++;
+          try {
+            await env.WORKLOAD_CREDENTIALS.revoke({accountId:w.account_id,workloadId:w.id,generation:w.desired_generation});
+            await db.prepare('INSERT INTO workload_credential_cleanup VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(w.id,w.desired_generation,Math.floor(Date.now()/1000)).run();
+            result.completed++;
+          } catch {
+            result.failed++;
+            // No success marker: retry this scoped revocation on the next poll.
+          }
+        }
+        return result;
+      }),
     ]));
   },
 };

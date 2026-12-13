@@ -1,3 +1,4 @@
+import { observePage, backlog } from '../src/modules/control-plane/scheduler';
 import { env, fetchMock, createExecutionContext, waitOnExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { describe,it,expect,vi } from 'vitest';
@@ -726,4 +727,34 @@ describe('trusted observation persistence and expiry safety',()=>{
   }});
   const report=await expireProductWorkloads(racing,{now:f.expiry});expect(report).toMatchObject({stopped:0,raced:1});expect((await db.prepare('SELECT desired_generation,desired_state,version FROM product_workloads').first())).toMatchObject({desired_generation:2,desired_state:'running',version:2});expect((await db.prepare("SELECT count(*) AS n FROM commands WHERE type='workloads.expire'").first<{n:number}>())!.n).toBe(0);expect(await count('reservations')).toBe(4);
  });
+});
+
+it('rotates through failed observation pages for three days and preserves every successful receipt', async () => {
+  const f = await runningFixture();
+  const now = Math.floor(Date.now()/1000);
+  await db.prepare('UPDATE product_workloads SET expires_at=? WHERE id=?').bind(now+4*86400,f.workload).run();
+  await db.prepare(`WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<51)
+    INSERT INTO product_workloads(id,account_id,service_id,desired_release_id,desired_state,desired_generation,network,chain_id,expires_at,version,created_at)
+    SELECT printf('fixture_%03d',n),account_id,service_id,desired_release_id,'running',1,network,chain_id,
+    CASE WHEN n=51 THEN ? ELSE expires_at END,1,created_at FROM product_workloads,ids WHERE id=?`).bind(now,f.workload).run();
+  const before = await count('outbox');
+  for (let day=0;day<3;day++) {
+    const time = now + day*86400;
+    const seen:string[]=[];
+    const fixture = observationPort({observed_at:time});
+    const port: TrustedObservationPort = {...fixture, observe: async target => {
+      seen.push(target.workloadId);
+      if (target.workloadId!==f.workload) throw new Error('offline');
+      return fixture.observe(target);
+    }};
+    for (const scanned of [25,25,1]) {
+      expect(await observePage(db.withSession('first-primary'),port,time)).toMatchObject({scanned,cursor_conflicts:0});
+    }
+    expect(seen).toHaveLength(51);
+    expect(new Set(seen).size).toBe(51);
+    expect(seen).not.toContain('fixture_051');
+    expect(await count('product_observation_evidence')).toBe(day+1);
+    expect(await count('outbox')).toBe(before+day+1);
+  }
+  expect(await backlog(db.withSession('first-primary'))).toMatchObject({observation_due:51});
 });
