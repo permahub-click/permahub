@@ -102,6 +102,8 @@ const cursors: Record<string, string | null> = {};
 const listReads = new Map<string, AbortController>();
 let pending = false;
 let workspaceHandleOwner = false;
+// Project changes invalidate project reads, but the owner check belongs to the workspace.
+let handleRead = new AbortController();
 const commands = new Map<string, { fingerprint: string; key: string }>();
 let operationRead = new AbortController();
 select('account-environment').value = environment(import.meta.env.PUBLIC_PERMAHUB_ENV || 'sandbox');
@@ -163,7 +165,7 @@ function renderHandles(): void {
   node('account-handle-feedback').textContent = '';
   node('workspace-handle-feedback').textContent = '';
 }
-async function loadWorkspaceHandlePermission(workspace: Row, turn: number): Promise<void> {
+async function loadWorkspaceHandlePermission(workspace: Row, signal: AbortSignal): Promise<void> {
   const caller = client;
   if (!caller) return;
   try {
@@ -174,9 +176,9 @@ async function loadWorkspaceHandlePermission(workspace: Row, turn: number): Prom
         scope: 'workspace',
         resource_id: workspace.id,
       },
-      scopeRead.signal,
+      signal,
     );
-    if (caller !== client || turn !== generation || select('workspace-select').value !== workspace.id) return;
+    if (caller !== client || signal.aborted || select('workspace-select').value !== workspace.id) return;
     workspaceHandleOwner =
       record(permission) && permission.role === 'owner' && typeof workspace.handle_version === 'number';
     node('workspace-handle-form').hidden = !workspaceHandleOwner;
@@ -184,7 +186,7 @@ async function loadWorkspaceHandlePermission(workspace: Row, turn: number): Prom
       `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. ${workspaceHandleOwner ? 'You can change this handle as the workspace owner.' : 'Only the workspace owner can change this handle.'}`;
     updateButtons();
   } catch (error) {
-    if (caller === client && turn === generation && !scopeRead.signal.aborted)
+    if (caller === client && !signal.aborted && select('workspace-select').value === workspace.id)
       node('workspace-handle-state').textContent =
         `Current workspace handle: ${workspace.handle ?? 'Unavailable'}. Owner permission could not be checked. Refresh workspace to retry. ${errorText(error)}`;
   }
@@ -263,6 +265,7 @@ export async function selectWorkspaceContext(workspaceId: string, projectId: str
   return selectWorkspaceProject(projectId);
 }
 function disconnect(): void {
+  handleRead.abort();
   client?.dispose();
   claimingClient?.dispose();
   claimingClient = null;
@@ -416,8 +419,10 @@ async function loadProjects(preferred?: string): Promise<void> {
   const workspace = workspaces.find((row) => row.id === select('workspace-select').value),
     turn = generation;
   node('workspace-context').textContent = workspace ? String(workspace.name) : 'No workspace selected';
+  handleRead.abort();
+  handleRead = new AbortController();
   renderHandles();
-  if (workspace) void loadWorkspaceHandlePermission(workspace, turn);
+  if (workspace) void loadWorkspaceHandlePermission(workspace, handleRead.signal);
   if (!workspace) {
     node('workspace-projects').replaceChildren(el('p', 'Create a workspace to organize your projects.'));
     return;

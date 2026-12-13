@@ -89,6 +89,20 @@ test('[local Worker] workspace clone URL preserves encoded names, supports repea
   page.on('pageerror', (error) => errors.push(error.message));
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await claim(page);
+  // Hold the workspace read across the newly created project's selection.
+  let release!: () => void;
+  let delayed = false;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v2/access/query', async (route) => {
+    const request = route.request();
+    if (request.method() === 'POST' && request.postDataJSON().payload.scope === 'workspace') {
+      delayed = true;
+      await gate;
+    }
+    await route.continue();
+  });
   const originalHandle = await page.locator('#workspace-handle').inputValue();
   expect(originalHandle).toMatch(/^w-[0-9a-f]{32}$/);
   const slug = `clone-${randomBytes(4).toString('hex')}`;
@@ -99,6 +113,9 @@ test('[local Worker] workspace clone URL preserves encoded names, supports repea
   const bucket = await command(page, '/api/v2/bucket', () => page.locator('#guided-create-submit').click());
   const root = page.locator('[data-product=bucket]');
   await expect(root.locator('[data-resource-select]')).toHaveValue(bucket.resource_id);
+  await expect.poll(() => delayed).toBe(true);
+  release();
+  await expect(page.locator('#workspace-handle-state')).toContainText('You can change this handle');
   const form = root.locator('[data-product-command=repository]');
   await form.locator('..').locator('summary').click();
   await form.locator('[name=name]').fill('source');
