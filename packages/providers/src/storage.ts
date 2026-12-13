@@ -56,6 +56,8 @@ export interface NativeSdk {
   url: URL;
   token: string;
   createTransaction(data: Buffer, opts: { tags: { name: string; value: string }[] }): NativeTransaction;
+  /** Restore exact previously signed bytes; never create a new transaction on retry. */
+  transaction?: { fromRaw(raw: Uint8Array): NativeTransaction };
   getBalance(): Promise<{ toFixed(): string }>;
   verifyReceipt(receipt: NativeReceipt): Promise<boolean>;
 }
@@ -116,6 +118,47 @@ function receipt(value: unknown): NativeReceipt {
     version: r.version,
   };
 }
+export function validateNativeSdk(sdk: NativeSdk): void {
+  if (
+    sdk.url.origin !== DEVNET_BUNDLER ||
+    sdk.url.pathname !== '/' ||
+    sdk.url.search ||
+    sdk.url.hash ||
+    sdk.url.username ||
+    sdk.url.password ||
+    sdk.token !== 'solana'
+  )
+    throw new ProviderError('NETWORK_DISABLED', 'SDK must use the pinned native Devnet Solana endpoint');
+}
+export async function admitNativeTransaction(
+  sdk: NativeSdk,
+  policy: NativePolicy,
+  transaction: NativeTransaction,
+): Promise<void> {
+  const price = atomic((await transaction.getPrice()).toFixed());
+  if (price > atomic(policy.max_price_atomic))
+    throw new ProviderError('POLICY_REJECTED', 'Quoted price exceeds approved write cap');
+  if (atomic((await sdk.getBalance()).toFixed()) < price)
+    throw new ProviderError(
+      'FUNDING_REQUIRED',
+      'Existing Devnet upload balance is insufficient; automatic funding is disabled',
+    );
+}
+export async function verifyNativeReceipt(
+  sdk: NativeSdk,
+  policy: NativePolicy,
+  transactionId: string,
+  value: unknown,
+): Promise<NativeReceipt> {
+  const proof = receipt(value);
+  if (
+    proof.id !== transactionId ||
+    !policy.receipt_public_keys.includes(proof.public) ||
+    !(await sdk.verifyReceipt(proof))
+  )
+    throw new ProviderError('INTEGRITY_MISMATCH', 'Receipt ID, trusted key or signature mismatch');
+  return proof;
+}
 export class NativeIrysStorage {
   constructor(
     private sdk: NativeSdk,
@@ -124,16 +167,7 @@ export class NativeIrysStorage {
     private fetcher: typeof fetch = fetch,
   ) {
     validateNativePolicy(policy);
-    if (
-      sdk.url.origin !== DEVNET_BUNDLER ||
-      sdk.url.pathname !== '/' ||
-      sdk.url.search ||
-      sdk.url.hash ||
-      sdk.url.username ||
-      sdk.url.password ||
-      sdk.token !== 'solana'
-    )
-      throw new ProviderError('NETWORK_DISABLED', 'SDK must use the pinned native Devnet Solana endpoint');
+    validateNativeSdk(sdk);
   }
   async publish(
     operation: string,
@@ -172,14 +206,7 @@ export class NativeIrysStorage {
     const transaction = this.sdk.createTransaction(Buffer.from(data), { tags: normalized });
     await transaction.sign();
     const locator = parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: transaction.id });
-    const price = atomic((await transaction.getPrice()).toFixed());
-    if (price > atomic(this.policy.max_price_atomic))
-      throw new ProviderError('POLICY_REJECTED', 'Quoted price exceeds approved write cap');
-    if (atomic((await this.sdk.getBalance()).toFixed()) < price)
-      throw new ProviderError(
-        'FUNDING_REQUIRED',
-        'Existing Devnet upload balance is insufficient; automatic funding is disabled',
-      );
+    await admitNativeTransaction(this.sdk, this.policy, transaction);
     const completed = await this.journal.claim(operation, {
       request_sha256: requestHash,
       tx_id: locator.tx_id,
@@ -189,13 +216,7 @@ export class NativeIrysStorage {
     });
     if (completed) return completed;
     try {
-      const proof = receipt(await transaction.upload());
-      if (
-        proof.id !== locator.tx_id ||
-        !this.policy.receipt_public_keys.includes(proof.public) ||
-        !(await this.sdk.verifyReceipt(proof))
-      )
-        throw new ProviderError('INTEGRITY_MISMATCH', 'Receipt ID, trusted key or signature mismatch');
+      const proof = await verifyNativeReceipt(this.sdk, this.policy, locator.tx_id, await transaction.upload());
       const readback = await readStorage(
         locator,
         expectedDigest,
@@ -234,21 +255,23 @@ export async function readStorage(
   maximum: number,
   gateways: { native: string; legacy: string },
   fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const locator = parseLocator(input);
   digest(expectedDigest);
   integer(maximum);
   const base = https(locator.backend === 'irys' ? gateways.native : gateways.legacy);
+  const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   const response = await fetcher(`${base.href.replace(/\/$/, '')}/${locator.tx_id}`, {
     redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
+    signal: deadline,
     headers: { 'Accept-Encoding': 'identity' },
   });
   if (!response.ok) {
     await response.body?.cancel();
     throw new ProviderError('PROVIDER_UNAVAILABLE', `Storage read unavailable (${response.status})`);
   }
-  const data = await boundedBody(response, maximum);
+  const data = await boundedBody(response, maximum, deadline);
   if ((await sha256(data)) !== expectedDigest)
     throw new ProviderError('INTEGRITY_MISMATCH', 'Storage readback hash mismatch');
   return data;

@@ -21,6 +21,7 @@
     "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.65.2",
     "@types/bun": "latest",
+    "fast-check": "4.11.0",
     "typescript": "^5.9.3"
   }
 }

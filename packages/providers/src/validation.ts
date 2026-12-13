@@ -50,21 +50,29 @@ export function https(value: unknown): URL {
 export async function sha256(data: Uint8Array): Promise<string> {
   return 'sha256:' + Buffer.from(await crypto.subtle.digest('SHA-256', Uint8Array.from(data))).toString('hex');
 }
-export async function boundedBody(response: Response, maximum: number): Promise<Uint8Array> {
+export async function boundedBody(response: Response, maximum: number, signal?: AbortSignal): Promise<Uint8Array> {
   if (!response.body) throw new ProviderError('PROVIDER_UNAVAILABLE', 'Missing response body');
   const reader = response.body.getReader();
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
   const parts: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
+      if (signal?.aborted) throw new ProviderError('PROVIDER_UNAVAILABLE', 'Provider response timed out');
       const { value, done } = await reader.read();
+      if (signal?.aborted) throw new ProviderError('PROVIDER_UNAVAILABLE', 'Provider response timed out');
       if (done) break;
       size += value.length;
       if (size > maximum) throw new ProviderError('PAYLOAD_TOO_LARGE', 'Provider response exceeds bound');
       parts.push(value);
     }
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     await reader.cancel();
+    reader.releaseLock();
   }
   const result = new Uint8Array(size);
   let offset = 0;
