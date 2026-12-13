@@ -20,7 +20,9 @@ for (const workspace of Object.values(bun.workspaces)) {
 const crates = cargo.package.find(p => p.name === 'git-remote-permahub')!.dependencies!;
 const inventory = new Map<string,object>();
 function add(ecosystem:string, name:string, version:string, alg:string, content:string, isDirect:boolean) {
-  const purl = 'pkg/'+ecosystem+'/'+name.split('/').map(encodeURIComponent).join('/')+'@'+encodeURIComponent(version);
+  const purl = 'pkg:'+ecosystem+'/'+name.split('/').map(encodeURIComponent).join('/')+'@'+encodeURIComponent(version);
+  assert.match(purl,/^pkg:(npm|cargo)\/[^\s]+@[^\s]+$/);
+  assert.equal(content.length,alg === "SHA-512" ? 128 : 64);
   const component = {type:'library', 'bom-ref':purl, name,version,purl, hashes:[{alg,content}],
     properties:[{name:'permahub:relationship',value:isDirect?'direct':'transitive'}]};
   if (inventory.has(purl)) assert.deepEqual(component,inventory.get(purl));
