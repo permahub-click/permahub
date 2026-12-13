@@ -226,6 +226,7 @@ describe('storage bytes attribution (PH-21)', () => {
       account_id: account(f.key),
       unit: 'bytes',
       basis: 'registered-content',
+      generation_policy: 'lifetime-verified',
       attributed_bytes: 20,
       preparing_bytes: 15,
       verified_bytes: 5,

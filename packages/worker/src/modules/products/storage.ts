@@ -12,6 +12,7 @@ export interface StorageUsage {
   account_id: string;
   unit: 'bytes';
   basis: 'registered-content';
+  generation_policy: 'lifetime-verified';
   attributed_bytes: number;
   preparing_bytes: number;
   verified_bytes: number;
@@ -34,6 +35,7 @@ export function summarizeStorageUsage(accountId: string, rows: unknown[]): Stora
     account_id: accountId,
     unit: 'bytes',
     basis: 'registered-content',
+    generation_policy: 'lifetime-verified',
     attributed_bytes: 0,
     preparing_bytes: 0,
     verified_bytes: 0,
