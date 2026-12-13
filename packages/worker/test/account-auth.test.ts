@@ -1,3 +1,4 @@
+import { MAX_PENDING_DEVICES, DEVICE_STARTS_PER_MINUTE, cleanupAccountAuth } from '../src/modules/account-auth/service';
 import { env } from 'cloudflare:test';
 import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
@@ -229,4 +230,28 @@ describe('account authorization HTTP boundary', () => {
     expect(confirmed.status).toBe(303); expect(confirmed.headers.get('Location')).toBe('https://dashboard.permahub.click/overview?account_auth=complete');
     expect(await poll(k, device)).toMatchObject({ status: 'approved' });
   });
+});
+
+it('admits only one final slot across concurrent device starts, then frees expired capacity before cleanup',async()=>{
+ const db=authDatabase(runtime), now=Math.floor(Date.now()/1000);
+ await db.prepare(`WITH RECURSIVE fixtures(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM fixtures WHERE n<?)
+ INSERT INTO account_auth_devices(id,public_key,polling_hash,client_nonce,client_type,device_name,user_code,status,created_at,expires_at)
+ SELECT 'fixture_'||n,'fixture','fixture','nonce_'||n,'cli','fixture','fixture','pending',?,? FROM fixtures`)
+ .bind(MAX_PENDING_DEVICES-1,now-599,now+1).run();
+ const keys=await Promise.all([key('b1'),key('b2')]);
+ const results=await Promise.allSettled(keys.map(k=>start(k,now)));
+ expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+ expect(results.find(r=>r.status==='rejected')).toMatchObject({reason:{status:429,code:'RATE_LIMITED'}});
+ const total=async()=>await db.prepare('SELECT count(*) FROM account_auth_devices').first('count(*)');
+ expect(await total()).toBe(MAX_PENDING_DEVICES);
+ await start(await key('b3'),now+1);
+ expect(await total()).toBe(MAX_PENDING_DEVICES+1);
+ await cleanupAccountAuth(db,now+86402);
+ expect(await total()).toBe(2);
+});
+it('applies the shared device rate window independently of key and releases it on rollover',async()=>{
+ const db=authDatabase(runtime), now=1800000000;
+ await db.prepare("INSERT INTO account_auth_rate_limits VALUES('device-start:global',?,?)").bind(now,DEVICE_STARTS_PER_MINUTE).run();
+ await expect(start(await key('b4'),now)).rejects.toMatchObject({status:429,code:'RATE_LIMITED'});
+ expect(await start(await key('b5'),now+60)).toHaveProperty('device');
 });

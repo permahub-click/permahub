@@ -27,6 +27,8 @@ export interface AuthConfig {
   secure: boolean;
 }
 export const DEVICE_LIFETIME = 600;
+export const MAX_PENDING_DEVICES = 1000;
+export const DEVICE_STARTS_PER_MINUTE = 120;
 export const POLL_INTERVAL = 5;
 export class AuthError extends Error {
   constructor(
@@ -172,30 +174,47 @@ export async function startDevice(env: AccountAuthEnv, input: unknown, now = now
     ))
   )
     throw new AuthError(401, 'INVALID_PROOF', 'Device key possession proof is invalid.');
+  await rateLimit(db, 'device-start:global', DEVICE_STARTS_PER_MINUTE, now);
   await rateLimit(db, `key:${proof.public_key}`, 5, now);
   const id = crypto.randomUUID(),
     polling = randomToken(),
     userCode = randomToken().slice(0, 8).toUpperCase(),
     expiresAt = now + DEVICE_LIFETIME;
-  try {
-    await db
-      .prepare(
-        "INSERT INTO account_auth_devices(id,public_key,polling_hash,client_nonce,client_type,device_name,user_code,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,'pending',?,?)",
-      )
-      .bind(
-        id,
-        proof.public_key,
-        await sha256(polling),
-        proof.client_nonce,
-        proof.client_type,
-        proof.device_name,
-        `${userCode.slice(0, 4)}-${userCode.slice(4)}`,
-        now,
-        expiresAt,
-      )
-      .run();
-  } catch {
-    throw new AuthError(409, 'DEVICE_REPLAY', 'This device request has already been used. Start a new authorization.');
+  // Count and insert in one D1 write. Expiry releases capacity before diagnostic cleanup.
+  const admission = await db
+    .prepare(
+      `INSERT INTO account_auth_devices(id,public_key,polling_hash,client_nonce,client_type,device_name,user_code,status,created_at,expires_at)
+       SELECT ?,?,?,?,?,?,?,'pending',?,?
+       WHERE (SELECT count(*) FROM (SELECT 1 FROM account_auth_devices WHERE status='pending' AND expires_at>? LIMIT ?)) < ?
+       ON CONFLICT(client_nonce) DO NOTHING RETURNING id`,
+    )
+    .bind(
+      id,
+      proof.public_key,
+      await sha256(polling),
+      proof.client_nonce,
+      proof.client_type,
+      proof.device_name,
+      `${userCode.slice(0, 4)}-${userCode.slice(4)}`,
+      now,
+      expiresAt,
+      now,
+      MAX_PENDING_DEVICES,
+      MAX_PENDING_DEVICES,
+    )
+    .first();
+  if (!admission) {
+    const prior = await db
+      .prepare('SELECT 1 FROM account_auth_devices WHERE client_nonce=?')
+      .bind(proof.client_nonce)
+      .first();
+    if (prior)
+      throw new AuthError(
+        409,
+        'DEVICE_REPLAY',
+        'This device request has already been used. Start a new authorization.',
+      );
+    throw new AuthError(429, 'RATE_LIMITED', 'Device authorization capacity reached. Please retry later.');
   }
   return {
     device_id: id,

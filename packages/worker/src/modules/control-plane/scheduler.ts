@@ -1,7 +1,9 @@
+import { MAX_PENDING_DEVICES } from '../account-auth/service';
 import type { Env } from '../../core';
 import { recordTrustedWorkloadObservation } from '../products/reconciliation';
 
 const counters = [
+  'device_pending',
   'claimed',
   'retried',
   'failed',
@@ -45,6 +47,7 @@ export async function reportScheduled(consumer: string, task: () => Promise<unkn
   }
   const alert =
     skipped ||
+    (metrics.device_pending ?? 0) >= MAX_PENDING_DEVICES ||
     [
       'failed',
       'unknown',
@@ -66,6 +69,7 @@ export async function reportScheduled(consumer: string, task: () => Promise<unkn
 export async function backlog(db: D1DatabaseSession) {
   const row = await db
     .prepare(`SELECT
+ (SELECT count(*) FROM (SELECT 1 FROM account_auth_devices WHERE status='pending' AND expires_at>unixepoch() LIMIT ${MAX_PENDING_DEVICES})) AS device_pending,
  (SELECT count(*) FROM (SELECT 1 FROM outbox WHERE delivered_at IS NULL AND failed_at IS NULL LIMIT 101)) AS outbox_pending,
  (SELECT count(*) FROM (SELECT 1 FROM outbox WHERE failed_at IS NOT NULL LIMIT 101)) AS outbox_failed,
  (SELECT count(*) FROM (SELECT 1 FROM storage_renewal_jobs WHERE state='outcome_unknown' LIMIT 101)) AS renewal_unknown,
