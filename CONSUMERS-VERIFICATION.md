@@ -1,5 +1,7 @@
 # Consumer verification — 2026-12-05
 
+> Historical snapshot. The original revision and assumptions below are preserved. See [current capabilities, architecture and quota policy](CAPABILITIES.md) for the current implementation.
+
 Local D1/Worker fixtures only; no provider effect, broadcast or provisioning.
 
 | Task | Initial verification | Regression before | After |

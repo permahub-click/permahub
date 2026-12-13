@@ -1,5 +1,7 @@
 # Permahub implementation status — 2026-12-04
 
+> Historical snapshot. The original revision and assumptions below are preserved. See [current capabilities, architecture and quota policy](CAPABILITIES.md) for the current implementation.
+
 The repository now has persistent signed workflows for all four Free domains, connected CLI/dashboard clients, native storage and isolated-build contracts, and an authenticated Akash observation adapter. This is not a complete live storage/compute product. Important provider execution and product integration work remains; local fixture success must not be represented as live deployment success.
 
 All changes remain local and uncommitted. No funding, real-money transaction, Mainnet activity, production deployment or billing activation was performed. Incoming modifications and `docs/` deletions were preserved.

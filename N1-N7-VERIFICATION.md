@@ -1,5 +1,7 @@
 # R3 binding cleanup verification — 2026-12-05
 
+> Historical snapshot. The original revision and assumptions below are preserved. See [current capabilities, architecture and quota policy](CAPABILITIES.md) for the current implementation.
+
 Before implementation, `git status --short`, `git diff --stat` and `rg` searches for `cloudAlias`, `/repo-record`, `released_fqdn`, `auditDetail`, `rejectNonce`, `DROP TABLE site_channels` and binding functions confirmed the findings still existed. The initial tracked tree was clean; the existing untracked `5680b4a.patch` was preserved. No authoritative document was edited.
 
 | Finding | Verified baseline | Regression before fix | Result after fix | Commit |

@@ -1,5 +1,7 @@
 # Stage B — Implementation Architecture
 
+> Historical snapshot. The original revision and assumptions below are preserved. See [current capabilities, architecture and quota policy](CAPABILITIES.md) for the current implementation.
+
 **Status:** architecture proposal, not implementation or operational authorization. **Source baseline:** `deef9232692915e7b9312c9d0a3fbf5d651a4e8b` on `product-discovery`. Paths and line numbers below refer to that revision. This document changes no application, infrastructure, database, key, wallet or deployment. No SDK/runtime tests, builds, transactions or PoCs were run for this assessment. `design.md` is the UI source of truth; this document specifies service contracts and state, not a competing screen design.
 
 ## 1. Decisions and scope

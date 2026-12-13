@@ -1,5 +1,7 @@
 # Permahub implementation evidence
 
+> Historical snapshot. The original revision and assumptions below are preserved. See [current capabilities, architecture and quota policy](CAPABILITIES.md) for the current implementation.
+
 Inspected 2026-12-04 on `product-discovery` at `3ca0b19`, before implementation changes in this session. The branch was three commits ahead of its upstream. The three authoritative root documents were read and remain unchanged.
 
 ## Preserved incoming work

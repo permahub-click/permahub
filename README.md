@@ -1,6 +1,10 @@
 # Permahub
 
-Permahub provides permanent public Git repositories, static-site deployments, and FlashNS custom-name routing backed by ArDrive Turbo and Cloudflare.
+Permahub manages Git repositories, static sites, Fullstack services and AppForge manifests through a Cloudflare Worker, CLI and dashboard. The control plane and Git workflows have been tested locally. Production publication and compute remain blocked pending configuration and provider verification.
+
+New storage flows target renewable Irys Devnet generations. Historical Turbo and Arweave objects retain a compatibility read path. No new Turbo fallback is enabled. A private repository restricts API access but cannot make previously published bytes confidential.
+
+[Current capabilities and quotas](CAPABILITIES.md) · [Local verification](DEVELOPMENT.md) · [Deployment checks](audit/engineering/provider-readiness.md)
 
 **User documentation:** [Quickstart](https://github.com/permahub-click/documentation/blob/main/quickstart.md) · [Identity and key safety](https://github.com/permahub-click/documentation/blob/main/identity.md) · [Git repositories](https://github.com/permahub-click/documentation/blob/main/git.md) · [Deployments](https://github.com/permahub-click/documentation/blob/main/deployments.md) · [FlashNS](https://github.com/permahub-click/documentation/blob/main/flashns.md) · [Dashboard](https://github.com/permahub-click/documentation/blob/main/dashboard.md) · [CLI reference](https://github.com/permahub-click/documentation/blob/main/reference.md)
 

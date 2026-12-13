@@ -1,5 +1,7 @@
 # Stage 6 verification — 2026-12-05
 
+> Historical snapshot. The original revision and assumptions below are preserved. See [current capabilities, architecture and quota policy](CAPABILITIES.md) for the current implementation.
+
 Verified the existing implementation with `git diff -- apps/web packages/cli` and searches for operation polling, bindings, logs, key add/revoke routes before editing. Existing dashboard queries already propagated D1 bookmarks; existing build logs were bounded and digest-checked at the server/client boundary, but the dashboard displayed raw JSON. No runtime log transport exists.
 
 | Task | Before | Change and after evidence |

@@ -8,7 +8,9 @@ legacyAnchor: "git"
 
 Select a Bucket project, open **Bucket**, enter a Bucket name, and select **Create Bucket**. Select that Bucket to access repository and generation actions.
 
-A project groups resources; a Bucket groups repository records and content generations. Creating either one does not create a Git repository. Under **Create repository metadata**, enter a repository name and default branch, then select **Create repository**. This creates a record only: it does not upload Git objects, create an initial commit, move existing refs, or import a repository. For compatibility with the Git helper, use a lowercase name of at most 63 characters containing letters, numbers, and internal hyphens, such as `hackonteam`.
+A project groups resources; a Bucket groups repository records and content generations. Creating either one does not create a Git repository. Under **Create repository metadata**, enter a repository name and default branch, then select **Create repository**. This creates a record only: it does not upload Git objects, create an initial commit, move existing refs, or import a repository. New names require 1–63 lowercase ASCII letters, digits or internal hyphens, such as `my-repo`. An older record with an incompatible name remains visible in metadata and may have no clone URL.
+
+The managed repository's default branch controls checkout. Pushing a feature branch or tag does not change it. Push a commit to the configured default branch before expecting a normal checkout.
 
 ## Find the correct remote
 

@@ -1,5 +1,7 @@
 # Renewal verification — 2026-12-05
 
+> Historical snapshot. The original revision and assumptions below are preserved. See [current capabilities, architecture and quota policy](CAPABILITIES.md) for the current implementation.
+
 Worker D1 fixtures only; no Irys upload, signer, funding or provider operation.
 
 | Task | Verification |
