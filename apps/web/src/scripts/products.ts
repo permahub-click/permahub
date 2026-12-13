@@ -168,7 +168,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     read = new AbortController(),
     turn = 0,
     pending = false,
-    draftReady = false;
+    draftState: 'loading' | 'ready' | 'preserved' = 'loading';
   const scope = () => {
     const current = getWorkspaceScope();
     return current?.project?.kind === definition.project ? current : null;
@@ -176,19 +176,20 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
   const active = () => resources.find((row) => row.id === picker.value);
   function buttons(): void {
     // Initial draft hydration can replace every field, including typed references.
-    if (kind === 'appforge') find<HTMLFieldSetElement>('[data-draft-fields]').disabled = pending || !draftReady;
+    if (kind === 'appforge')
+      find<HTMLFieldSetElement>('[data-draft-fields]').disabled = pending || draftState === 'loading';
     root.querySelectorAll<HTMLButtonElement>('button[type="submit"]').forEach((button) => {
       const command = button.closest('form')?.dataset.productCommand;
       button.disabled =
         pending ||
         !scope() ||
         (command !== 'create' && !active()) ||
-        (kind === 'appforge' && (command === 'draft' || command === 'forge-release') && !draftReady);
+        (kind === 'appforge' && (command === 'draft' || command === 'forge-release') && draftState !== 'ready');
     });
   }
   function clear(): void {
     mainChannel = undefined;
-    draftReady = false;
+    draftState = 'loading';
     read.abort();
     read = new AbortController();
     turn++;
@@ -388,9 +389,11 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
         }
         const publish = find<HTMLFormElement>('[data-product-command=forge-release]');
         publish.querySelector<HTMLInputElement>('[name=draft_version]')!.value = version ? String(version) : '';
-        draftReady = true;
+        draftState = 'ready';
       } catch {
-        draftReady = false;
+        // Keep the selected draft available for copying after a failed refresh.
+        // A different resource must finish its initial read before edits are allowed.
+        draftState = form.dataset.resource === String(resource.id) ? 'preserved' : 'loading';
         target.append(
           make(
             'p',
@@ -465,7 +468,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
   }
   async function history(context: WorkspaceScope, revision: number): Promise<void> {
     mainChannel = undefined;
-    draftReady = false;
+    draftState = 'loading';
     buttons();
     const resource = active();
     if (!resource) return;
@@ -651,7 +654,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
         feedback.dataset.error = 'false';
         feedback.textContent = 'Signing request locally…';
         try {
-          if (kind === 'appforge' && (command === 'draft' || command === 'forge-release') && !draftReady)
+          if (kind === 'appforge' && (command === 'draft' || command === 'forge-release') && draftState !== 'ready')
             throw new Error('Refresh and load the current draft before saving or publishing.');
           let path = `/api/v2/${definition.path}`,
             action = `${definition.action}.create`,
