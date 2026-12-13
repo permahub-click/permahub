@@ -13,6 +13,7 @@ const profile = () => ({
     AUTH_WEB_ORIGIN: 'https://web.invalid',
   } as Record<string, unknown>,
   secrets: { required: ['WORKOS_API_KEY'] },
+  ratelimits: [{ name: 'GIT_READ_LIMITER', namespace_id: '123', simple: { limit: 600, period: 60 } }],
   triggers: { crons: ['*/5 * * * *'] },
   d1_databases: [
     { binding: 'CONTROL_DB', database_id: 'c406fcee-8870-4e89-84fb-699fbe115231', database_name: 'fixture' },
@@ -176,4 +177,11 @@ describe('production Worker preflight', () => {
     p.vars.ENABLE_V2_IRYS_WRITE = 'true';
     expect(check(p).issues.join()).toContain('Devnet writes');
   });
+});
+
+it('rejects invalid or duplicate Git read limiter bindings', () => {
+  const limiter = profile().ratelimits[0]!;
+  for (const ratelimits of [[limiter, limiter], [{ ...limiter, namespace_id: '' }], [{ ...limiter, simple: {limit:0,period:60} }], [{ ...limiter, simple: {limit:1,period:20} }]]) {
+    expect(check({...profile(),ratelimits}).issues.join()).toContain('GIT_READ_LIMITER');
+  }
 });

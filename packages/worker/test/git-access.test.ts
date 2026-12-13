@@ -1,3 +1,5 @@
+import worker from '../src/index';
+import { GitReadBudget, reachableGitObject } from '../src/modules/access/legacy-read';
 import { env, SELF, fetchMock, runInDurableObject } from 'cloudflare:test';
 import { Buffer } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -148,4 +150,65 @@ describe('Git access across legacy data and mixed visibility', () => {
     await db.prepare("UPDATE bucket_repositories SET visibility='private' WHERE bucket_id=?").bind(publicRepo.bucket).run();
     expect((await SELF.fetch(url(visible.blob.mapping.git_sha1))).status).toBe(404);
   });
+});
+
+it('deduplicates 256 equal public hashes and skips unrelated blob content during traversal', async () => {
+  const a = await identity('d6');
+  await repository(a,'visible','public');
+  await repository(a,'private-sibling','private');
+  const target = await fixtureObject('blob', encoder.encode('requested'));
+  const sibling = await fixtureObject('blob', encoder.encode('unrelated'));
+  const tree = await fixtureObject('tree',new Uint8Array([
+    ...encoder.encode('100644 a\0'), ...Buffer.from(target.mapping.git_sha1,'hex'),
+    ...encoder.encode('100644 b\0'), ...Buffer.from(sibling.mapping.git_sha1,'hex'),
+  ]));
+  await historicalObjects(a,[tree,target]);
+  // The sibling exists in the catalog but has no gateway fixture.
+  await runInDurableObject(catalog(runtime),async (_,state)=>{
+    state.storage.sql.exec('INSERT INTO objects VALUES(?,?)',sibling.mapping.git_sha1,JSON.stringify(sibling.mapping));
+    state.storage.sql.exec('INSERT INTO object_owners VALUES(?,?)',sibling.mapping.git_sha1,owner(a));
+  });
+  await refs(a,'visible',tree.mapping.git_sha1);
+  const sha=target.mapping.git_sha1;
+  const response=await SELF.fetch('https://api.permahub.click/api/v1/bucket/objects/lookup',{
+    method:'POST',body:JSON.stringify({shas:Array(256).fill(sha)})
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({objects:{[sha]:target.mapping}});
+});
+
+it('shares traversal and byte limits across graphs and checks the edge limiter before lookup',async()=>{
+  const target=await fixtureObject('blob',encoder.encode('test'));
+  const sha=target.mapping.git_sha1;
+  const budget=new GitReadBudget();
+  budget.consume('objects',4095);
+  const read=async()=>target;
+  await reachableGitObject(sha,{main:sha},read,budget);
+  await expect(reachableGitObject(sha,{other:sha},read,budget)).rejects.toMatchObject({status:429});
+  const bytes=new GitReadBudget();
+  bytes.consume('bytes',64*1024*1024-4);
+  await reachableGitObject(sha,{main:sha},read,bytes);
+  expect(()=>bytes.checkSize(1)).toThrow();
+  for(let i=0;i<512;i++) bytes.consume('repositories');
+  expect(()=>bytes.consume('repositories')).toThrow();
+  const limited={...runtime,GIT_READ_LIMITER:{limit:async()=>({success:false})}};
+  const response=await worker.fetch(new Request('https://api.permahub.click/api/v1/bucket/objects/lookup',{
+    method:'POST',body:JSON.stringify({shas:[sha]})
+  }),limited);
+  expect(response.status).toBe(429);
+});
+
+it('counts shared refs once and bounds queued Git nodes before scheduling reads', async () => {
+  const target=await fixtureObject('blob',encoder.encode('shared'));
+  const sha=target.mapping.git_sha1;
+  const refs=Object.fromEntries(Array.from({length:256},(_,i)=>[String(i),sha]));
+  let reads=0;
+  const read=async()=>{reads++;return target;};
+  const budget=new GitReadBudget();
+  budget.consume('objects',4095);
+  await reachableGitObject(sha,refs,read,budget);
+  expect(reads).toBe(1);
+  const large=Object.fromEntries(Array.from({length:4097},(_,i)=>[String(i),i.toString(16).padStart(40,'0')]));
+  await expect(reachableGitObject(sha,large,read)).rejects.toMatchObject({status:429});
+  expect(reads).toBe(1);
 });

@@ -156,8 +156,15 @@ export function previewName(branch: string, project: string): string {
   if (!NAME_RE.test(name)) throw new Error('Preview subdomain must be 1–63 DNS-safe characters'); return name;
 }
 export async function gitSha(type: string, data: Uint8Array): Promise<string> { return hex(await digest('SHA-1', concat(encoder.encode(`${type} ${data.length}\0`), data))); }
+export function* treeEntries(data: Uint8Array) {
+  let p = 0;
+  while (p < data.length) {
+    const space = data.indexOf(32, p), nul = data.indexOf(0, space);
+    if (space < p || nul < space || nul + 21 > data.length) throw new Error('Invalid Git tree');
+    yield { mode: decoder.decode(data.subarray(p, space)), name: decoder.decode(data.subarray(space + 1, nul)), sha: hex(data.subarray(nul + 1, nul + 21)) };
+    p = nul + 21;
+  }
+}
 export function parseTree(data: Uint8Array): { mode: string; name: string; sha: string }[] {
-  const entries = []; let p = 0;
-  while (p < data.length) { const space = data.indexOf(32, p), nul = data.indexOf(0, space); if (space < p || nul < space || nul + 21 > data.length) throw new Error('Invalid Git tree'); entries.push({ mode: decoder.decode(data.slice(p, space)), name: decoder.decode(data.slice(space + 1, nul)), sha: hex(data.slice(nul + 1, nul + 21)) }); p = nul + 21; }
-  return entries;
+  return Array.from(treeEntries(data));
 }

@@ -11,7 +11,7 @@ import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
 import { accountAuthRouter } from './modules/account-auth';
 import { accessRouter } from './modules/access/router';
-import { bucketDataRouter, requirePublicGitObject } from './modules/access/legacy-read';
+import { bucketDataRouter, GitReadBudget, requirePublicGitObject } from './modules/access/legacy-read';
 import { cleanupAccountAuth } from './modules/account-auth/service';
 import { legacyBucketPolicy, liveResourcePredicate } from './modules/access/policy';
 import { createProductsRouter } from './modules/products';
@@ -214,8 +214,20 @@ function repo(value: string): string { requireValue(NAME_RE.test(value), 'Invali
 async function requirePublicBucket(env: Env, identity: string, repository?: string): Promise<void> {
   requireValue(!(await legacyBucketPolicy(env, identity, repository)).restricted, 'Repository requires authenticated bucket access', 404);
 }
-async function requirePublicObject(env: Env, sha: string): Promise<void> {
-  await requirePublicGitObject(env, sha);
+async function requirePublicObjects(env: Env, shas: string[], request: Request) {
+  const budget = new GitReadBudget();
+  const unique = [...new Set(shas)];
+  if (env.GIT_READ_LIMITER) {
+    const key = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    if (!(await env.GIT_READ_LIMITER.limit({ key })).success) throw new HttpError(429, 'Git read rate exceeded');
+  }
+  try {
+    for (const sha of unique) await requirePublicGitObject(env, sha, budget);
+  } catch (error) {
+    if (error instanceof ControlError) throw new HttpError(error.status, error.message);
+    throw error;
+  }
+  return unique;
 }
 app.get('/', c => c.json({ service: 'Permahub', version: 1 }));
 app.get('/api/v1/git/resolve/*', async c => {
@@ -259,9 +271,9 @@ app.post('/api/v1/bucket/:owner/:repo/refs', async c => {
 });
 app.post('/api/v1/bucket/objects/lookup', async c => {
   const payload = await c.req.json<{ shas: string[] }>();
-  requireValue(Array.isArray(payload.shas) && payload.shas.length <= 256 && payload.shas.every(sha => SHA1_RE.test(sha)), 'Expected at most 256 Git hashes');
-  for (const sha of payload.shas) await requirePublicObject(c.env, sha);
-  return c.json(await rpc(catalog(c.env), '/lookup', payload));
+  requireValue(Array.isArray(payload.shas) && payload.shas.length <= 256 && payload.shas.every(sha => typeof sha === 'string' && SHA1_RE.test(sha)), 'Expected at most 256 Git hashes');
+  const shas = await requirePublicObjects(c.env, payload.shas, c.req.raw);
+  return c.json(await rpc(catalog(c.env), '/lookup', { shas }));
 });
 app.post('/api/v1/bucket/objects/register', async c => {
   const envelope = await c.req.json<Envelope>();
@@ -271,7 +283,7 @@ app.post('/api/v1/bucket/objects/register', async c => {
 });
 app.get('/api/v1/bucket/objects/:sha', async c => {
   const sha = c.req.param('sha'); requireValue(SHA1_RE.test(sha), 'Invalid Git object ID');
-  await requirePublicObject(c.env, sha);
+  await requirePublicObjects(c.env, [sha], c.req.raw);
   const result = await object(c.env, sha);
   const uploader = await objectOwner(c.env, sha);
   if (c.req.query('format') === 'json') {

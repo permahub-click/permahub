@@ -216,7 +216,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
         } catch(error) { return errorResponse(error); }
       });
       if (path === '/object') { const row = sql.exec<{ data: string }>('SELECT data FROM objects WHERE sha = ?', body.sha).toArray()[0]; return Response.json(row ? JSON.parse(row.data) : null); }
-      if (path === '/object-owners') return Response.json(sql.exec<{ owner: string }>('SELECT owner FROM object_owners WHERE sha=?', body.sha).toArray().map(row => row.owner));
+      if (path === '/object-owners') return Response.json(sql.exec<{ owner: string }>('SELECT owner FROM object_owners WHERE sha=? LIMIT 513', body.sha).toArray().map(row => row.owner));
       if (path === '/owned-object') {
         requireValue(OWNER_RE.test(body.owner) && SHA1_RE.test(body.sha), 'Invalid owner or object hash');
         const row = sql.exec<{ data: string }>('SELECT o.data FROM objects o JOIN object_owners u ON u.sha=o.sha WHERE u.owner=? AND o.sha=?', body.owner, body.sha).toArray()[0];
@@ -264,6 +264,10 @@ export class ObjectCoordinator extends DurableObject<Env> {
         const objects: Record<string, ObjectMapping> = {};
         for (const sha of body.shas) { const row = sql.exec<{ data: string }>('SELECT data FROM objects WHERE sha=?', sha).toArray()[0]; if (row) objects[sha] = JSON.parse(row.data); }
         return Response.json({ objects });
+      }
+      if (path === '/repos-for-read') {
+        const rows = sql.exec<{ repo: string }>('SELECT repo FROM repos WHERE owner=? ORDER BY repo LIMIT 513', body.owner);
+        return Response.json({ repos: rows.toArray().map(row => row.repo) });
       }
       if (path === '/repos') {
         const result = { repos: sql.exec<{ repo: string }>('SELECT repo FROM repos WHERE owner=? ORDER BY repo', body.owner).toArray().map(r => r.repo) };

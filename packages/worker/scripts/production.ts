@@ -53,6 +53,7 @@ export function inspectProduction(profile: Config, nonProduction: Config[]) {
   const bindings = [
     'CONTROL_DB',
     'PERMAHUB_KV',
+    'GIT_READ_LIMITER',
     'REPOS',
     'OBJECTS',
     'STORAGE_RENEWAL',
@@ -99,6 +100,13 @@ export function inspectProduction(profile: Config, nonProduction: Config[]) {
     if (object.class_name !== className || object.script_name !== undefined || object.environment !== undefined)
       issues.push(`Local Durable Object binding ${name} to ${className}`);
   }
+  const limiter = binding(profile.ratelimits, 'GIT_READ_LIMITER', 'name');
+  const simple = record(limiter.simple);
+  if (
+    typeof limiter.namespace_id !== 'string' || !/^[0-9]+$/.test(limiter.namespace_id) ||
+    !Number.isSafeInteger(simple.limit) || Number(simple.limit) < 1 ||
+    (simple.period !== 10 && simple.period !== 60)
+  ) issues.push('Unique GIT_READ_LIMITER with a numeric namespace and a positive request limit per 10 or 60 seconds');
   const crons = record(profile.triggers).crons;
   if (!Array.isArray(crons) || !crons.length || !crons.every(cron)) issues.push('Valid maintenance triggers.crons');
   if (

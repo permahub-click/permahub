@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { base64url, decoder, parseTree, SHA1_RE, type ObjectMapping } from '@permahub/shared';
+import { base64url, decoder, treeEntries, SHA1_RE, type ObjectMapping } from '@permahub/shared';
 import { ContractError, enumeration, opaqueId, optional, strictObject, text } from '@permahub/shared/contracts/v2';
 import { HttpError, catalog, repoStub, rpc, verifyObject, type Env } from '../../core';
 import {
@@ -21,32 +21,49 @@ export interface GitReadPorts {
   readObject?: (env: Env, sha: string) => Promise<{ mapping: ObjectMapping; data: Uint8Array }>;
   readRefs?: (env: Env, owner: string, repo: string) => Promise<{ refs: Record<string, string>; head: string }>;
 }
+// Request-local work counters. Never share a positive authorization between requests.
+export class GitReadBudget {
+  private remaining = { owners: 512, repositories: 512, objects: 4096, bytes: 64 * 1024 * 1024 };
+  consume(kind: keyof GitReadBudget['remaining'], amount = 1) {
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > this.remaining[kind])
+      throw new ControlError('QUOTA_EXCEEDED', 429, 'Git read exceeds the request budget');
+    this.remaining[kind] -= amount;
+  }
+  checkSize(size: number) {
+    if (!Number.isSafeInteger(size) || size < 0 || size > this.remaining.bytes)
+      throw new ControlError('QUOTA_EXCEEDED', 429, 'Git read exceeds the content budget');
+  }
+}
+
 /** Content-addressed objects need a repository reachability check as well as bucket ACL.
  * A member of one bucket must not read an arbitrary hash from another private bucket. */
 export async function reachableGitObject(
   target: string,
   refs: Record<string, string>,
-  read: (sha: string) => Promise<{ mapping: ObjectMapping; data: Uint8Array }>,
+  read: (sha: string) => Promise<{ mapping: ObjectMapping; data: Uint8Array } | null>,
+  budget = new GitReadBudget(),
 ): Promise<{ mapping: ObjectMapping; data: Uint8Array }> {
-  const queue = Object.values(refs),
+  const queue: string[] = [],
     seen = new Set<string>();
-  let transferred = 0;
+  function enqueue(sha: string) {
+    if (seen.has(sha) || !SHA1_RE.test(sha)) return;
+    budget.consume('objects');
+    seen.add(sha);
+    queue.push(sha);
+  }
+  for (const sha of Object.values(refs)) enqueue(sha);
+
   while (queue.length) {
     const sha = queue.pop()!;
-    if (seen.has(sha) || !SHA1_RE.test(sha)) continue;
-    seen.add(sha);
-    if (seen.size > 4096)
-      throw new ControlError('QUOTA_EXCEEDED', 429, 'Repository read exceeds the bounded reachability budget');
     const result = await read(sha);
-    transferred += result.data.length;
-    if (transferred > 64 * 1024 * 1024)
-      throw new ControlError('QUOTA_EXCEEDED', 429, 'Repository read exceeds the content budget');
+    if (!result) continue; // A non-target blob has no outgoing Git edges.
+    budget.consume('bytes', result.data.length);
     if (sha === target) return result;
     if (result.mapping.object_type === 'tree') {
-      for (const entry of parseTree(result.data)) if (entry.mode !== '160000') queue.push(entry.sha);
+      for (const entry of treeEntries(result.data)) if (entry.mode !== '160000') enqueue(entry.sha);
     } else if (result.mapping.object_type === 'commit' || result.mapping.object_type === 'tag') {
       const headers = decoder.decode(result.data).split('\n\n', 1)[0]!;
-      for (const match of headers.matchAll(/^(?:tree|parent|object) ([0-9a-f]{40})$/gm)) queue.push(match[1]!);
+      for (const match of headers.matchAll(/^(?:tree|parent|object) ([0-9a-f]{40})$/gm)) enqueue(match[1]!);
     }
   }
   throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Object is not reachable from this repository');
@@ -54,19 +71,29 @@ export async function reachableGitObject(
 // Before repository_objects existed, registration recorded only the canonical
 // uploader. This lookup is private to a traversal from authorized current refs;
 // possession of an arbitrary hash never authorizes returning it to a caller.
-async function readRepositoryObject(env: Env, owner: string, repo: string, sha: string) {
+async function readRepositoryObject(
+  env: Env,
+  owner: string,
+  repo: string,
+  sha: string,
+  target: string,
+  budget: GitReadBudget,
+) {
   const mapping = ((await rpc(catalog(env), '/repo-object', { owner, repo, sha })) ??
     (await rpc(catalog(env), '/owned-object', { owner, sha }))) as ObjectMapping | null;
   if (!mapping) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Object is not registered for this owner');
+  if (mapping.object_type === 'blob' && sha !== target) return null;
+  budget.checkSize(mapping.size);
   return { mapping, data: await verifyObject(mapping, env) };
 }
 
 /** A private sibling must not hide objects reachable from a live public repo.
  * Unscoped legacy reads remain closed unless a public graph proves access. */
-export async function requirePublicGitObject(env: Env, sha: string): Promise<void> {
+export async function requirePublicGitObject(env: Env, sha: string, budget = new GitReadBudget()): Promise<void> {
   const uploaders = (await rpc(catalog(env), '/object-owners', { sha })) as string[];
   if (!uploaders.length) return; // Object lookup still needs to report missing hashes.
   for (const owner of uploaders) {
+    budget.consume('owners');
     const policy = await legacyBucketPolicy(env, owner);
     if (!policy.restricted) return;
     if (!env.CONTROL_DB || !policy.accountId) continue;
@@ -77,13 +104,19 @@ export async function requirePublicGitObject(env: Env, sha: string): Promise<voi
       .bind(policy.accountId)
       .all<{ name: string }>();
     // Older public repositories live only in the catalog, without a D1 row.
-    const historical = (await rpc(catalog(env), '/repos', { owner })) as { repos: string[] };
+    const historical = (await rpc(catalog(env), '/repos-for-read', { owner })) as { repos: string[] };
     const names = new Set([...repositories.results.map(({ name }) => name), ...historical.repos]);
     for (const name of names) {
+      budget.consume('repositories');
       if ((await legacyBucketPolicy(env, owner, name)).restricted) continue;
       const snapshot = (await rpc(repoStub(env, owner, name), '/refs')) as { refs: Record<string, string> };
       try {
-        await reachableGitObject(sha, snapshot.refs, (id) => readRepositoryObject(env, owner, name, id));
+        await reachableGitObject(
+          sha,
+          snapshot.refs,
+          (id) => readRepositoryObject(env, owner, name, id, sha, budget),
+          budget,
+        );
       } catch (error) {
         if (error instanceof ControlError && error.code === 'RESOURCE_NOT_FOUND') continue;
         throw error;
@@ -143,14 +176,15 @@ export function createBucketDataRouter(ports: GitReadPorts = {}) {
     const snapshot = ports.readRefs
       ? await ports.readRefs(c.env, owner, payload.repo)
       : ((await rpc(repoStub(c.env, owner, payload.repo), '/refs')) as { refs: Record<string, string>; head: string });
+    const budget = new GitReadBudget();
     const read = async (sha: string) => {
       if (ports.readObject) return ports.readObject(c.env, sha);
-      return readRepositoryObject(c.env, owner, payload.repo, sha);
+      return readRepositoryObject(c.env, owner, payload.repo, sha, payload.sha!, budget);
     };
     const response =
       payload.kind === 'refs'
         ? snapshot
-        : await reachableGitObject(payload.sha!, snapshot.refs, read).then((value) => ({
+        : await reachableGitObject(payload.sha!, snapshot.refs, read, budget).then((value) => ({
             mapping: value.mapping,
             content_base64: base64url(value.data),
           }));
