@@ -32,6 +32,8 @@ try {
       './packages/providers',
       './packages/builds',
       './apps/web/src/scripts',
+      './scripts/history.test.ts',
+      './scripts/renewal-loopback.test.ts',
     ],
     {
       env: { ...fixtureEnvironment(fixtureHome), PERMAHUB_KEY_PASSPHRASE: 'isolated test fixture passphrase' },
