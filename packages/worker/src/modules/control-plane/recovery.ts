@@ -129,6 +129,44 @@ async function verifyEnvelope(env: Env, input: unknown, path: string, action: st
   }
 }
 
+async function recoveryCommandReplay(
+  db: D1DatabaseSession,
+  e: V2Envelope,
+  accountId: string,
+): Promise<CommandResult | null> {
+  const prior = await db
+    .prepare('SELECT request_hash,result FROM commands WHERE account_id=? AND type=? AND idempotency_key=?')
+    .bind(accountId, e.action, e.nonce)
+    .first<{ request_hash: string; result: string }>();
+  if (!prior) return null;
+  if (prior.request_hash !== (await semanticRequestHash(e)))
+    throw new ControlError('IDEMPOTENCY_CONFLICT', 409, 'Recovery nonce has different semantic content');
+  return JSON.parse(prior.result) as CommandResult;
+}
+
+/** Recovery v1 uses the signed nonce as its idempotency key. A fresh nonce is a
+ * new attempt, not a replay. The completed request remains readable after its
+ * one-use policy is removed, but only by the same still-active recovered key. */
+async function finalizedRecoveryReplay(db: D1DatabaseSession, e: V2Envelope, accountId: string) {
+  const replay = await recoveryCommandReplay(db, e, accountId);
+  if (!replay) return null;
+  const authorized = await db
+    .prepare(
+      "SELECT 1 FROM accounts a JOIN account_keys k ON k.account_id=a.id JOIN recovery_requests r ON r.account_id=a.id WHERE a.id=? AND a.status='active' AND k.id=? AND k.public_key=? AND k.role='owner' AND k.status='active' AND r.id=? AND r.state='finalized' AND r.recovery_public_key=?",
+    )
+    .bind(accountId, e.key_id, e.public_key, replay.resource_id, e.public_key)
+    .first();
+  if (!authorized || replay.status !== 'succeeded')
+    throw new ControlError('FORBIDDEN', 403, 'Finalized recovery authorization is no longer current');
+  return replay;
+}
+
+interface RecoveryMutation {
+  statement: D1PreparedStatement;
+  guardName: string;
+  expectedChanges?: number;
+}
+
 async function commandResult(
   db: D1DatabaseSession,
   e: V2Envelope,
@@ -136,11 +174,12 @@ async function commandResult(
   status: CommandResult['status'],
   resourceId: string,
   resourceVersion: number,
-  mutations: { statement: D1PreparedStatement; guardName: string }[],
+  mutations: RecoveryMutation[],
   eventType: string,
   actor: string,
   guards: { name: string; predicate: string; values: (string | number | null)[] }[],
   auditDetail: Record<string, unknown> = {},
+  storageKeyId = e.key_id,
 ): Promise<CommandResult> {
   const now = seconds();
   const id = crypto.randomUUID();
@@ -164,7 +203,7 @@ async function commandResult(
     ),
     db
       .prepare('INSERT INTO auth_nonces(key_id,nonce,expires_at) VALUES(?,?,?)')
-      .bind(e.key_id, e.nonce, e.timestamp + 301),
+      .bind(storageKeyId, e.nonce, e.timestamp + 301),
     db
       .prepare(
         'INSERT INTO commands(id,account_id,key_id,auth_version,type,idempotency_key,request_hash,resource_id,resource_version,status,result,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -172,7 +211,7 @@ async function commandResult(
       .bind(
         id,
         accountId,
-        e.key_id,
+        storageKeyId,
         Number(e.payload.expected_version),
         e.action,
         e.nonce,
@@ -183,13 +222,13 @@ async function commandResult(
         JSON.stringify(result),
         now,
       ),
-    ...mutations.flatMap(({ statement, guardName }) => [
+    ...mutations.flatMap(({ statement, guardName, expectedChanges = 1 }) => [
       statement,
       db
         .prepare(
-          'INSERT INTO command_guards(command_id,guard_name,allowed) VALUES(?,?,CASE WHEN changes()=1 THEN 1 ELSE 0 END)',
+          'INSERT INTO command_guards(command_id,guard_name,allowed) VALUES(?,?,CASE WHEN changes()=? THEN 1 ELSE 0 END)',
         )
-        .bind(id, guardName),
+        .bind(id, guardName, expectedChanges),
     ]),
     db
       .prepare(
@@ -212,11 +251,11 @@ async function commandResult(
   try {
     await db.batch(batch);
   } catch (error) {
-    const replay = await db
-      .prepare('SELECT result FROM commands WHERE account_id=? AND type=? AND idempotency_key=?')
-      .bind(accountId, e.action, e.nonce)
-      .first<{ result: string }>();
-    if (replay) return JSON.parse(replay.result) as CommandResult;
+    const replay =
+      e.action === 'accounts.recovery.finalize'
+        ? await finalizedRecoveryReplay(db, e, accountId)
+        : await recoveryCommandReplay(db, e, accountId);
+    if (replay) return replay;
     if (String(error).includes('UNIQUE constraint failed: auth_nonces'))
       throw new ControlError('NONCE_REPLAY', 409, 'Request nonce has already been used');
     if (String(error).includes('CHECK constraint failed: allowed=1'))
@@ -235,6 +274,8 @@ async function recoveryContext(env: Env, input: unknown, path: string, action: s
   const e = await verifyEnvelope(env, input, path, action);
   if (e.account_id !== accountId || e.key_id !== recoveryKeyId(e.public_key))
     throw new ControlError('UNAUTHENTICATED', 401, 'Recovery signature identity mismatch');
+  const replay = action === 'accounts.recovery.finalize' ? await finalizedRecoveryReplay(db, e, accountId) : null;
+  if (replay) return { db, e, replay };
   const policy = await db
     .prepare('SELECT recovery_public_key FROM recovery_policies WHERE account_id=?')
     .bind(accountId)
@@ -243,9 +284,14 @@ async function recoveryContext(env: Env, input: unknown, path: string, action: s
     .prepare('SELECT status FROM account_keys WHERE id=? AND account_id=? AND public_key=?')
     .bind(recoveryKeyId(e.public_key), accountId, e.public_key)
     .first<{ status: string }>();
-  if (!policy || policy.recovery_public_key !== e.public_key || !enrolledKey || enrolledKey.status !== 'revoked')
+  if (!policy || policy.recovery_public_key !== e.public_key || !enrolledKey || enrolledKey.status !== 'revoked') {
+    // Another finalize may have committed between the first replay lookup and
+    // these policy/key reads. Recheck its immutable result before rejecting.
+    const completed = action === 'accounts.recovery.finalize' ? await finalizedRecoveryReplay(db, e, accountId) : null;
+    if (completed) return { db, e, replay: completed };
     throw new ControlError('UNAUTHENTICATED', 401, 'Recovery key is not enrolled');
-  return { db, e };
+  }
+  return { db, e, replay: null };
 }
 
 async function requiresAdminReview(db: D1DatabaseSession, accountId: string): Promise<boolean> {
@@ -324,8 +370,9 @@ export async function requestRecovery(env: Env, input: unknown, accountId: strin
 
 export async function finalizeRecovery(env: Env, input: unknown, accountId: string): Promise<CommandResult> {
   const path = '/api/v2/accounts/' + accountId + '/recovery/finalize';
-  const { db, e } = await recoveryContext(env, input, path, 'accounts.recovery.finalize', accountId);
+  const { db, e, replay } = await recoveryContext(env, input, path, 'accounts.recovery.finalize', accountId);
   const p = versionPayload(e.payload);
+  if (replay) return replay;
   const req = await db
     .prepare("SELECT * FROM recovery_requests WHERE account_id=? AND state='pending'")
     .bind(accountId)
@@ -336,14 +383,25 @@ export async function finalizeRecovery(env: Env, input: unknown, accountId: stri
       admin_review_required: number;
       admin_reviewed_at: string | null;
     }>();
-  if (!req || req.recovery_public_key !== e.public_key)
+  if (!req || req.recovery_public_key !== e.public_key) {
+    const completed = await finalizedRecoveryReplay(db, e, accountId);
+    if (completed) return completed;
     throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Pending recovery request not found');
+  }
   if (Date.parse(req.expires_at) > Date.now())
     throw new ControlError('CONFLICT', 409, 'Recovery time-lock has not expired');
   if (req.admin_review_required && !req.admin_reviewed_at)
     throw new ControlError('FORBIDDEN', 403, 'High-value recovery requires administrator review');
   const now = iso(seconds());
   const keyId = recoveryKeyId(e.public_key);
+  // Recovery revokes the complete old authority set, including an empty set
+  // after key loss. Capture identity as well as cardinality: adding, revoking or
+  // replacing a key during planning must invalidate the whole transaction.
+  const owners = await db
+    .prepare("SELECT id FROM account_keys WHERE account_id=? AND role='owner' AND status='active' ORDER BY id")
+    .bind(accountId)
+    .all<{ id: string }>();
+  const ownerIds = JSON.stringify(owners.results.map(({ id }) => id));
   return commandResult(
     db,
     e,
@@ -358,7 +416,8 @@ export async function finalizeRecovery(env: Env, input: unknown, accountId: stri
             "UPDATE account_keys SET status='revoked',revoked_at=? WHERE account_id=? AND role='owner' AND status='active'",
           )
           .bind(seconds(), accountId),
-        guardName: 'recovery-owner-revoked-one',
+        guardName: 'recovery-owner-set-revoked',
+        expectedChanges: owners.results.length,
       },
       {
         statement: db
@@ -390,8 +449,15 @@ export async function finalizeRecovery(env: Env, input: unknown, accountId: stri
     [
       {
         name: 'recovery-key',
-        predicate: 'EXISTS(SELECT 1 FROM recovery_policies WHERE account_id=? AND recovery_public_key=?)',
-        values: [accountId, e.public_key],
+        predicate:
+          "EXISTS(SELECT 1 FROM recovery_policies p JOIN account_keys k ON k.account_id=p.account_id AND k.public_key=p.recovery_public_key WHERE p.account_id=? AND p.recovery_public_key=? AND k.id=? AND k.role='owner' AND k.status='revoked')",
+        values: [accountId, e.public_key, keyId],
+      },
+      {
+        name: 'recovery-owner-set',
+        predicate:
+          "(SELECT COUNT(*) FROM account_keys WHERE account_id=? AND role='owner' AND status='active')=? AND NOT EXISTS(SELECT 1 FROM account_keys WHERE account_id=? AND role='owner' AND status='active' AND id NOT IN (SELECT value FROM json_each(?)))",
+        values: [accountId, owners.results.length, accountId, ownerIds],
       },
       {
         name: 'recovery-version',
@@ -401,8 +467,8 @@ export async function finalizeRecovery(env: Env, input: unknown, accountId: stri
       {
         name: 'recovery-expired',
         predicate:
-          "EXISTS(SELECT 1 FROM recovery_requests WHERE id=? AND state='pending' AND expires_at<=? AND (admin_review_required=0 OR admin_reviewed_at IS NOT NULL))",
-        values: [req.id, now],
+          "EXISTS(SELECT 1 FROM recovery_requests WHERE id=? AND account_id=? AND recovery_public_key=? AND state='pending' AND expires_at<=? AND (admin_review_required=0 OR admin_reviewed_at IS NOT NULL))",
+        values: [req.id, accountId, e.public_key, now],
       },
     ],
   );
@@ -418,19 +484,16 @@ export async function reviewRecovery(env: Env, input: unknown, accountId: string
     throw new ControlError('FORBIDDEN', 403, 'Configured recovery administrator required');
   const p = reviewPayload(e.payload);
   const reviewedAt = iso(seconds());
-  const owner = await db
-    .prepare("SELECT id FROM account_keys WHERE account_id=? AND role='owner' AND status='active' ORDER BY id LIMIT 1")
-    .bind(accountId)
-    .first<{ id: string }>();
-  if (!owner) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Account not found');
   const req = await db
-    .prepare("SELECT id FROM recovery_requests WHERE id=? AND account_id=? AND state='pending'")
+    .prepare(
+      "SELECT r.id,k.id AS key_id FROM recovery_requests r JOIN recovery_policies p ON p.account_id=r.account_id AND p.recovery_public_key=r.recovery_public_key JOIN account_keys k ON k.account_id=r.account_id AND k.public_key=r.recovery_public_key AND k.status='revoked' WHERE r.id=? AND r.account_id=? AND r.state='pending'",
+    )
     .bind(p.request_id, accountId)
-    .first<{ id: string }>();
+    .first<{ id: string; key_id: string }>();
   if (!req) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Pending recovery request not found');
   return commandResult(
     db,
-    { ...e, key_id: owner.id },
+    e,
     accountId,
     'succeeded',
     req.id,
@@ -455,5 +518,9 @@ export async function reviewRecovery(env: Env, input: unknown, accountId: string
       },
     ],
     { approved: p.approved },
+    // The administrator is not an account key. This enrolled recovery key keeps
+    // the command/nonce foreign keys valid even when no old owner key is active;
+    // e and the audit actor retain the actual administrator signing identity.
+    req.key_id,
   );
 }
