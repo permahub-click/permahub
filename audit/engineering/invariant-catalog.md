@@ -203,7 +203,7 @@ Verification vocabulary: Formally proven; Exhaustively verified within a bounded
 - Preconditions: target profile explicitly selected, binding manifests/secret requirements known. Postcondition: no accidental default production deployment with incomplete control plane.
 - Code: worker package deploy command, wrangler profiles, .github/workflows/validate.yml.
 - Scenarios: missing DB/env/cron/secret, local config masquerading production, mutable action tags, incompatible dependency upgrade.
-- Status: **Refuted by source** default deploy lacks gate and bindings; moving action tags. Live deployed impact potential/unverified PH-REL-004/SEC-008; dependency audit nonzero PH-SEC-009, exploitability unverified.
+- Phase 5 status — preflight rejected the unconfigured production profile. Workflow policy and its negative fixtures passed locally (PH-REL-004, PH-SEC-008). The historical dependency audit exited nonzero. PH-SEC-009 remains open.
 
 ## Proof ledger and next verification
 
@@ -232,7 +232,7 @@ Cross-store pre-effect revocation requires a specified admission/capability line
 
 ## Phase 4 evidence update
 
-The earlier source counterexamples document the baseline. The following later observations supersede their implementation status within the tested scope. See [Phase 4 verification](phase-4-local.md) and [browser integration](phase-3-local.md).
+The earlier source counterexamples document the baseline. The following later observations supersede their implementation status within the tested scope. See [Phase 4 verification](phase-4-p2-report.md) and [browser integration](phase-3-p1-report.md).
 
 | Invariant | Later evidence | Boundary |
 | --- | --- | --- |

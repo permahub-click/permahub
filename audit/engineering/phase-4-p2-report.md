@@ -1,6 +1,6 @@
 # Phase 4 local verification
 
-Scope covers scheduler reporting, observation fairness, journal retention, device admission, Git reads and validation coverage. Earlier keyboard, auth recovery and test isolation results are in [the local integration report](phase-3-local.md). The [matrix](master-remediation-matrix.md) tracks independent findings. No production settings, external credentials or live transactions were used.
+Scope covers scheduler reporting, observation fairness, journal retention, device admission, Git reads and validation coverage. Earlier keyboard, auth recovery and test isolation results are in [the local integration report](phase-3-p1-report.md). The [matrix](master-remediation-matrix.md) tracks independent findings. No production settings, external credentials or live transactions were used.
 
 ## Scheduler and retention
 

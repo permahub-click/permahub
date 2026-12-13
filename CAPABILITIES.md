@@ -19,7 +19,7 @@ The Worker authenticates signed commands and applies resource policy. D1 holds a
 | Trusted builds, registry publication, AppForge backup and Akash execution | Fixture-only | Local adapter contracts and controlled fixtures. No live build, registry push, backup or paid deployment was verified. |
 | Akash observations | Implemented, locally tested | Trusted observations, expiry, cleanup and journal snapshots tested locally. A recorded observation does not prove final settlement. |
 | Mainnet and billing activation | Unavailable | No deployment, funding, escrow or activation is authorized by a plan row. |
-| Dashboard and CLI | Implemented, locally tested | [Browser, CLI and keyboard evidence](audit/engineering/phase-3-local.md). |
+| Dashboard and CLI | Implemented, locally tested | [Browser, CLI and keyboard evidence](audit/engineering/phase-3-p1-report.md). |
 | Production deployment | Unavailable | [Static preflight](audit/engineering/provider-readiness.md) rejects the current profile. |
 
 ## Free policy
@@ -37,6 +37,6 @@ The Worker authenticates signed commands and applies resource policy. D1 holds a
 | Logs | 1 MiB, 100 KiB/s and 7 days of retention |
 | Renewal | 56-day cycle, preparation day 52, 7-day grace and a rollback setting of 3 generations |
 
-Verified generations count toward **lifetime storage**. Eight verified generations of 60 MiB count as 480 MiB even with just 60 MiB active. Rollback settings and the 30-day attribution field do not remove older verified bytes. Active pointers, channels and retries do not multiply the same registered generation. Preparing content and unresolved publication can hold capacity until reconciliation. See the [storage projection](packages/worker/src/modules/products/API.md) and [Phase 4 operating limits](audit/engineering/phase-4-local.md).
+Verified generations count toward **lifetime storage**. Eight verified generations of 60 MiB count as 480 MiB even with just 60 MiB active. Rollback settings and the 30-day attribution field do not remove older verified bytes. Active pointers, channels and retries do not multiply the same registered generation. Preparing content and unresolved publication can hold capacity until reconciliation. See the [storage projection](packages/worker/src/modules/products/API.md) and [Phase 4 operating limits](audit/engineering/phase-4-p2-report.md).
 
 [Local development](DEVELOPMENT.md) · [Finding matrix](audit/engineering/master-remediation-matrix.md) · [Dependency inventory](audit/engineering/sbom.cdx.json)
