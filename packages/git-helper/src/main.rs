@@ -1291,7 +1291,7 @@ mod tests {
             let url = format!("permahub://ed25519:{}/{}", "a".repeat(64), name);
             assert_eq!(Remote::parse(&url).is_ok(), accepted, "{name:?}");
             assert_eq!(
-                RemoteAddress::parse(&format!("permahub://team/bucket/{name}")).is_ok(),
+                RemoteAddress::parse(&format!("permahub://team/project/bucket/{name}")).is_ok(),
                 accepted,
                 "{name:?}"
             );
