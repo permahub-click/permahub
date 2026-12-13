@@ -1,3 +1,4 @@
+import { initializeBucketGit } from '../products/bucket-git';
 import {
   ControlError,
   changedOne,
@@ -747,6 +748,7 @@ export async function createStandalone(ctx: ControlContext) {
         ctx.db
           .prepare("INSERT INTO product_resources VALUES(?,?,?,'bucket',?,1,?)")
           .bind(id, actor, project, p.name, now),
+        initializeBucketGit(ctx.db, id, actor, now),
         ctx.db.prepare("UPDATE bucket_access SET scope='standalone',workspace_id=NULL WHERE bucket_id=?").bind(id),
         setRole(ctx, 'bucket', id, actor, 'owner'),
       ],

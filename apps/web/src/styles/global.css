@@ -1,5 +1,6 @@
 /* Import the authoritative read-only source once; never fork token values here. */
 @import '../../../../design-tokens.css';
+@import './brand.css';
 
 /* V2 layout values; all colors and themes remain in the shared token source. */
 :root {

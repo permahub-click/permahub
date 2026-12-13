@@ -116,13 +116,9 @@ test('[local Worker] workspace clone URL preserves encoded names, supports repea
   await expect.poll(() => delayed).toBe(true);
   release();
   await expect(page.locator('#workspace-handle-state')).toContainText('You can change this handle');
-  const form = root.locator('[data-product-command=repository]');
-  await form.locator('..').locator('summary').click();
-  await form.locator('[name=name]').fill('source');
-  await command(page, `/api/v2/bucket/${bucket.resource_id}/repos`, () => form.locator('button[type=submit]').click());
   const record = root.locator('[data-product-records] details.record-row').first();
   await openRecord(record);
-  const suffix = `${slug}/M%C3%A3%20ngu%E1%BB%93n%20%E4%BD%A0%E5%A5%BD%20%21/source`;
+  const suffix = `${slug}/M%C3%A3%20ngu%E1%BB%93n%20%E4%BD%A0%E5%A5%BD%20%21`;
   const originalUrl = `permahub://${originalHandle}/${suffix}`;
   await expect(record.locator('code')).toHaveText(originalUrl);
   await expect(record.locator('dt')).not.toContainText(['clone_url', 'legacy_clone_url']);
@@ -177,19 +173,8 @@ test('[local Worker] personal repositories use the account handle and keep a man
   await create.locator('[name=name]').fill('Personal source');
   await command(page, '/api/v2/bucket/standalone', () => create.locator('button[type=submit]').click());
   const bucket = page.locator('#personal-buckets > section').filter({ hasText: 'Personal source' });
-  const repositories = bucket.locator('details');
-  await openRecord(repositories);
-  const form = repositories.locator('form');
-  await form.locator('[name=name]').fill('source');
-  const received = page.waitForResponse((response) =>
-    /\/api\/v2\/bucket\/[^/]+\/repos$/.test(new URL(response.url()).pathname),
-  );
-  await form.locator('button[type=submit]').click();
-  expect((await received).status()).toBe(201);
-  await expect(page.locator('#access-state')).toHaveText('Private repository created.');
-  await openRecord(repositories);
-  const record = repositories.locator('.record-row');
-  const expected = `permahub://${handle}/Personal%20source/source`;
+  const record = bucket;
+  const expected = `permahub://${handle}/Personal%20source`;
   await expect(record.locator('code')).toHaveText(expected);
   const permissionState = await page.locator('#access-state').textContent();
   await denyClipboard(page);
@@ -205,10 +190,10 @@ test('[local Worker] personal repositories use the account handle and keep a man
   await expect(page.locator('#access-state')).toHaveText(permissionState!);
 });
 
-test('[repository fixture] pagination renders legacy fallback and an explicit unavailable state without duplicate URL metadata', async ({
+test('[bucket fixture] each bucket renders its own clone URL, legacy fallback or unavailable state', async ({
   page,
 }) => {
-  // These responses cover UI pagination and fallback states, not Worker authorization.
+  // These responses cover one-to-one Git metadata and fallback states, not Worker authorization.
   const key = identity();
   const accountId = `acct_${key.public_key}`;
   const now = Math.floor(Date.now() / 1000);
@@ -227,7 +212,7 @@ test('[repository fixture] pagination renders legacy fallback and an explicit un
     kind: 'bucket',
     version: 1,
   };
-  const canonical = 'permahub://clone-team/code/Fixture%20bucket/source';
+  const canonical = 'permahub://clone-team/code/Fixture%20bucket';
   const legacy = `permahub://ed25519:${key.public_key}/legacy`;
   const repos = [
     {
@@ -265,11 +250,11 @@ test('[repository fixture] pagination renders legacy fallback and an explicit un
           pending_promotions: [],
         },
       });
-    if (path === '/api/v2/bucket/repos/query')
+    if (path === '/api/v2/bucket/git/query')
       return route.fulfill({
         json: {
-          items: payload.cursor ? repos.slice(1) : repos.slice(0, 1),
-          next_cursor: payload.cursor ? null : 'repo-next',
+          items: [repos[payload.resource_id === 'bucket_legacy' ? 1 : payload.resource_id === 'bucket_unavailable' ? 2 : 0]],
+          next_cursor: null,
           observed_at: now,
         },
       });
@@ -281,7 +266,7 @@ test('[repository fixture] pagination renders legacy fallback and an explicit un
             : path === '/api/v2/projects/query'
               ? [project]
               : path === '/api/v2/bucket/query'
-                ? [bucket]
+                ? [bucket, { ...bucket, id: 'bucket_legacy', name: 'Legacy bucket' }, { ...bucket, id: 'bucket_unavailable', name: 'Unavailable bucket' }]
                 : [],
         next_cursor: null,
         observed_at: now,
@@ -300,17 +285,17 @@ test('[repository fixture] pagination renders legacy fallback and an explicit un
   const canonicalRecord = records.locator('details').filter({ hasText: 'repo_canonical' });
   await openRecord(canonicalRecord);
   await expect(canonicalRecord.locator('code')).toHaveText(canonical);
-  await records.getByRole('button', { name: 'Load more records', exact: true }).click();
-  await expect(records.locator('details')).toHaveCount(3);
+  await page.locator('[data-product=bucket] [data-resource-select]').selectOption('bucket_legacy');
   const legacyRecord = records.locator('details').filter({ hasText: 'repo_legacy' });
   await openRecord(legacyRecord);
   await expect(legacyRecord).toContainText('Legacy clone URL:');
   await expect(legacyRecord.locator('code')).toHaveText(legacy);
-  await expect(legacyRecord.locator('pre')).not.toContainText('clone_url');
+  await expect(legacyRecord.locator('dt')).not.toContainText(['clone_url', 'legacy_clone_url']);
   await denyClipboard(page);
   await legacyRecord.getByRole('button', { name: 'Copy legacy clone URL', exact: true }).click();
   await expect(legacyRecord.getByRole('status').locator('code')).toHaveText(legacy);
   await expect(legacyRecord.locator('code').first()).toHaveText(legacy);
+  await page.locator('[data-product=bucket] [data-resource-select]').selectOption('bucket_unavailable');
   const unavailable = records.locator('details').filter({ hasText: 'repo_unavailable' });
   await openRecord(unavailable);
   await expect(unavailable).toContainText('No clone URL: this repository name is outside Git transport naming rules.');

@@ -1,4 +1,4 @@
-import { canonicalize, hex, sha256 } from '@permahub/shared';
+import { fetchNativeGateway, canonicalize, hex, sha256 } from '@permahub/shared';
 import { strictObject, literal, opaqueId, text, integer } from '@permahub/shared/contracts/v2';
 import { ControlError, resourceAccount, type ControlContext } from '../control-plane/commands';
 import { content, digest, list, positive, uniquePaths } from './contracts';
@@ -79,7 +79,7 @@ export function createNativeDevnetReadbackPort(options: ReadbackOptions): Pick<P
       for (const c of contents) {
         // Native IDs are checked here, independently of the looser metadata locator
         // grammar used for legacy-compatible drafts. URLs/encoded schemes never pass.
-        if (!/^[A-Za-z0-9_-]{43}$/.test(c.locator))
+        if (!/^[A-Za-z0-9_-]{43,44}$/.test(c.locator))
           throw new ControlError(
             'ARTIFACT_INVALID',
             422,
@@ -95,18 +95,13 @@ export function createNativeDevnetReadbackPort(options: ReadbackOptions): Pick<P
         for (const c of contents) {
           let response: Response;
           try {
-            response = await fetcher(`${gateway}/${c.locator}`, {
-              method: 'GET',
-              redirect: 'manual',
-              signal: controller.signal,
-              headers: { 'Accept-Encoding': 'identity', 'Cache-Control': 'no-cache' },
-            });
+            response = await fetchNativeGateway(gateway, c.locator, fetcher, controller.signal);
           } catch {
             throw unavailable('Irys Devnet gateway readback is unavailable');
           }
           if (response.status !== 200 || response.redirected) {
             await response.body?.cancel();
-            throw unavailable('Irys Devnet object unavailable; redirects and network fallback are disabled');
+            throw unavailable('Irys Devnet object unavailable; untrusted redirects and network fallback are disabled');
           }
           const length = response.headers.get('Content-Length');
           if (length !== null && (!/^(0|[1-9][0-9]*)$/.test(length) || Number(length) !== c.size)) {

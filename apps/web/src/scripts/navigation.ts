@@ -3,7 +3,7 @@ export const destinations = {
   overview: { label: 'Overview', description: 'Your signed workspace, projects and all four Free product workflows.' },
   buckets: {
     label: 'Bucket',
-    description: 'Manage Bucket metadata, repository records and generation references, or explore legacy public Git.',
+    description: 'Create Git buckets, copy clone URLs, manage access and view content generations.',
   },
   sites: {
     label: 'Static Sites',

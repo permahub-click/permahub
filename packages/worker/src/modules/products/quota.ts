@@ -61,17 +61,14 @@ export function projectCountQuota(ctx: ControlContext, workspaceId: string): Sql
   });
 }
 
-export function repositoryCountQuota(ctx: ControlContext, bucketId: string): SqlGuard {
+export function repositoryCountQuota(ctx: ControlContext, projectId: string): SqlGuard {
   return countQuotaGuard(ctx, {
     name: 'quota:repositories',
-    noun: 'repository per workspace',
+    noun: 'bucket per workspace',
     limit: 'repository_count_limit',
     countSql:
-      'SELECT COUNT(*) FROM bucket_repositories r ' +
-      'JOIN product_resources b ON b.id=r.bucket_id JOIN projects p ON p.id=b.project_id ' +
-      'WHERE p.workspace_id=(SELECT p2.workspace_id FROM product_resources b2 ' +
-      'JOIN projects p2 ON p2.id=b2.project_id WHERE b2.id=?)',
-    values: [bucketId],
+      "SELECT COUNT(*) FROM product_resources b JOIN projects p ON p.id=b.project_id WHERE b.kind='bucket' AND p.workspace_id=(SELECT workspace_id FROM projects WHERE id=?)",
+    values: [projectId],
     maximum: 20,
   });
 }

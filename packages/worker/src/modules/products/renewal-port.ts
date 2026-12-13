@@ -55,7 +55,7 @@ function localContents(value: unknown): StorageRenewalContent[] {
     }),
   );
   uniquePaths(result);
-  if (result.some((c) => !/^[A-Za-z0-9_-]{43}$/.test(c.locator))) throw unavailable();
+  if (result.some((c) => !/^[A-Za-z0-9_-]{43,44}$/.test(c.locator))) throw unavailable();
   return result.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 function receipt(value: unknown): { receiptRef: string } {

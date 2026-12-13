@@ -1,110 +1,371 @@
 ---
-import '../styles/global.css';
-import Icon from './Icon.astro';
-
+import '../styles/landing.css';
+import Brand from './Brand.astro';
+import BrandHead from './BrandHead.astro';
+import ThemeToggle from './ThemeToggle.astro';
 interface Props { dashboardUrl?: string; siteUrl?: string }
-const {
-  dashboardUrl = '',
-  siteUrl = import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.click',
-} = Astro.props;
-const base = dashboardUrl.replace(/\/+$/, '');
-const siteBase = siteUrl.replace(/\/+$/, '');
-const canonicalUrl = new URL('/', siteUrl).href;
-const homeUrl = base ? canonicalUrl : '/';
-const docs = `${siteBase}/docs/`;
-const overview = `${base}/overview`;
-const description = 'Bring files, Git repositories, websites, Sandbox previews and application metadata into one Permahub workspace.';
-const title = 'Permahub · A home for what you build';
-const products = [
-  { route: 'buckets', icon: 'buckets' as const, name: 'Bucket', task: 'Store files & Git', description: 'Keep bucket and repository records together with their content generations. Explore public Git history from the same workspace.' },
-  { route: 'sites', icon: 'sites' as const, name: 'Static Sites', task: 'Publish a website', description: 'Create releases from verified Site content, review activation history, and manage your assigned address.' },
-  { route: 'fullstack', icon: 'fullstack' as const, name: 'Fullstack', task: 'Run a Preview', description: 'Prepare services and digest-pinned releases. Request an explicit, time-limited Akash Sandbox Preview when policy allows.' },
-  { route: 'appforge', icon: 'appforge' as const, name: 'AppForge', task: 'Version an application', description: 'Keep application metadata, manifests and artifact references in immutable releases, with verification evidence alongside them.' },
-];
-const exampleFiles = [
-  { name: 'index.html', type: 'HTML' },
-  { name: 'assets/main.js', type: 'JavaScript' },
-  { name: 'assets/style.css', type: 'Stylesheet' },
-];
+const { dashboardUrl = '', siteUrl = import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.click' } = Astro.props;
+const overview = `${dashboardUrl.replace(/\/+$/, '')}/overview`;
+const docs = `${siteUrl.replace(/\/+$/, '')}/docs/`;
 ---
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f7f9f6" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#101211" media="(prefers-color-scheme: dark)" />
-    <meta name="description" content={description} />
-    <link rel="canonical" href={canonicalUrl} />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='13' fill='%23d2ef9b'/%3E%3Cpath d='M13 11h8v5c2-4 5-6 10-6 8 0 13 6 13 15S39 40 31 40c-4 0-7-2-9-5v12h-9V11Zm16 22c4 0 6-3 6-8s-2-8-6-8-7 3-7 8 3 8 7 8Z' fill='%23182112'/%3E%3C/svg%3E" />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:url" content={canonicalUrl} />
-    <title>{title}</title>
-    <script is:inline>
-      try { const theme = localStorage.getItem('permahub-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch { /* Use system theme. */ }
-    </script>
-  </head>
-  <body class="marketing">
-    <a class="skip" href="#main">Skip to content</a>
-    <header class="marketing-header">
-      <a class="brand" href={homeUrl} aria-label="Permahub home"><span class="brand-mark" aria-hidden="true">p/</span>permahub.</a>
-      <nav aria-label="Main navigation">
-        <a href="#products">Products</a>
-        <a href={docs}>Documentation</a>
-        <a href={overview}>Workspace</a>
-      </nav>
-      <div class="actions"><a class="button ink" href={overview}>Get started <Icon name="arrow" /></a></div>
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Permahub — Code Without Permission</title>
+<meta name="description" content="Decentralized Git, sites and Akash Sandbox previews. Your key. Your code." />
+<link rel="canonical" href={new URL('/', siteUrl).href} />
+<BrandHead />
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased selection:bg-dark-primary selection:text-dark-on-primary">
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Minimalist Floating Header -->
+    <header class="sticky top-0 z-30 bg-dark-surface border-b border-dark-outline">
+      <div class="max-w-7xl mx-auto px-6 md:px-10 py-4 flex items-center justify-between gap-6">
+        <a href="/" class="inline-flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-sm">
+          <Brand />
+
+        </a>
+
+        <nav aria-label="Primary navigation" class="hidden lg:flex items-center gap-10">
+          <a href="#ethos" class="font-mono text-mono-sm uppercase text-dark-on-surface-muted hover:text-dark-primary transition-colors" data-design-text-token="mono-sm">./ethos</a>
+          <a href="#stack" class="font-mono text-mono-sm uppercase text-dark-on-surface-muted hover:text-dark-primary transition-colors" data-design-text-token="mono-sm">./stack</a>
+          <a href="#sovereign" class="font-mono text-mono-sm uppercase text-dark-on-surface-muted hover:text-dark-primary transition-colors" data-design-text-token="mono-sm">./identity</a>
+        </nav>
+
+        <ThemeToggle />
+        <a href={overview} class="inline-flex items-center justify-center gap-2 bg-dark-primary text-dark-on-primary px-4 sm:px-5 py-2 rounded font-body text-label-lg hover:bg-dark-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary shrink-0">
+          <span data-design-text-token="label-lg">Open Workspace</span>
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_outward</span>
+        </a>
+      </div>
     </header>
-    <main class="landing-main" id="main" tabindex="-1">
-      <section class="landing-hero" aria-labelledby="landing-title">
-        <div>
-          <p class="eyebrow">YOUR CODE. YOUR RELEASES. YOUR IDENTITY.</p>
-          <h1 id="landing-title">A home for<br />what you <em>build.</em></h1>
-          <p class="lede">From the first repository to the next release. Bring files, websites, Sandbox previews and application metadata into one workspace.</p>
-          <div class="actions">
-            <a class="button ink" href={overview}>Open your workspace <Icon name="arrow" /></a>
-            <a class="button" href="#products">Explore the products</a>
-          </div>
-          <p class="fine">Four products in Free. Storage uses renewable Irys Devnet content. Compute is Akash Sandbox Preview with configured limits.</p>
-        </div>
-        <figure class="hero-window" aria-labelledby="example-title" aria-describedby="example-caption">
-          <div class="window-top"><span class="mono">northstar / static-sites / docs</span><span>Example workspace</span></div>
-          <div class="window-body">
-            <div class="spread"><div><span class="small muted">EXAMPLE STATIC SITE</span><h2 id="example-title">Northstar docs</h2></div><span class="resource-symbol"><Icon name="sites" /></span></div>
-            <ul class="window-files" aria-label="Example files">
-              {exampleFiles.map(file => <li class="window-file"><Icon name="file" /><span class="mono">{file.name}</span><small>{file.type}</small></li>)}
-            </ul>
-            <div class="publish-proof">
-              <div class="spread"><strong>Example release r18</strong><span class="badge success"><Icon name="check" />Example: content active</span></div>
-              <div class="proof-steps"><span>Example: 24 assets verified</span><Icon name="arrow" /><span>Release activated</span></div>
-              <p>Content activation, routing and TLS are separate checks in your workspace.</p>
+
+    <main id="main" class="flex-1" tabindex="-1">
+
+      <!-- 1. MONUMENTAL HERO (Apple scale + CommandOSS prompt + UyDev minimalism) -->
+      <section class="border-b border-dark-outline">
+        <div class="max-w-7xl mx-auto px-6 md:px-10 pt-16 md:pt-24 pb-16 md:pb-24 flex flex-col items-center text-center gap-8">
+          <p class="font-mono text-mono-sm uppercase text-dark-primary" data-design-text-token="mono-sm">
+            PERMAHUB@IRYS:~$ ./SOVEREIGN_GIT
+          </p>
+
+          <h1 id="landing-title" class="font-headline text-display-xl-mobile lg:text-display-xl text-dark-on-surface max-w-5xl text-balance" data-design-text-token="display-xl">
+            CODE WITHOUT <span class="text-dark-primary">PERMISSION.</span>
+          </h1>
+
+          <p class="font-body text-body-lg text-dark-on-surface-muted max-w-2xl text-pretty" data-design-text-token="body-lg">
+            Decentralized Git, permanent sites, and Akash sandboxes for builders who refuse centralized GitHub lock-in.
+          </p>
+
+          <div class="flex flex-wrap items-center justify-center gap-4 pt-2">
+            <a href={overview} class="inline-flex items-center justify-center gap-2 bg-dark-primary text-dark-on-primary px-7 py-3.5 rounded font-body text-label-lg hover:bg-dark-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+              <span data-design-text-token="label-lg">Launch Workspace</span>
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+            </a>
+
+            <div class="inline-flex items-center gap-3 bg-dark-surface-low border border-dark-outline rounded px-4 py-3">
+              <span class="font-mono text-mono-md text-dark-primary select-none" data-design-text-token="mono-md">$</span>
+              <code id="hero-cli-cmd" class="font-mono text-mono-md text-dark-on-surface" data-design-text-token="mono-md">permahub init</code>
+              <button id="hero-copy-btn" type="button" aria-label="Copy command" class="text-dark-on-surface-muted hover:text-dark-primary transition-colors flex items-center">
+                <span id="hero-copy-icon" class="material-symbols-outlined text-title-lg" aria-hidden="true">content_copy</span>
+              </button>
             </div>
           </div>
-          <figcaption id="example-caption" class="preview-caption">Illustrative example only. These files and release states are sample content, not live workspace data.</figcaption>
-        </figure>
-      </section>
-      <nav class="platform-strip" aria-label="Explore Permahub products">
-        {products.map(product => <a href={`${base}/${product.route}`}><Icon name={product.icon} /><span><strong>{product.name}</strong><small>{product.task}</small></span></a>)}
-      </nav>
-      <section class="editorial" id="products" aria-labelledby="products-title">
-        <div>
-          <p class="eyebrow">ONE WORKSPACE. FOUR WAYS TO BUILD.</p>
-          <h2 id="products-title">Start with what you’re making.</h2>
-          <p>Keep your work connected, from source and content to releases and their evidence. Choose a product to see the next step.</p>
-          <a class="link-button" href={docs}>Read the setup guide <Icon name="arrow" /></a>
+
+          <!-- Apple-style Wide Interactive Terminal Stage -->
+          <div class="w-full max-w-4xl mt-6 bg-dark-surface-low border border-dark-outline rounded-lg overflow-hidden text-left">
+            <div class="px-5 py-3 border-b border-dark-outline flex flex-wrap items-center justify-between gap-4 bg-dark-surface-card">
+              <div class="flex items-center gap-2" role="tablist" aria-label="Example command stage">
+                <button role="tab" id="stage-push" aria-controls="stage-terminal" tabindex="0" aria-selected="true" data-stage-tab="push" class="px-3 py-1 rounded-sm bg-dark-surface text-dark-primary font-mono text-mono-sm transition-colors" data-design-text-token="mono-sm">git push</button>
+                <button role="tab" id="stage-site" aria-controls="stage-terminal" tabindex="-1" aria-selected="false" data-stage-tab="site" class="px-3 py-1 rounded-sm text-dark-on-surface-muted hover:text-dark-on-surface font-mono text-mono-sm transition-colors" data-design-text-token="mono-sm">deploy site</button>
+                <button role="tab" id="stage-sandbox" aria-controls="stage-terminal" tabindex="-1" aria-selected="false" data-stage-tab="sandbox" class="px-3 py-1 rounded-sm text-dark-on-surface-muted hover:text-dark-on-surface font-mono text-mono-sm transition-colors" data-design-text-token="mono-sm">boot akash</button>
+              </div>
+              <span class="font-mono text-mono-sm text-dark-on-surface-muted">ILLUSTRATIVE EXAMPLE</span><span id="stage-status" class="font-mono text-mono-sm text-dark-primary tabular-nums" data-design-text-token="mono-sm">IRYS DEVNET · VERIFIED</span>
+            </div>
+
+            <div class="p-6 md:p-8 flex flex-col gap-3">
+              <pre role="tabpanel" aria-labelledby="stage-push" tabindex="0" id="stage-terminal" class="font-mono text-mono-md text-dark-on-surface overflow-x-auto leading-relaxed" data-design-text-token="mono-md">$ git push permahub main
+→ Hashing 24 objects with local ed25519 key...
+✓ Anchored on Irys Devnet: irys://tx/8f2a9c41...d91e
+✓ Mirror-free. Censorship-resistant. Zero custodian.</pre>
+            </div>
+          </div>
         </div>
-        <div>
-          {products.map((product, index) => <article class="product-chapter"><span class="index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><div><h3><a href={`${base}/${product.route}`}>{product.task}</a></h3><p>{product.description}</p></div><Icon name="arrow" /></article>)}
+      </section>
+
+      <!-- 2. COMMANDOSS-INSPIRED SWISS GRID MANIFESTO (Why leave GitHub?) -->
+      <section id="ethos" class="border-b border-dark-outline">
+        <div class="max-w-7xl mx-auto px-6 md:px-10">
+          <div class="grid grid-cols-1 lg:grid-cols-12">
+
+            <!-- Left Manifesto Column -->
+            <div class="lg:col-span-5 py-16 md:py-24 lg:pr-12 lg:border-r border-dark-outline flex flex-col justify-between gap-8">
+              <div class="flex flex-col gap-5">
+                <span class="font-mono text-mono-sm text-dark-primary" data-design-text-token="mono-sm">01 / ETHOS</span>
+                <h2 class="font-headline text-display-lg-mobile md:text-display-lg text-dark-on-surface text-balance" data-design-text-token="display-lg">
+                  Centralized hosts rent you your own code.
+                </h2>
+                <p class="font-body text-body-md text-dark-on-surface-muted text-pretty" data-design-text-token="body-md">
+                  One policy update, one opaque takedown, or one billing lock—and your repositories vanish. Permahub replaces corporate gatekeepers with cryptographic ownership.
+                </p>
+              </div>
+              <span class="font-mono text-mono-sm text-dark-on-surface-muted" data-design-text-token="mono-sm">BUILT FOR SOLO BUILDERS &amp; SOVEREIGN TEAMS</span>
+            </div>
+
+            <!-- Right Stark Comparison Rows -->
+            <div class="lg:col-span-7 divide-y divide-dark-outline">
+              <div class="py-10 lg:pl-12 flex flex-col gap-2">
+                <span class="font-mono text-mono-sm text-dark-on-surface-muted uppercase" data-design-text-token="mono-sm">Storage &amp; History</span>
+                <p class="font-headline text-headline-md text-dark-on-surface" data-design-text-token="headline-md">
+                  Immutable Irys buckets instead of revocable cloud repos.
+                </p>
+              </div>
+              <div class="py-10 lg:pl-12 flex flex-col gap-2">
+                <span class="font-mono text-mono-sm text-dark-on-surface-muted uppercase" data-design-text-token="mono-sm">Compute &amp; Previews</span>
+                <p class="font-headline text-headline-md text-dark-on-surface" data-design-text-token="headline-md">
+                  Digest-pinned Akash Sandboxes instead of locked CI runners.
+                </p>
+              </div>
+              <div class="py-10 lg:pl-12 flex flex-col gap-2">
+                <span class="font-mono text-mono-sm text-dark-on-surface-muted uppercase" data-design-text-token="mono-sm">Identity &amp; Keys</span>
+                <p class="font-headline text-headline-md text-dark-on-surface" data-design-text-token="headline-md">
+                  In-memory signing keys instead of server-held credentials.
+                </p>
+              </div>
+            </div>
+
+          </div>
         </div>
       </section>
-      <section class="manifesto" aria-labelledby="identity-heading">
-        <div><h2 id="identity-heading">Your identity. Your workspace.</h2><p>Browser sign-in saves a device key across reloads. You can remove it in Settings. Imported CLI keys stay in page memory and clear on reload.</p></div>
-        <a class="button primary" href={overview}>Open your workspace <Icon name="arrow" /></a>
+
+      <!-- 3. UYDEV + APPLE SCULPTURAL STACK SWITCHER (Replaces 4 repetitive cards!) -->
+      <section id="stack" class="border-b border-dark-outline bg-dark-surface-low">
+        <div class="max-w-7xl mx-auto px-6 md:px-10 py-16 md:py-24">
+          <div class="flex flex-col gap-3 mb-12">
+            <span class="font-mono text-mono-sm text-dark-primary" data-design-text-token="mono-sm">PERMAHUB@IRYS:~$ ./STACK</span>
+            <p class="font-body text-body-md text-dark-on-surface-muted" data-design-text-token="body-md">
+              Four primitives. Select one to inspect how it ships.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+            <!-- Left: Oversized Sculptural Type List -->
+            <div class="lg:col-span-6 flex flex-col divide-y divide-dark-outline">
+              <button type="button" data-stack-btn="bucket" aria-pressed="true" class="py-5 text-left flex items-center justify-between gap-4 group focus-visible:outline-none">
+                <span class="font-headline text-display-lg-mobile md:text-display-lg text-dark-primary transition-colors" data-design-text-token="display-lg">Bucket</span>
+                <span class="font-mono text-mono-sm text-dark-primary" data-design-text-token="mono-sm">01</span>
+              </button>
+
+              <button type="button" data-stack-btn="sites" aria-pressed="false" class="py-5 text-left flex items-center justify-between gap-4 group focus-visible:outline-none">
+                <span class="font-headline text-display-lg-mobile md:text-display-lg text-dark-on-surface-muted group-hover:text-dark-on-surface transition-colors" data-design-text-token="display-lg">Static Sites</span>
+                <span class="font-mono text-mono-sm text-dark-on-surface-muted" data-design-text-token="mono-sm">02</span>
+              </button>
+
+              <button type="button" data-stack-btn="fullstack" aria-pressed="false" class="py-5 text-left flex items-center justify-between gap-4 group focus-visible:outline-none">
+                <span class="font-headline text-display-lg-mobile md:text-display-lg text-dark-on-surface-muted group-hover:text-dark-on-surface transition-colors" data-design-text-token="display-lg">Fullstack</span>
+                <span class="font-mono text-mono-sm text-dark-on-surface-muted" data-design-text-token="mono-sm">03</span>
+              </button>
+
+              <button type="button" data-stack-btn="appforge" aria-pressed="false" class="py-5 text-left flex items-center justify-between gap-4 group focus-visible:outline-none">
+                <span class="font-headline text-display-lg-mobile md:text-display-lg text-dark-on-surface-muted group-hover:text-dark-on-surface transition-colors" data-design-text-token="display-lg">AppForge</span>
+                <span class="font-mono text-mono-sm text-dark-on-surface-muted" data-design-text-token="mono-sm">04</span>
+              </button>
+            </div>
+
+            <!-- Right: Single Focused Stage -->
+            <div class="lg:col-span-6 bg-dark-surface border border-dark-outline rounded-lg p-8 flex flex-col gap-6">
+              <div class="flex items-center justify-between gap-4 border-b border-dark-outline pb-4">
+                <span id="stack-eyebrow" class="font-mono text-mono-sm text-dark-primary uppercase" data-design-text-token="mono-sm">STORE FILES &amp; GIT</span>
+                <span id="stack-badge" class="font-mono text-mono-sm text-dark-on-surface-muted" data-design-text-token="mono-sm">Irys Devnet</span>
+              </div>
+
+              <h3 id="stack-title" class="font-headline text-headline-md text-dark-on-surface" data-design-text-token="headline-md">
+                Permanent Git history with content-addressed snapshots.
+              </h3>
+
+              <p id="stack-desc" class="font-body text-body-md text-dark-on-surface-muted text-pretty" data-design-text-token="body-md">
+                Every commit and file generation lives in your sovereign bucket—verifiable, forkable, and immune to centralized account bans.
+              </p>
+
+              <div class="bg-dark-surface-card border border-dark-outline rounded p-4">
+                <code id="stack-cmd" class="font-mono text-mono-md text-dark-primary" data-design-text-token="mono-md">$ permahub bucket push ./repo --git</code>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
-      <footer class="landing-footer"><span>Permahub · Irys Devnet / Akash Sandbox</span><a href={docs}>Quickstart &amp; documentation <Icon name="arrow" /></a></footer>
+
+      <!-- 4. STARK CLOSING STATEMENT -->
+      <section id="sovereign" class="max-w-7xl mx-auto px-6 md:px-10 py-20 md:py-28 flex flex-col items-center text-center gap-8">
+        <span class="font-mono text-mono-sm text-dark-primary uppercase" data-design-text-token="mono-sm">ZERO CUSTODY · IN-MEMORY SIGNING</span>
+
+        <h2 class="font-headline text-display-lg-mobile md:text-display-lg text-dark-on-surface max-w-3xl text-balance" data-design-text-token="display-lg">
+          Your key. Your code. Forever.
+        </h2>
+
+        <p class="font-body text-body-lg text-dark-on-surface-muted max-w-xl text-pretty" data-design-text-token="body-lg">
+          Load your CLI identity in the browser. Signing keys stay strictly in page memory and clear the moment you reload.
+        </p>
+
+        <a href={overview} class="inline-flex items-center justify-center gap-2 bg-dark-primary text-dark-on-primary px-8 py-4 rounded font-body text-label-lg hover:bg-dark-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+          <span data-design-text-token="label-lg">Open Your Workspace</span>
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+        </a>
+      </section>
+
     </main>
-  </body>
+
+    <!-- Minimal Swiss Footer -->
+    <footer class="border-t border-dark-outline bg-dark-surface">
+      <div class="max-w-7xl mx-auto px-6 md:px-10 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <span class="font-mono text-mono-sm text-dark-on-surface-muted" data-design-text-token="mono-sm">PERMAHUB · IRYS DEVNET + AKASH SANDBOX</span>
+        <div class="flex items-center gap-6">
+          <a href="#ethos" class="font-mono text-mono-sm text-dark-on-surface-muted hover:text-dark-primary transition-colors" data-design-text-token="mono-sm">ETHOS</a>
+          <a href="#stack" class="font-mono text-mono-sm text-dark-on-surface-muted hover:text-dark-primary transition-colors" data-design-text-token="mono-sm">STACK</a>
+          <a href={docs} class="font-mono text-mono-sm text-dark-primary hover:underline" data-design-text-token="mono-sm">DOCS →</a>
+        </div>
+      </div>
+    </footer>
+
+  </div>
+
+  <script is:inline>
+    (function () {
+      // Hero copy button
+      var copyBtn = document.getElementById('hero-copy-btn');
+      var copyIcon = document.getElementById('hero-copy-icon');
+      var cliCmd = document.getElementById('hero-cli-cmd');
+      if (copyBtn && cliCmd) {
+        copyBtn.addEventListener('click', async function () {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            try { await navigator.clipboard.writeText(cliCmd.textContent.trim()); } catch { copyBtn.setAttribute('aria-label', 'Copy failed. Select the command to copy.'); return; }
+          } else { return; }
+          copyIcon.textContent = 'check';
+          setTimeout(function () {
+            copyIcon.textContent = 'content_copy';
+          }, 1500);
+        });
+      }
+
+      // Hero interactive terminal stage
+      var stageData = {
+        push: {
+          status: 'IRYS DEVNET · VERIFIED',
+          terminal: '$ git push permahub main\n→ Hashing 24 objects with local ed25519 key...\n✓ Anchored on Irys Devnet: irys://tx/8f2a9c41...d91e\n✓ Mirror-free. Censorship-resistant. Zero custodian.'
+        },
+        site: {
+          status: 'RELEASE R18 · TLS ACTIVE',
+          terminal: '$ permahub sites deploy ./dist --activate\n→ Verifying 24 static assets against manifest...\n✓ Live at https://northstar.permahub.dev\n✓ Content activation & TLS verified.'
+        },
+        sandbox: {
+          status: 'AKASH SANDBOX · 200 OK',
+          terminal: '$ permahub sandbox up --digest sha256:9b81e402\n→ Requesting isolated Akash compute lease (45m TTL)...\n✓ Preview running on decentralized provider\n✓ Zero cloud vendor lock-in.'
+        }
+      };
+
+      var stageTabs = document.querySelectorAll('[data-stage-tab]');
+      var stageStatus = document.getElementById('stage-status');
+      var stageTerminal = document.getElementById('stage-terminal');
+
+      stageTabs.forEach(function (tab, index) {
+        tab.addEventListener('keydown', function (event) {
+          var next = event.key === 'ArrowRight' ? (index + 1) % stageTabs.length : event.key === 'ArrowLeft' ? (index + stageTabs.length - 1) % stageTabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? stageTabs.length - 1 : -1;
+          if (next < 0) return;
+          event.preventDefault(); stageTabs[next].focus(); stageTabs[next].click();
+        });
+        tab.addEventListener('click', function () {
+          var key = tab.getAttribute('data-stage-tab');
+          stageTabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+            t.tabIndex = active ? 0 : -1;
+            if (active) {
+              t.classList.add('bg-dark-surface', 'text-dark-primary');
+              t.classList.remove('text-dark-on-surface-muted');
+            } else {
+              t.classList.remove('bg-dark-surface', 'text-dark-primary');
+              t.classList.add('text-dark-on-surface-muted');
+            }
+          });
+          if (stageData[key]) {
+            stageStatus.textContent = stageData[key].status;
+            stageTerminal.textContent = stageData[key].terminal;
+            stageTerminal.setAttribute('aria-labelledby', tab.id);
+          }
+        });
+      });
+
+      // Sculptural Stack Switcher
+      var stackData = {
+        bucket: {
+          eyebrow: 'STORE FILES & GIT',
+          badge: 'Irys Devnet',
+          title: 'Permanent Git history with content-addressed snapshots.',
+          desc: 'Every commit and file generation lives in your sovereign bucket—verifiable, forkable, and immune to centralized account bans.',
+          cmd: '$ permahub bucket push ./repo --git'
+        },
+        sites: {
+          eyebrow: 'PUBLISH A WEBSITE',
+          badge: 'TLS & Routing',
+          title: 'Zero-gatekeeper static hosting with verified releases.',
+          desc: 'Activate deterministic site releases directly from your workspace with automated routing and cryptographic asset checks.',
+          cmd: '$ permahub sites release ./docs --activate'
+        },
+        fullstack: {
+          eyebrow: 'RUN A PREVIEW',
+          badge: 'Akash Sandbox',
+          title: 'Ephemeral fullstack compute pinned to your digest.',
+          desc: 'Boot time-limited Akash Sandbox previews on decentralized providers whenever your team needs live backend testing.',
+          cmd: '$ permahub sandbox up --digest sha256:9b81'
+        },
+        appforge: {
+          eyebrow: 'VERSION AN APPLICATION',
+          badge: 'ed25519 Signed',
+          title: 'Immutable release manifests with cryptographic proof.',
+          desc: 'Ship application metadata and artifact references signed by your in-memory key—auditable by anyone, owned by you.',
+          cmd: '$ permahub release verify v2.4.0 --strict'
+        }
+      };
+
+      var stackBtns = document.querySelectorAll('[data-stack-btn]');
+      var stackEyebrow = document.getElementById('stack-eyebrow');
+      var stackBadge = document.getElementById('stack-badge');
+      var stackTitle = document.getElementById('stack-title');
+      var stackDesc = document.getElementById('stack-desc');
+      var stackCmd = document.getElementById('stack-cmd');
+
+      stackBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var key = btn.getAttribute('data-stack-btn');
+          stackBtns.forEach(function (b) {
+            var active = b === btn;
+            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+            var spans = b.querySelectorAll('span');
+            if (active) {
+              spans[0].classList.add('text-dark-primary');
+              spans[0].classList.remove('text-dark-on-surface-muted');
+              spans[1].classList.add('text-dark-primary');
+              spans[1].classList.remove('text-dark-on-surface-muted');
+            } else {
+              spans[0].classList.remove('text-dark-primary');
+              spans[0].classList.add('text-dark-on-surface-muted');
+              spans[1].classList.remove('text-dark-primary');
+              spans[1].classList.add('text-dark-on-surface-muted');
+            }
+          });
+          if (stackData[key]) {
+            stackEyebrow.textContent = stackData[key].eyebrow;
+            stackBadge.textContent = stackData[key].badge;
+            stackTitle.textContent = stackData[key].title;
+            stackDesc.textContent = stackData[key].desc;
+            stackCmd.textContent = stackData[key].cmd;
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body>
 </html>

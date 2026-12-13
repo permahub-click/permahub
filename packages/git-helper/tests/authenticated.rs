@@ -49,6 +49,17 @@ fn verify_envelope(value: &Value, path: &str, public: &str) {
 }
 #[test]
 fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
+    private_transport("legacy");
+}
+#[test]
+fn personal_bucket_alias_uses_private_clone_and_push() {
+    private_transport("personal");
+}
+#[test]
+fn workspace_bucket_alias_uses_private_clone_and_push() {
+    private_transport("workspace");
+}
+fn private_transport(kind: &str) {
     let source = tempfile::tempdir().unwrap();
     let repo = Repository::init(source.path()).unwrap();
     let content: Vec<u8> = (0..1_100_001).map(|i| (i % 251) as u8).collect();
@@ -78,6 +89,11 @@ fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
         );
     }
     let owner = format!("ed25519:{}", "c".repeat(64));
+    let alias_url = if kind == "workspace" {
+        "permahub://team/project/Archive%20%E2%9C%93"
+    } else {
+        "permahub://member/Archive%20%E2%9C%93"
+    };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -172,8 +188,15 @@ fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
                 let envelope: Value =
                     serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
                 verify_envelope(&envelope, &path, &public_for_server);
-                if path == "/api/v2/bucket/repos/query" {
-                    assert_eq!(envelope["action"], "bucket.repos.query");
+                if path == "/api/v2/git/resolve" {
+                    assert_eq!(envelope["action"], "git.resolve");
+                    assert_eq!(envelope["payload"]["url"], alias_url);
+                    (
+                        200,
+                        json!({"legacy_owner":canonical_owner,"repo":"repo","bucket_id":"bucket-private","clone_url":alias_url,"legacy_clone_url":format!("permahub://{canonical_owner}/repo"),"authenticated":true}),
+                    )
+                } else if path == "/api/v2/bucket/git/query" {
+                    assert_eq!(envelope["action"], "bucket.git.query");
                     (
                         200,
                         json!({"items":[{"bucket_id":"bucket-private","name":"repo","legacy_owner":canonical_owner}],"next_cursor":null}),
@@ -351,7 +374,12 @@ fn saved_account_clone_and_collaborator_push_use_private_signed_transport() {
         discovery["managed"], true,
         "unexpected discovery {discovery}"
     );
-    let cloned = git(&["clone", &format!("permahub://{owner}/repo"), "clone"]);
+    let remote_url = if kind == "legacy" {
+        format!("permahub://{owner}/repo")
+    } else {
+        alias_url.to_string()
+    };
+    let cloned = git(&["clone", &remote_url, "clone"]);
     if !cloned.status.success() {
         done.store(true, Ordering::Relaxed);
         server.join().unwrap();

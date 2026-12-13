@@ -1,7 +1,7 @@
-import { GATEWAY, TX_RE, DIRECT_LIMIT, reconstruct, encoder, hex, type ObjectMapping, type PathManifest, SHA1_RE, OWNER_RE, parseTree } from '@permahub/shared';
+import { fetchNativeGateway, GATEWAY, TX_RE, DIRECT_LIMIT, reconstruct, encoder, hex, type ObjectMapping, type PathManifest, SHA1_RE, OWNER_RE, parseTree } from '@permahub/shared';
 import type { StorageRenewalPort, TrustedObservationPort } from './modules/products/reconciliation';
 import type { OutboxEvent } from './modules/control-plane/delivery';
-export interface Env { GIT_READ_LIMITER?: RateLimit; WORKOS_CLIENT_ID?: string; WORKOS_API_KEY?: string; WORKOS_REDIRECT_URI?: string; AUTH_WEB_ORIGIN?: string; STORAGE_RENEWAL?: StorageRenewalPort; AKASH_OBSERVATION_ADAPTER?: TrustedObservationPort; RENEWAL_PUBLISHER_URL?: string; RENEWAL_PUBLISHER_TOKEN?: string; OUTBOX_EVENTS?: { send(event: OutboxEvent): Promise<void> }; WORKLOAD_CREDENTIALS?: { revoke(input: { accountId: string; workloadId: string; generation: number }): Promise<void> }; ENABLE_V2_IRYS_WRITE?: string; PERMAHUB_ENV?: string; ALLOW_LEGACY_FALLBACK?: string; IRYS_DEVNET_GATEWAY?: string; IRYS_DEVNET_URL?: string; IRYS_DEVNET_API_KEY?: string; RECOVERY_ADMIN_PUBLIC_KEY?: string; CONTROL_DB?: D1Database; CONTROL_ENVIRONMENT?: 'local' | 'sandbox' | 'production'; PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
+export interface Env { GIT_READ_LIMITER?: RateLimit; WORKOS_CLIENT_ID?: string; WORKOS_API_KEY?: string; WORKOS_REDIRECT_URI?: string; AUTH_WEB_ORIGIN?: string; STORAGE_RENEWAL?: StorageRenewalPort; AKASH_OBSERVATION_ADAPTER?: TrustedObservationPort; RENEWAL_PUBLISHER_URL?: string; RENEWAL_PUBLISHER_TOKEN?: string; OUTBOX_EVENTS?: { send(event: OutboxEvent): Promise<void> }; WORKLOAD_CREDENTIALS?: { revoke(input: { accountId: string; workloadId: string; generation: number }): Promise<void> }; GIT_STORAGE_MODE?: 'free'; ENABLE_V2_IRYS_WRITE?: string; PERMAHUB_ENV?: string; ALLOW_LEGACY_FALLBACK?: string; IRYS_DEVNET_GATEWAY?: string; IRYS_DEVNET_URL?: string; IRYS_DEVNET_API_KEY?: string; RECOVERY_ADMIN_PUBLIC_KEY?: string; CONTROL_DB?: D1Database; CONTROL_ENVIRONMENT?: 'local' | 'sandbox' | 'production'; PERMAHUB_SYSTEM_OWNER?: string; PERMAHUB_KV: KVNamespace; REPOS: DurableObjectNamespace; OBJECTS: DurableObjectNamespace }
 export class DurableKV {
   private queues = new Map<string, Promise<void>>();
   constructor(private ctx: DurableObjectState, private env: Env) { ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS kv_writes (key TEXT PRIMARY KEY, written INTEGER NOT NULL)'); }
@@ -51,6 +51,10 @@ export async function gateway(id: string, nativeGateway?: string): Promise<Uint8
   }
   let url = new URL(`${origin}/${id}`);
   const signal = AbortSignal.timeout(30_000);
+  if (nativeGateway) {
+    try { return await boundedBody(await fetchNativeGateway(origin, id, fetch, signal), DIRECT_LIMIT); }
+    catch { throw new HttpError(502, 'Native Devnet gateway read failed'); }
+  }
   for (let redirects = 0; ; redirects++) {
     const response = await fetch(url.href, { redirect: 'manual', signal });
     if (![301, 302, 303, 307, 308].includes(response.status)) return boundedBody(response, DIRECT_LIMIT);

@@ -56,14 +56,26 @@ export function parseUploadRequest(value: unknown, maximumBytes: number): Upload
     tags: Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b))) as Record<string, string>,
   };
 }
-type Configuration = { policy: NativePolicy; rpc_url: string; upload_key_file: string; journal_directory: string };
+export type Configuration = { policy: NativePolicy; rpc_url: string; upload_key_file: string; journal_directory: string };
 export async function readPrivateJson(path: string): Promise<unknown> {
   if (!isAbsolute(path)) throw new ProviderError('POLICY_UNCONFIGURED', 'Configuration/key path must be absolute');
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.() || stat.size > 65536)
-      throw new ProviderError('POLICY_UNCONFIGURED', 'Configuration/key must be an owned private regular file');
+    if (!stat.isFile())
+      throw new ProviderError('POLICY_UNCONFIGURED', `Configuration/key must be a regular file: ${path}`);
+    if (stat.uid !== process.getuid?.())
+      throw new ProviderError(
+        'POLICY_UNCONFIGURED',
+        `Configuration/key must be owned by the current user (file uid ${stat.uid}, process uid ${process.getuid?.()}): ${path}`,
+      );
+    if ((stat.mode & 0o077) !== 0)
+      throw new ProviderError(
+        'POLICY_UNCONFIGURED',
+        `Configuration/key permissions are too broad (mode ${(stat.mode & 0o777).toString(8)}; run chmod 600): ${path}`,
+      );
+    if (stat.size > 65536)
+      throw new ProviderError('POLICY_UNCONFIGURED', `Configuration/key file is too large: ${path}`);
     return JSON.parse(await file.readFile('utf8'));
   } finally {
     await file.close();
@@ -182,19 +194,25 @@ export class FileWriteJournal implements WriteJournal {
     }
   }
 }
+export type UploadOptions = { configuration?: Configuration; requireFree?: boolean; unlockUploadKey?: (path: string) => Promise<UploadKey> };
+export async function readUploadKey(path: string, unlock?: UploadOptions['unlockUploadKey']): Promise<UploadKey> {
+  const value = await readPrivateJson(path);
+  if (value && typeof value === 'object' && (value as {version?:unknown}).version === 2) {
+    if (!unlock) throw new ProviderError('POLICY_UNCONFIGURED', 'Encrypted upload key requires the local CLI unlocker');
+    return unlock(path);
+  }
+  return record(value, ['version','algorithm','private_key','public_key']) as UploadKey;
+}
 /** Local trusted-process boundary: request holds bytes/digest/tags, never an API seed or user-supplied RPC URL. */
-export async function publishFromEnvironment(value: unknown): Promise<VerifiedWrite> {
-  const config = await configuration();
+export async function publishFromEnvironment(value: unknown, options: UploadOptions = {}): Promise<VerifiedWrite> {
+  const config = options.configuration ?? await configuration();
+  validateNativePolicy(config.policy);
+  if (options.requireFree && config.policy.max_price_atomic !== '0') throw new ProviderError('POLICY_REJECTED', 'Free plan forbids paid upload configuration');
   const request = parseUploadRequest(value, config.policy.max_bytes);
   const data = Buffer.from(request.content_base64, 'base64');
   if ((await sha256(data)) !== request.content_sha256)
     throw new ProviderError('INTEGRITY_MISMATCH', 'Uploader input hash mismatch');
-  const key = record(await readPrivateJson(config.upload_key_file), [
-    'version',
-    'algorithm',
-    'private_key',
-    'public_key',
-  ]) as UploadKey;
+  const key = await readUploadKey(config.upload_key_file, options.unlockUploadKey);
   const journal = new FileWriteJournal(config.journal_directory);
   await journal.initialize();
   const { connectNativeDevnet } = await import('./native-sdk');
@@ -209,6 +227,7 @@ export async function publishFromEnvironment(value: unknown): Promise<VerifiedWr
 export async function publishBytesFromEnvironment(
   data: Uint8Array,
   tags: Record<string, string>,
+  options: UploadOptions = {},
 ): Promise<VerifiedWrite> {
   const content_sha256 = await sha256(data);
   const normalizedTags = Object.fromEntries(Object.entries(tags).sort(([a], [b]) => a.localeCompare(b)));
@@ -221,5 +240,5 @@ export async function publishBytesFromEnvironment(
     content_base64: Buffer.from(data).toString('base64'),
     content_sha256,
     tags: normalizedTags,
-  });
+  }, options);
 }

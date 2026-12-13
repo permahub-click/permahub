@@ -1,0 +1,46 @@
+@import 'tailwindcss';
+@import '../../../../design-tokens.css';
+@import './brand.css';
+@source '../components/LandingPage.astro';
+@theme inline {
+ --color-dark-primary: var(--ph-accent);
+ --color-dark-on-primary: var(--ph-on-accent);
+ --color-dark-secondary: var(--ph-link);
+ --color-dark-surface: var(--ph-bg);
+ --color-dark-surface-low: var(--ph-surface);
+ --color-dark-surface-card: var(--ph-surface-raised);
+ --color-dark-on-surface: var(--ph-text);
+ --color-dark-on-surface-muted: var(--ph-text-muted);
+ --color-dark-outline: var(--ph-border);
+ --color-dark-outline-strong: var(--ph-control-border);
+ --font-headline: var(--ph-font-display);
+ --font-body: var(--ph-font-ui);
+ --font-mono: var(--ph-font-mono);
+ --text-display-xl: 76px; --text-display-xl--line-height: 78px; --text-display-xl--letter-spacing: -2.2px; --text-display-xl--font-weight: 800;
+ --text-display-xl-mobile: 32px; --text-display-xl-mobile--line-height: 36px; --text-display-xl-mobile--letter-spacing: -0.8px; --text-display-xl-mobile--font-weight: 800;
+ --text-display-lg: 52px; --text-display-lg--line-height: 56px; --text-display-lg--letter-spacing: -1.4px; --text-display-lg--font-weight: 700;
+ --text-display-lg-mobile: 28px; --text-display-lg-mobile--line-height: 34px; --text-display-lg-mobile--letter-spacing: -0.6px; --text-display-lg-mobile--font-weight: 700;
+ --text-headline-md: 26px; --text-headline-md--line-height: 32px; --text-headline-md--letter-spacing: -0.4px; --text-headline-md--font-weight: 700;
+ --text-title-lg: 20px; --text-title-lg--line-height: 28px; --text-title-lg--letter-spacing: -0.1px; --text-title-lg--font-weight: 600;
+ --text-body-lg: 18px; --text-body-lg--line-height: 28px; --text-body-lg--letter-spacing: 0px; --text-body-lg--font-weight: 400;
+ --text-body-md: 15px; --text-body-md--line-height: 24px; --text-body-md--letter-spacing: 0px; --text-body-md--font-weight: 400;
+ --text-label-lg: 14px; --text-label-lg--line-height: 20px; --text-label-lg--letter-spacing: 0.2px; --text-label-lg--font-weight: 600;
+ --text-label-sm: 12px; --text-label-sm--line-height: 16px; --text-label-sm--letter-spacing: 0.8px; --text-label-sm--font-weight: 600;
+ --text-mono-md: 14px; --text-mono-md--line-height: 22px; --text-mono-md--letter-spacing: 0px; --text-mono-md--font-weight: 500;
+ --text-mono-sm: 12px; --text-mono-sm--line-height: 18px; --text-mono-sm--letter-spacing: 0.2px; --text-mono-sm--font-weight: 400;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button,a { touch-action: manipulation; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+.material-symbols-outlined { font-family: 'Material Symbols Outlined'; font-weight: normal; font-style: normal; display: inline-block; width: 1em; line-height: 1; white-space: nowrap; overflow: hidden; vertical-align: middle; }
+a:focus-visible,button:focus-visible { outline: 2px solid var(--ph-focus); outline-offset: 4px; }
+.skip { opacity: 0; pointer-events: none; position: fixed; top: -5rem; left: 1rem; z-index: 50; padding: 1rem; background: var(--ph-accent); color: var(--ph-on-accent); }
+.skip:focus { opacity: 1; pointer-events: auto; top: 1rem; }
+header > div > a:first-child { font: 700 20px var(--ph-font-display); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media(max-width: 640px) { header > div { flex-wrap: wrap; gap: .75rem; padding-inline: 1rem; } header .appearance-toggle { margin-left: auto; } }
+@media(prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+#landing-title { max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 767px) { #landing-title { font-size: clamp(24px, 7.8vw, 32px); line-height: 1.12; letter-spacing: -.8px; } }

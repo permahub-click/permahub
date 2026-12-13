@@ -40,7 +40,7 @@ export async function readGitPush(env: Env, operationId: string, states?: readon
   const access = resourcePermission('?', row.actor_account_id, 'write');
   const allowed = await db
     .prepare(
-      `SELECT 1 FROM product_resources r JOIN bucket_repositories b ON b.bucket_id=r.id AND b.account_id=r.account_id JOIN legacy_owners l ON l.account_id=r.account_id WHERE r.id=? AND r.account_id=? AND b.name=? AND l.owner=? AND 'refs/heads/'||b.default_branch=? AND ${access.predicate}`,
+      `SELECT 1 FROM product_resources r JOIN bucket_git b ON b.bucket_id=r.id AND b.account_id=r.account_id JOIN legacy_owners l ON l.account_id=r.account_id WHERE r.id=? AND r.account_id=? AND b.name=? AND l.owner=? AND 'refs/heads/'||b.default_branch=? AND ${access.predicate}`,
     )
     .bind(row.bucket_id, row.storage_account_id, row.repo, row.legacy_owner, row.head, row.bucket_id, ...access.values)
     .first();
@@ -54,7 +54,7 @@ export async function assertLegacyRepositoryWrite(env: Env, owner: string, repo:
   const db = env.CONTROL_DB.withSession('first-primary');
   const resource = await db
     .prepare(
-      'SELECT r.bucket_id,r.account_id FROM legacy_owners l JOIN bucket_repositories r ON r.account_id=l.account_id WHERE l.owner=? AND r.name=?',
+      'SELECT r.bucket_id,r.account_id FROM legacy_owners l JOIN bucket_git r ON r.account_id=l.account_id WHERE l.owner=? AND r.name=?',
     )
     .bind(owner, repo)
     .first<{ bucket_id: string; account_id: string }>();

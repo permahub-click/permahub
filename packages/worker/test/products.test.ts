@@ -1,6 +1,3 @@
-import names from '../../shared/repository-names.json';
-import { REPOSITORY_INPUT_PATTERN } from '@permahub/shared';
-import { createRepository } from '../src/modules/products/contracts';
 import { observePage, backlog } from '../src/modules/control-plane/scheduler';
 import { env, fetchMock, createExecutionContext, waitOnExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
@@ -13,7 +10,7 @@ import { ControlError,authenticateRequest,executeDomainCommand } from '../src/mo
 import { dispatchForgeBackupEvent } from '../src/modules/products/forge-backup';
 import { claimOutbox } from '../src/modules/control-plane/delivery';
 import { pollExpiredWorkloads, type ConsumerEnv } from '../src/modules/control-plane/consumers';
-import { createRepo } from '../src/modules/products/domain';
+import { configureBucketGit } from '../src/modules/products/domain';
 import { resolveSiteByHost } from '../src/modules/products/serving';
 import worker from '../src/index';
 import type { Env } from '../src/core';
@@ -81,6 +78,16 @@ describe('four products actual D1 persistence',()=>{
   expect(overSite.status).toBe(429);
   expect(await overSite.json()).toMatchObject({ error: { code: 'QUOTA_EXCEEDED', message: 'Free-v1 site per workspace quota exceeded (limit 5).' } });
   expect(await db.prepare('SELECT COUNT(*) AS n FROM product_resources WHERE project_id=? AND kind=?').bind(f.project, 'site').first()).toMatchObject({ n: 5 });
+ });
+ it('counts workspace buckets at creation and rolls back Git metadata, versions and commands at the quota boundary', async () => {
+  const f = await setup('bucket');
+  for(let i=1;i<20;i++) await result(await post(f.app,f.k,'/bucket','bucket.create',{...fields(i+1),project_id:f.project,name:`bucket-${i}`}));
+  const before = await count('commands');
+  const response = await post(f.app,f.k,'/bucket','bucket.create',{...fields(21),project_id:f.project,name:'over-limit'});
+  expect(response.status).toBe(429);
+  expect(await count('bucket_git')).toBe(20);
+  expect(await count('commands')).toBe(before);
+  expect(await db.prepare('SELECT version FROM projects WHERE id=?').bind(f.project).first()).toEqual({version:21});
  });
  it('N7 explicitly rejects unbind for a channel without an assigned hostname', async () => {
   const app = makeApp(fixturePorts()), site = await setupActiveSite(app, '4d');
@@ -343,15 +350,15 @@ describe('four products actual D1 persistence',()=>{
   expect(await count('product_resources')).toBe(4);expect(await count('commands')).toBe(12);expect(await count('audit_events')).toBe(12);expect(await count('outbox')).toBe(12);expect(await count('reservations')).toBe(0);
  });
  it('guards ownership, CAS and idempotency in the transaction; concurrent repo creates commit one',async()=>{
-  const f=await setup('bucket'),other=await setup('bucket',f.app,'35'),p={...fields(1),name:'repo',visibility:'private',default_branch:'main'};
-  expect((await post(f.app,other.k,`/bucket/${f.id}/repos`,'bucket.repos.create',p)).status).toBe(404);
-  const responses=await Promise.all([post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',p),post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',{...p,idempotency_key:'other-command',name:'second'})]);expect(responses.map(r=>r.status).sort()).toEqual([201,409]);
-  const winner=responses.find(r=>r.status===201)!;const original=await winner.json();const winningPayload=responses[0]!.status===201?p:{...p,idempotency_key:'other-command',name:'second'};
-  expect(await(await post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',winningPayload)).json()).toEqual(original);
-  expect((await post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',{...winningPayload,name:'different'})).status).toBe(409);
-  expect(await count('bucket_repositories')).toBe(1);expect((await query(f.app,other.k,'/bucket/repos/query','bucket.repos.query',{resource_id:f.id})).items).toEqual([]);
-  const before=await count('commands'),e=await signV2Envelope(f.k,{path:`/api/v2/bucket/${f.id}/repos`,action:'bucket.repos.create',environment:'local',account_id:acct(f.k),key_id:`key_${f.k.public_key}`},{...fields(2),name:'auth-race',visibility:'private',default_branch:'main'}),ctx=await authenticateRequest(runtime,e,e.path,e.action);
-  await db.prepare('UPDATE accounts SET auth_version=auth_version+1 WHERE id=?').bind(acct(f.k)).run();await expect(createRepo(ctx,f.id)).rejects.toMatchObject({code:'FORBIDDEN'});expect(await count('commands')).toBe(before);
+  const f=await setup('bucket'),other=await setup('bucket',f.app,'35'),p={...fields(1),visibility:'private',default_branch:'main'};
+  expect((await post(f.app,other.k,`/bucket/${f.id}/git/configure`,'bucket.git.configure',p)).status).toBe(404);
+  const responses=await Promise.all([post(f.app,f.k,`/bucket/${f.id}/git/configure`,'bucket.git.configure',p),post(f.app,f.k,`/bucket/${f.id}/git/configure`,'bucket.git.configure',{...p,idempotency_key:'other-command',default_branch:'develop'})]);expect(responses.map(r=>r.status).sort()).toEqual([201,409]);
+  const winner=responses.find(r=>r.status===201)!;const original=await winner.json();const winningPayload=responses[0]!.status===201?p:{...p,idempotency_key:'other-command',default_branch:'develop'};
+  expect(await(await post(f.app,f.k,`/bucket/${f.id}/git/configure`,'bucket.git.configure',winningPayload)).json()).toEqual(original);
+  expect((await post(f.app,f.k,`/bucket/${f.id}/git/configure`,'bucket.git.configure',{...winningPayload,default_branch:'different'})).status).toBe(409);
+  expect(await count('bucket_git')).toBe(2);expect((await query(f.app,other.k,'/bucket/git/query','bucket.git.query',{resource_id:f.id})).items).toEqual([]);
+  const before=await count('commands'),e=await signV2Envelope(f.k,{path:`/api/v2/bucket/${f.id}/git/configure`,action:'bucket.git.configure',environment:'local',account_id:acct(f.k),key_id:`key_${f.k.public_key}`},{...fields(2),visibility:'private',default_branch:'main'}),ctx=await authenticateRequest(runtime,e,e.path,e.action);
+  await db.prepare('UPDATE accounts SET auth_version=auth_version+1 WHERE id=?').bind(acct(f.k)).run();await expect(configureBucketGit(ctx,f.id)).rejects.toMatchObject({code:'FORBIDDEN'});expect(await count('commands')).toBe(before);
  });
  it('requires trusted evidence, freezes complete generations, preserves active bytes on failed renewal',async()=>{
   const f=await setup('bucket'),g=await result(await post(f.app,f.k,`/bucket/${f.id}/generations`,'bucket.generations.create',{...fields(1),network:'irys-devnet',contents:[content]}));
@@ -568,12 +575,12 @@ describe('four products actual D1 persistence',()=>{
  });
  it('paginates signed private queries deterministically and rejects replays and cross-tenant references',async()=>{
   const f=await setup('bucket'),other=await setup('bucket',f.app,'36');
-  for(let i=0;i<3;i++)await result(await post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',{...fields(i+1),name:`repo${i}`,visibility:'public',default_branch:'main'}));
-  const first=await query(f.app,f.k,'/bucket/repos/query','bucket.repos.query',{resource_id:f.id,limit:2});expect(first.items).toHaveLength(2);expect(first.next_cursor).not.toBeNull();
-  const second=await query(f.app,f.k,'/bucket/repos/query','bucket.repos.query',{resource_id:f.id,limit:2,cursor:first.next_cursor});expect(second.items).toHaveLength(1);expect(new Set([...first.items,...second.items].map(r=>r.id)).size).toBe(3);
+  for(let i=0;i<2;i++)await result(await post(f.app,f.k,'/bucket','bucket.create',{...fields(i+2),project_id:f.project,name:`bucket-${i}`}));
+  const first=await query(f.app,f.k,'/bucket/git/query','bucket.git.query',{limit:2});expect(first.items).toHaveLength(2);expect(first.next_cursor).not.toBeNull();
+  const second=await query(f.app,f.k,'/bucket/git/query','bucket.git.query',{limit:2,cursor:first.next_cursor});expect(second.items).toHaveLength(1);expect(new Set([...first.items,...second.items].map(r=>r.id)).size).toBe(3);
   expect((await query(f.app,other.k,'/generations/query','generations.query',{resource_id:f.id})).items).toEqual([]);
   const bad=await post(f.app,other.k,`/bucket/${other.id}/generations`,'bucket.generations.create',{...fields(1),network:'irys-devnet',predecessor_id:'not-owned',contents:[content]});expect(bad.status).toBe(404);
-  expect((await post(f.app,f.k,'/bucket/repos/query','bucket.repos.query',{limit:101})).status).toBe(400);
+  expect((await post(f.app,f.k,'/bucket/git/query','bucket.git.query',{limit:101})).status).toBe(400);
   expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
  });
 });
@@ -762,17 +769,11 @@ it('rotates through failed observation pages for three days and preserves every 
   expect(await backlog(db.withSession('first-primary'))).toMatchObject({observation_due:51});
 });
 
-it('shares the repository contract with both browser forms and Git helper URL parsers', async () => {
-  const pattern = new RegExp('^' + REPOSITORY_INPUT_PATTERN + '$', 'v');
-  for (const [name, accepted] of names as [string,boolean][]) {
-    const parse = () => createRepository({...fields(1),name,visibility:'private',default_branch:'main'});
-    expect(pattern.test(name),name).toBe(accepted);
-    if (accepted) expect(parse().name).toBe(name);
-    else expect(parse).toThrow();
-  }
+it('rejects nested repository creation and synthetic names in Git configuration', async () => {
   const f = await setup('bucket');
-  const response = await post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',
-    {...fields(1),name:'Mixed.Repo',visibility:'private',default_branch:'main'});
-  expect(response.status).toBe(400);
-  expect(await count('bucket_repositories')).toBe(0);
+  expect((await post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',
+    {...fields(1),name:'child',visibility:'private',default_branch:'main'})).status).toBe(404);
+  expect((await post(f.app,f.k,`/bucket/${f.id}/git/configure`,'bucket.git.configure',
+    {...fields(1),name:'child',visibility:'private',default_branch:'main'})).status).toBe(400);
+  expect(await count('bucket_git')).toBe(1);
 });

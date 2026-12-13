@@ -257,13 +257,12 @@ describe('resource ACL and lifecycle', () => {
       items: [{ id: created.resource_id, scope: 'standalone', workspace_id: null, role: 'owner' }],
     });
     expect(await (await request(a, '/workspaces/query', 'workspaces.query', {})).json()).toMatchObject({ items: [] });
-    const repo = await command(a, `/bucket/${created.resource_id}/repos`, 'bucket.repos.create', {
+    const repo = await command(a, `/bucket/${created.resource_id}/git/configure`, 'bucket.git.configure', {
       ...fields('repo'),
-      name: 'private',
       visibility: 'private',
       default_branch: 'main',
     });
-    expect(repo.resource_version).toBe(1);
+    expect(repo.resource_version).toBe(2);
   });
   it('enforces personal bucket quota within the same transaction', async () => {
     const a = await identity('32');
@@ -313,9 +312,8 @@ describe('resource ACL and lifecycle', () => {
       'access.invitations.accept',
       fields('accept'),
     );
-    await command(b, `/bucket/${own.resource_id}/repos`, 'bucket.repos.create', {
+    await command(b, `/bucket/${own.resource_id}/git/configure`, 'bucket.git.configure', {
       ...fields('write'),
-      name: 'review',
       visibility: 'private',
       default_branch: 'main',
     });
@@ -755,9 +753,8 @@ describe('resource ACL and lifecycle', () => {
       ).toMatchObject({ items: [] });
       expect(
         (
-          await request(actor, `/bucket/${id}/repos`, 'bucket.repos.create', {
+          await request(actor, `/bucket/${id}/git/configure`, 'bucket.git.configure', {
             ...fields('write'),
-            name: 'blocked',
             visibility: 'private',
             default_branch: 'main',
           })

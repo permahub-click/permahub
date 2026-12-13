@@ -1,3 +1,4 @@
+import { freeStorageOptions } from './free-storage';
 import { CHUNK_SIZE, DIRECT_LIMIT, sha256, canonicalize, encoder, type KeyFile, type ChunkManifest } from '@permahub/shared';
 import { publishBytesFromEnvironment, publishFromEnvironment } from '../../providers/src/uploader';
 import { encodeLocator, decodeLocator } from '../../providers/src/storage';
@@ -13,7 +14,7 @@ export async function uploadItem(data: Uint8Array, key: KeyFile, tags: Record<st
   try {
     // The retained v1 argument is never passed to a remote uploader. A separately configured local storage signer is required.
     void key;
-    return encodeLocator((await publishBytesFromEnvironment(data, tags)).locator);
+    return encodeLocator((await publishBytesFromEnvironment(data, tags, freeStorageOptions())).locator);
   } finally { release(); }
 }
 /** Upload each unique chunk once while retaining one locator for every original
@@ -61,6 +62,6 @@ export async function storageUpload(value: unknown): Promise<{ version: 1; backe
   if (request.version !== 1 || typeof request.content_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(request.content_sha256) || typeof request.content_base64 !== 'string' || !request.tags || typeof request.tags !== 'object' || Array.isArray(request.tags)) throw new ProviderError('INVALID_ARGUMENT', 'Invalid storage-upload protocol v1 request');
   const tags = Object.fromEntries(Object.entries(request.tags).sort(([a], [b]) => a.localeCompare(b)));
   const operation_id = 'rust-' + (await providerSha256(Buffer.from(JSON.stringify({ digest: request.content_sha256, tags })))).slice(7);
-  const result = await publishFromEnvironment({ schema_version: 1, operation_id, network: 'irys-devnet', content_base64: request.content_base64, content_sha256: `sha256:${request.content_sha256}`, tags });
+  const result = await publishFromEnvironment({ schema_version: 1, operation_id, network: 'irys-devnet', content_base64: request.content_base64, content_sha256: `sha256:${request.content_sha256}`, tags }, freeStorageOptions());
   return { version: 1, backend: 'irys', network: 'irys-devnet', id: result.locator.tx_id, content_sha256: result.content_sha256.slice(7), verified: true };
 }

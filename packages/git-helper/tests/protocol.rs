@@ -58,7 +58,7 @@ fn incomplete_alias_reports_supported_clone_formats_before_api_access() {
         .env_remove("PERMAHUB_CLI_BIN")
         .env_remove("PERMAHUB_KEY_FILE")
         .env_remove("PERMAHUB_KEY_PASSPHRASE")
-        .args(["origin", "permahub://hackonteam/hackonteam"])
+        .args(["origin", "permahub://hackonteam"])
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -67,11 +67,10 @@ fn incomplete_alias_reports_supported_clone_formats_before_api_access() {
     let diagnostic = String::from_utf8(result.stderr).unwrap();
     assert!(diagnostic.starts_with("permahub: Invalid clone URL:"));
     assert!(diagnostic.contains("permahub://ed25519:<owner-public-key>/<repository>"));
-    assert!(diagnostic.contains("permahub://<owner-handle>/<bucket-name>/<repo-name>"));
-    assert!(diagnostic
-        .contains("permahub://<workspace-handle>/<project-slug>/<bucket-name>/<repo-name>"));
+    assert!(diagnostic.contains("permahub://<owner-handle>/<bucket-name>"));
+    assert!(diagnostic.contains("permahub://<workspace-handle>/<project-slug>/<bucket-name>"));
     assert!(diagnostic.contains("clone_url"));
-    assert!(diagnostic.contains("permahub bucket repos"));
+    assert!(diagnostic.contains("permahub bucket remotes"));
     assert!(!home.path().join(".permahub").exists());
 }
 
@@ -135,9 +134,9 @@ fn anonymous_clone(kind: &str) {
     let stop = done.clone();
     let ref_path = format!("/api/v1/bucket/{owner}/repo/refs");
     let alias_path = if kind == "workspace" {
-        "team/project/Archive%20%E2%9C%93/repo"
+        "team/project/Archive%20%E2%9C%93"
     } else {
-        "member/Archive%20%E2%9C%93/repo"
+        "member/Archive%20%E2%9C%93"
     };
     let clone_url = format!("permahub://{alias_path}");
     let remote = if kind == "legacy" {

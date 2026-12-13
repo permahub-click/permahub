@@ -1,3 +1,4 @@
+import { fetchNativeGateway } from '../../shared/src/native-gateway';
 import { boundedBody, digest, https, integer, ProviderError, record, sha256, text } from './validation';
 export { ProviderError, sha256 } from './validation';
 
@@ -8,7 +9,7 @@ export type StorageLocator =
   | { backend: 'legacy-arweave'; network: 'arweave'; tx_id: string };
 export function parseLocator(value: unknown): StorageLocator {
   const r = record(value, ['backend', 'network', 'tx_id']);
-  if (typeof r.tx_id !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(r.tx_id))
+  if (typeof r.tx_id !== 'string' || !/^[A-Za-z0-9_-]{43,44}$/.test(r.tx_id))
     throw new ProviderError('INVALID_ARGUMENT', 'Invalid transaction ID');
   if (r.backend === 'irys' && r.network === 'irys-devnet')
     return { backend: r.backend, network: r.network, tx_id: r.tx_id };
@@ -50,7 +51,7 @@ export interface NativeTransaction {
   sign(): Promise<unknown>;
   getRaw(): Uint8Array;
   getPrice(): Promise<{ toFixed(): string }>;
-  upload(): Promise<unknown>;
+  upload(options?: { getReceiptSignature: true }): Promise<unknown>;
 }
 export interface NativeSdk {
   url: URL;
@@ -59,6 +60,7 @@ export interface NativeSdk {
   /** Restore exact previously signed bytes; never create a new transaction on retry. */
   transaction?: { fromRaw(raw: Uint8Array): NativeTransaction };
   getBalance(): Promise<{ toFixed(): string }>;
+  getReceipt?(id: string): Promise<unknown>;
   verifyReceipt(receipt: NativeReceipt): Promise<boolean>;
 }
 export type PreparedWrite = {
@@ -135,6 +137,14 @@ export async function admitNativeTransaction(
   policy: NativePolicy,
   transaction: NativeTransaction,
 ): Promise<void> {
+  // Zero-spend policy uses the provider's small-data upload path. Bound the
+  // entire signed DataItem, including signature and tags, not only its payload.
+  // Never inspect a wallet balance, fund, or fall back to a paid upload here.
+  if (atomic(policy.max_price_atomic) === 0n) {
+    if (transaction.getRaw().length > 100_000)
+      throw new ProviderError('POLICY_REJECTED', 'Signed upload exceeds the free-tier transaction limit');
+    return;
+  }
   const price = atomic((await transaction.getPrice()).toFixed());
   if (price > atomic(policy.max_price_atomic))
     throw new ProviderError('POLICY_REJECTED', 'Quoted price exceeds approved write cap');
@@ -216,7 +226,16 @@ export class NativeIrysStorage {
     });
     if (completed) return completed;
     try {
-      const proof = await verifyNativeReceipt(this.sdk, this.policy, locator.tx_id, await transaction.upload());
+      let uploaded: unknown;
+      try { uploaded = await transaction.upload({getReceiptSignature:true}); }
+      catch (error) {
+        if (process.env.PERMAHUB_DEBUG_UPLOAD === '1') console.error('Upload response diagnostic:', error instanceof Error ? error.message.slice(0,240) : 'unknown');
+        // A lost acknowledgement is reconciled by receipt lookup only. Never
+        // submit another upload or create a replacement signed transaction.
+        if (!this.sdk.getReceipt) throw error;
+        uploaded = await this.sdk.getReceipt(locator.tx_id);
+      }
+      const proof = await verifyNativeReceipt(this.sdk, this.policy, locator.tx_id, uploaded);
       const readback = await readStorage(
         locator,
         expectedDigest,
@@ -239,6 +258,7 @@ export class NativeIrysStorage {
       await this.journal.complete(operation, result);
       return result;
     } catch (error) {
+      if (process.env.PERMAHUB_DEBUG_UPLOAD === '1') console.error('Upload verification diagnostic:', error instanceof Error ? error.message.slice(0,240) : 'unknown');
       throw new ProviderError(
         error instanceof ProviderError ? error.code : 'PROVIDER_UNAVAILABLE',
         'Native upload requires reconciliation; do not repeat the write',
@@ -262,11 +282,9 @@ export async function readStorage(
   integer(maximum);
   const base = https(locator.backend === 'irys' ? gateways.native : gateways.legacy);
   const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
-  const response = await fetcher(`${base.href.replace(/\/$/, '')}/${locator.tx_id}`, {
-    redirect: 'error',
-    signal: deadline,
-    headers: { 'Accept-Encoding': 'identity' },
-  });
+  const response = locator.backend === 'irys'
+    ? await fetchNativeGateway(base.origin, locator.tx_id, fetcher, deadline)
+    : await fetcher(`${base.href.replace(/\/$/, '')}/${locator.tx_id}`, {redirect:'error', signal:deadline, headers:{'Accept-Encoding':'identity'}});
   if (!response.ok) {
     await response.body?.cancel();
     throw new ProviderError('PROVIDER_UNAVAILABLE', `Storage read unavailable (${response.status})`);

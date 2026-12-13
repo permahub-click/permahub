@@ -3,7 +3,7 @@ export const CHUNK_SIZE = 90_000;
 export const GATEWAY = 'https://turbo-gateway.com';
 export const UPLOAD_URL = 'https://upload.ardrive.io/v1/tx/solana';
 export const OWNER_RE = /^ed25519:[0-9a-f]{64}$/;
-export const TX_RE = /^[A-Za-z0-9_-]{43}$/;
+export const TX_RE = /^[A-Za-z0-9_-]{43,44}$/;
 export const SHA1_RE = /^[0-9a-f]{40}$/;
 export const HEX256_RE = /^[0-9a-f]{64}$/;
 // HTML patterns use Unicode sets, which require an escaped hyphen inside a class.
@@ -170,3 +170,5 @@ export function* treeEntries(data: Uint8Array) {
 export function parseTree(data: Uint8Array): { mode: string; name: string; sha: string }[] {
   return Array.from(treeEntries(data));
 }
+
+export { fetchNativeGateway } from './native-gateway';

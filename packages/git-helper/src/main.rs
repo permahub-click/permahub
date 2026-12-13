@@ -40,7 +40,7 @@ impl Remote {
             owner.starts_with("ed25519:") && lower_hex(&owner[8..], 64),
             "Invalid owner identity: expected ed25519: followed by 64 lowercase hex characters. \
              Use permahub://ed25519:<owner-public-key>/<repository>, or copy the repository's \
-             clone_url from permahub bucket repos."
+             clone_url from permahub bucket remotes."
         );
         ensure!(slug(repo), "Invalid repository name");
         Ok(Self {
@@ -56,7 +56,6 @@ impl Remote {
 struct AliasRemote {
     url: String,
     path: String,
-    repo: String,
 }
 #[derive(Debug, Clone, PartialEq)]
 enum RemoteAddress {
@@ -77,26 +76,23 @@ impl RemoteAddress {
         }
         let parts: Vec<_> = path.split('/').collect();
         ensure!(
-            parts.len() == 3 || parts.len() == 4,
-            "Invalid clone URL: expected permahub://<owner-handle>/<bucket-name>/<repo-name> \
-             or permahub://<workspace-handle>/<project-slug>/<bucket-name>/<repo-name>. \
+            parts.len() == 2 || parts.len() == 3,
+            "Invalid clone URL: expected permahub://<owner-handle>/<bucket-name> \
+             or permahub://<workspace-handle>/<project-slug>/<bucket-name>. \
              Legacy URLs use permahub://ed25519:<owner-public-key>/<repository>; \
-             copy clone_url from permahub bucket repos."
+             copy clone_url from permahub bucket remotes."
         );
         ensure!(slug(parts[0]), "Invalid public handle");
-        if parts.len() == 4 {
+        if parts.len() == 3 {
             ensure!(slug(parts[1]), "Invalid project slug");
         }
-        let repo = parts[parts.len() - 1];
-        ensure!(slug(repo), "Invalid repository name");
-        let bucket = decode_bucket_segment(parts[parts.len() - 2])?;
+        let bucket = decode_bucket_segment(parts[parts.len() - 1])?;
         let mut canonical: Vec<String> = parts.iter().map(|part| (*part).to_string()).collect();
-        canonical[parts.len() - 2] = encode_segment(&bucket);
+        canonical[parts.len() - 1] = encode_segment(&bucket);
         let path = canonical.join("/");
         Ok(Self::Alias(AliasRemote {
             url: format!("permahub://{path}"),
             path,
-            repo: repo.into(),
         }))
     }
 }
@@ -157,7 +153,7 @@ fn lower_hex(s: &str, size: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 fn tx_id(s: &str) -> bool {
-    s.len() == 43
+    (43..=44).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
@@ -524,11 +520,27 @@ impl Api {
         let owner = result["legacy_owner"]
             .as_str()
             .context("Resolved repository has no canonical owner")?;
+        let repo = result["repo"]
+            .as_str()
+            .context("Resolved bucket has no Git identity")?;
+        let canonical = result["clone_url"]
+            .as_str()
+            .context("Resolved bucket has no clone URL")?;
+        // Historical handles can return a current handle. Scope and bucket must
+        // still match; the immutable transport identity is supplied by the server.
+        let resolved = RemoteAddress::parse(canonical)?;
+        let RemoteAddress::Alias(resolved) = resolved else {
+            bail!("Invalid resolved clone URL")
+        };
         ensure!(
-            result["repo"].as_str() == Some(alias.repo.as_str()),
-            "Resolved repository does not match the clone URL"
+            resolved
+                .path
+                .split('/')
+                .skip(1)
+                .eq(alias.path.split('/').skip(1)),
+            "Resolved bucket does not match the clone URL"
         );
-        let remote = Remote::parse(&format!("permahub://{owner}/{}", alias.repo))?;
+        let remote = Remote::parse(&format!("permahub://{owner}/{repo}"))?;
         let bucket = Self::bucket_id(result)?;
         let authenticated = result["authenticated"]
             .as_bool()
@@ -1284,17 +1296,41 @@ mod tests {
         }
     }
     #[test]
-    fn repository_contract_matches_api() {
+    fn legacy_transport_names_follow_shared_corpus() {
         let cases: Vec<(String, bool)> =
             serde_json::from_str(include_str!("../../shared/repository-names.json")).unwrap();
         for (name, accepted) in cases {
             let url = format!("permahub://ed25519:{}/{}", "a".repeat(64), name);
             assert_eq!(Remote::parse(&url).is_ok(), accepted, "{name:?}");
-            assert_eq!(
-                RemoteAddress::parse(&format!("permahub://team/project/bucket/{name}")).is_ok(),
-                accepted,
-                "{name:?}"
-            );
+        }
+    }
+
+    #[test]
+    fn bucket_aliases_have_two_or_three_segments_and_decode_once() {
+        for url in [
+            "permahub://owner/bucket",
+            "permahub://team/project/bucket",
+            "permahub://owner/M%C3%A3%20ngu%E1%BB%93n",
+            "permahub://team/project/literal%252Fname",
+        ] {
+            assert!(RemoteAddress::parse(url).is_ok(), "{url}");
+        }
+        for url in [
+            "permahub://owner",
+            "permahub://team/project/bucket/repo",
+            "permahub://OWNER/bucket",
+            "permahub://owner/",
+            "permahub://owner/%2F",
+            "permahub://owner/%5C",
+            "permahub://owner/%2E",
+            "permahub://owner/%2E%2E",
+            "permahub://owner/%00",
+            "permahub://owner/%GG",
+            "permahub://owner/%C3%28",
+            "permahub://owner/bucket?query",
+            "permahub://owner/bucket#fragment",
+        ] {
+            assert!(RemoteAddress::parse(url).is_err(), "{url}");
         }
     }
 

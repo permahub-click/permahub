@@ -16,7 +16,7 @@ import { readReferences, hydrateReferences } from './references';
 // Exact public interface: packages/worker/src/modules/products/API.md. No
 // provider protocol, credential material or inferred v1 write adapter lives here.
 const definitions = {
-  bucket: { project: 'bucket', path: 'bucket', action: 'bucket', queries: ['bucket/repos', 'generations'] },
+  bucket: { project: 'bucket', path: 'bucket', action: 'bucket', queries: ['bucket/git', 'generations'] },
   sites: {
     project: 'sites',
     path: 'sites',
@@ -408,10 +408,17 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
         make('h3', 'Stored content'),
         detailRows([
           ['Active generation', String(resource.active_generation_id ?? 'None')],
-          ['Repository records', String((pages.get('bucket/repos') || []).length)],
-          ['Transport', 'Legacy Git reads remain public; visibility is metadata intent'],
+          ['Git repository', (pages.get('bucket/git') || []).length === 1 ? 'Ready' : 'Unavailable'],
+          ['Transport', 'Bucket permissions apply to Git reads and writes'],
         ]),
       );
+      const git = pages.get('bucket/git')?.[0];
+      if (git) {
+        target.append(cloneUrlBlock(git), detailRows([['Visibility', String(git.visibility)], ['Default branch', String(git.default_branch)]]));
+        const form = find<HTMLFormElement>('[data-product-command=git-configure]');
+        form.querySelector<HTMLSelectElement>('[name=visibility]')!.value = String(git.visibility);
+        form.querySelector<HTMLInputElement>('[name=default_branch]')!.value = String(git.default_branch);
+      }
     }
   }
   async function stopWorkload(context: WorkspaceScope, workload: Row): Promise<void> {
@@ -500,11 +507,11 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     );
     results.forEach((result, index) => {
       const section = make('section', '', 'section-block');
-      section.append(make('h3', definition.queries[index]!));
+      section.append(make('h3', definition.queries[index] === 'bucket/git' ? 'Git' : definition.queries[index]!));
       if (result.status === 'rejected') section.append(make('p', `History unavailable: ${reason(result.reason)}`));
       else {
         const { page } = result.value;
-        const repoRecords = result.value.query === 'bucket/repos';
+        const repoRecords = result.value.query === 'bucket/git';
         const metadata = (row: Row): Row =>
           repoRecords
             ? Object.fromEntries(
@@ -681,12 +688,11 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
                   fqdn: `${string('subdomain').trim().toLowerCase()}.permahub.click`,
                 };
                 break;
-              case 'repository':
-                path += '/repos';
-                action = 'bucket.repos.create';
+              case 'git-configure':
+                path += '/git/configure';
+                action = 'bucket.git.configure';
                 payload = {
                   ...payload,
-                  name: string('name'),
                   visibility: string('visibility'),
                   default_branch: string('default_branch'),
                 };

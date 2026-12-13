@@ -1,0 +1,37 @@
+{
+  "status": "passed",
+  "api": "https://permahub-api-beta.hackonteam.workers.dev",
+  "clone_url": "permahub://w-614335158f43224624b8b68a88d0ab23/free-verification/zero-funded-push-clone",
+  "bucket_id": "8a8b2929-1f4a-4006-94f3-89dfef9efbf4",
+  "commit": "3ae8dcb549ab76d78696cd452c5e84ab14dbe332",
+  "files": {
+    "large.bin": {
+      "bytes": 270005,
+      "sha256": "5f9abea15093c1c9788982354b0210c2dc1afd086df10356872fb8d8b1d113bc"
+    },
+    "boundary.bin": {
+      "bytes": 95001,
+      "sha256": "bfa132b97329d6a9556d4a6d4a6b5cd466390db5218f6e5f959fbf3564e0a686"
+    }
+  },
+  "upload_balance_before": "0",
+  "upload_balance_after": "0",
+  "funding_transactions": 0,
+  "paid_fallback": false,
+  "working_tree": "clean",
+  "git_fsck": "passed",
+  "worker_version": "2bc37f68-b3f2-4cc0-a1be-5e990a1bc338",
+  "verified_uploads": 11,
+  "maximum_payload_bytes": 90000,
+  "maximum_signed_envelope_bytes": 90386,
+  "backend": {
+    "id": "591705d8-2e8f-483c-9871-df7b6362a205",
+    "state": "committed",
+    "object_count": 5,
+    "reserved_bytes": 365402,
+    "limit_amount": 536870912,
+    "approved_by": "free-plan-zero-spend",
+    "used": 365402,
+    "reserved": 0
+  }
+}

@@ -141,7 +141,7 @@ try {
     db.prepare("INSERT INTO workspaces VALUES('workspace',?,'Workspace','active',1,1)").bind(account),
     db.prepare("INSERT INTO projects VALUES('project',?,'workspace','project','bucket','active',1,1)").bind(account),
     db.prepare("INSERT INTO product_resources VALUES('bucket',?,'project','bucket','bucket',1,1)").bind(account),
-    db.prepare("INSERT INTO bucket_repositories VALUES('repo',?,'bucket','repo','private','main','legacy-do',1,1)").bind(account),
+    db.prepare("INSERT INTO bucket_git VALUES('repo',?,'bucket','repo','private','main','legacy-do',1,1)").bind(account),
     db.prepare("INSERT INTO meter_policies VALUES(?,'storage_bytes','irys-devnet','STORAGE_CREDIT',1,1,'fixture',1)").bind(account),
   ]);
   await mkdir(repo);
@@ -224,7 +224,7 @@ try {
       assert.equal(await git('-C', destination, 'rev-parse', 'HEAD'), revision);
     };
     await clone('main', next);
-    await db.prepare("UPDATE bucket_repositories SET default_branch='feature',version=version+1 WHERE id='repo'").run();
+    await db.prepare("UPDATE bucket_git SET default_branch='feature',version=version+1 WHERE id='repo'").run();
     await clone('feature', feature);
     assert.deepEqual(blocked, []);
     console.log('PASS empty refs, feature and tag push, clone main and changed remote default');

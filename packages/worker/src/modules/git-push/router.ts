@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { ContractError } from '@permahub/shared/contracts/v2';
 import { catalog, HttpError, repoStub, rpc, type Env } from '../../core';
 import { attachResourceAuthority, policyGuard } from '../access/policy';
-import { authenticateRequest, ControlError, executePrivateQuery, type ControlContext } from '../control-plane/commands';
+import { authenticateRequest, resourceAccount, ControlError, executePrivateQuery, type ControlContext } from '../control-plane/commands';
 import {
   activeStates,
   admit,
@@ -268,7 +268,14 @@ gitPushRouter.post('/bucket/:id/git/push/:phase', async (c) => {
   const ctx = await authenticateRequest(c.env, await c.req.json(), url.pathname, `bucket.git.push.${phase}`);
   await attachResourceAuthority(ctx, bucket, 'write');
   if (phase !== 'abort' && phase !== 'status') requireGitGateway(c.env);
-  if (phase === 'admit') return c.json(await admit(c.env, ctx, bucket));
+  if (phase === 'admit') {
+    // The operator's Free plan declaration grants a byte allowance, never token
+    // funding. Do not overwrite a revoked or more restrictive existing policy.
+    if (c.env.GIT_STORAGE_MODE === 'free') await ctx.db.prepare(
+      "INSERT OR IGNORE INTO meter_policies(account_id,meter,window,credit_kind,version,limit_amount,approved_by,approved_at) SELECT ?,'storage_bytes','irys-devnet','STORAGE_CREDIT',1,storage_bytes_limit,'free-plan-zero-spend',unixepoch() FROM entitlement_versions WHERE policy_version='free-v1'"
+    ).bind(resourceAccount(ctx)).run();
+    return c.json(await admit(c.env, ctx, bucket));
+  }
   const input = ctx.envelope.payload;
   const { operation_id: id } =
     phase === 'permit' ? parsePermit(input) : phase === 'register' ? parseRegistration(input) : parseOperation(input);

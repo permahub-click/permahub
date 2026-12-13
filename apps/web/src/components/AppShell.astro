@@ -1,5 +1,8 @@
 ---
 import '../styles/global.css';
+import Brand from './Brand.astro';
+import BrandHead from './BrandHead.astro';
+import ThemeToggle from './ThemeToggle.astro';
 import Icon from './Icon.astro';
 import WorkspaceControls from './WorkspaceControls.astro';
 import { destinations, type Destination } from '../scripts/navigation';
@@ -15,7 +18,7 @@ const docs = `${import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.cl
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Your files, repositories, websites and application releases. One Permahub workspace." />
-    <title>{destinations[destination].label} · Permahub</title>
+    <BrandHead /><title>{destinations[destination].label} · Permahub</title>
     <script is:inline>
       try { const theme = localStorage.getItem('permahub-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch { /* Use system theme. */ }
     </script>
@@ -23,7 +26,7 @@ const docs = `${import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.cl
   <body>
     <a href="#workspace" class="skip">Skip to workspace</a>
     <aside class="sidebar" aria-label="Workspace navigation">
-      <a class="brand" href="/overview" data-route="overview"><span class="brand-mark" aria-hidden="true">p/</span>permahub.</a>
+      <a class="brand" href="/overview" data-route="overview"><Brand /></a>
       <button class="workspace-switch" data-account-open aria-haspopup="dialog" aria-controls="account-dialog" aria-label="Account and workspace" aria-describedby="workspace-context workspace-connection"><span class="workspace-avatar" aria-hidden="true">P</span><span><strong id="workspace-context">Your workspace</strong><small id="workspace-connection">Connect your identity</small></span><Icon name="down" /></button>
       <nav aria-label="Products and workspace">
         {primary.map((id, i) => <>{i === 1 && <p class="nav-label">Products</p>}<a href={`/${id}`} data-route={id} class="nav-item" aria-current={id === destination ? 'page' : undefined}><Icon name={id} /><span>{destinations[id].label}</span>{id === 'buckets' && <small>Git</small>}</a></>)}
@@ -31,13 +34,13 @@ const docs = `${import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.cl
         {secondary.map(id => <a href={`/${id}`} data-route={id} class="nav-item" aria-current={id === destination ? 'page' : undefined}><Icon name={id} />{destinations[id].label}</a>)}
       </nav>
       <div id="starred-section" hidden><p class="nav-label">Starred</p><nav id="starred-resources" aria-label="Starred resources"></nav></div>
-      <div class="sidebar-bottom"><a class="nav-item" href={docs}><Icon name="book" />Quickstart &amp; docs</a><div class="plan-summary"><span>Free · all four products</span><button class="button quiet icon-button" id="theme-toggle" aria-label="Change color theme"><Icon name="settings" /></button></div></div>
+      <div class="sidebar-bottom"><a class="nav-item" href={docs}><Icon name="book" />Quickstart &amp; docs</a><div class="plan-summary"><span>Free · all four products</span></div></div>
     </aside>
     <header class="topbar">
       <button id="navigation-open" class="button quiet mobile-menu" aria-haspopup="dialog" aria-controls="navigation-dialog"><Icon name="menu" /><span>Menu</span></button>
       <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/overview" data-route="overview" id="breadcrumb-workspace">Workspace</a><Icon name="chevron" /><span id="breadcrumb">{destinations[destination].label}</span></nav>
       <button class="jump" id="find-open" aria-haspopup="dialog"><Icon name="search" /><span>Find a resource or jump to…</span><kbd>⌘ K</kbd></button>
-      <div class="signing-context"><span id="signing-context" class="muted">No signing key</span><button class="button mobile-menu" type="button" data-account-open aria-haspopup="dialog" aria-controls="account-dialog" aria-label="Account and workspace">Account</button><button id="identity-open" class="button quiet" aria-haspopup="dialog">Load signing key</button></div>
+      <ThemeToggle /><div class="signing-context"><span id="signing-context" class="muted">No signing key</span><button class="button mobile-menu" type="button" data-account-open aria-haspopup="dialog" aria-controls="account-dialog" aria-label="Account and workspace">Account</button><button id="identity-open" class="button quiet" aria-haspopup="dialog">Load signing key</button></div>
     </header>
     <main id="workspace" tabindex="-1"><div class="content"><slot /></div></main>
     <dialog id="navigation-dialog" class="navigation-dialog" aria-labelledby="navigation-title">

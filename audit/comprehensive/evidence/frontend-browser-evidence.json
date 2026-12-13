@@ -1,0 +1,1203 @@
+{
+  "capturedAt": "2026-12-12T15:36:03.090Z",
+  "browser": "Chromium via installed Playwright",
+  "web": "http://127.0.0.1:14329",
+  "landing": "http://127.0.0.1:14330",
+  "api": "http://127.0.0.1:18787",
+  "screenshotVisualReview": "Unavailable: model does not declare image input",
+  "checks": [
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "light",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "landing",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "overview",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "buckets",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "sites",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "fullstack",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "appforge",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "settings",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "dark",
+      "width": 390,
+      "viewport": 390,
+      "documentWidth": 390,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "disconnected responsive",
+      "page": "create",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "native modal keyboard",
+      "id": "navigation-open",
+      "containment": [
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": false,
+          "activeTag": "BODY"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        }
+      ],
+      "restoredFocus": {
+        "tag": "BUTTON",
+        "id": "navigation-open",
+        "text": "Menu",
+        "ariaLabel": null
+      }
+    },
+    {
+      "name": "native modal keyboard",
+      "id": "find-open",
+      "containment": [
+        {
+          "inside": true,
+          "activeTag": "INPUT"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": false,
+          "activeTag": "BODY"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        }
+      ],
+      "restoredFocus": {
+        "tag": "BUTTON",
+        "id": "find-open",
+        "text": "Find a resource or jump to…⌘ K",
+        "ariaLabel": null
+      }
+    },
+    {
+      "name": "native modal keyboard",
+      "id": "identity-open",
+      "containment": [
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "INPUT"
+        },
+        {
+          "inside": true,
+          "activeTag": "INPUT"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "A"
+        },
+        {
+          "inside": false,
+          "activeTag": "BODY"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "BUTTON"
+        },
+        {
+          "inside": true,
+          "activeTag": "INPUT"
+        },
+        {
+          "inside": true,
+          "activeTag": "INPUT"
+        }
+      ],
+      "restoredFocus": {
+        "tag": "BUTTON",
+        "id": "identity-open",
+        "text": "Identity options",
+        "ariaLabel": null
+      }
+    },
+    {
+      "name": "unavailable local API sign-in",
+      "message": "Failed to fetch",
+      "visible": true,
+      "focus": {
+        "tag": "BUTTON",
+        "id": "",
+        "text": "Close workspace settings",
+        "ariaLabel": null
+      }
+    },
+    {
+      "name": "partial service failure cold index [API fixture]",
+      "resourceLinks": 0,
+      "text": "Find resources by name\nFilter by product\nAll products\nBucket\nStatic Sites\nFullstack\nAppForge\n\nResources could not be refreshed. The required service is unavailable. You can inspect existing records and try again later. (DEPENDENCY_UNAVAILABLE)\n\nRetry resources\n\n0 resources · Last available records; refresh incomplete",
+      "fixtureSuccess": "sites, appforge, bucket return valid rows; services query returns 503"
+    },
+    {
+      "name": "loading [API fixture]",
+      "ariaBusy": "true",
+      "text": "Find resources by name\nFilter by product\nAll products\nBucket\nStatic Sites\nFullstack\nAppForge\nYour next project starts here.\n\nCreate project and resource metadata. Publication and compute have their own checks.\n\nCreate project\n\n0 resources · Refreshing…"
+    },
+    {
+      "name": "retry recovers [API fixture]",
+      "resources": [
+        "Audit sites",
+        "Audit fullstack",
+        "Audit appforge",
+        "Audit bucket"
+      ]
+    },
+    {
+      "name": "empty filter [API fixture]",
+      "text": "Find resources by name\nFilter by product\nAll products\nBucket\nStatic Sites\nFullstack\nAppForge\nNo matching resources.\n\nTry another name or clear your filters.\n\nClear filters\n\n0 resources"
+    },
+    {
+      "name": "star keyboard focus [API fixture]",
+      "before": {
+        "tag": "BUTTON",
+        "id": "",
+        "text": "",
+        "ariaLabel": "Star Audit sites"
+      },
+      "after": {
+        "tag": "BODY",
+        "id": "",
+        "text": " Skip to workspace  p/permahub. PAudit OneConnected · key in memory  OverviewProductsBucketGitStatic",
+        "ariaLabel": null
+      },
+      "selectedStar": "true"
+    },
+    {
+      "name": "connected workspace access [API fixture]",
+      "width": 320,
+      "visibleAccountOpeners": 0,
+      "visibleWorkspaceSelector": false,
+      "sidebarVisible": false
+    },
+    {
+      "name": "connected workspace access [API fixture]",
+      "width": 768,
+      "visibleAccountOpeners": 0,
+      "visibleWorkspaceSelector": false,
+      "sidebarVisible": false
+    },
+    {
+      "name": "connected workspace access [API fixture]",
+      "width": 1199,
+      "visibleAccountOpeners": 0,
+      "visibleWorkspaceSelector": false,
+      "sidebarVisible": false
+    },
+    {
+      "name": "connected workspace access [API fixture]",
+      "width": 1200,
+      "visibleAccountOpeners": 1,
+      "visibleWorkspaceSelector": false,
+      "sidebarVisible": true
+    },
+    {
+      "name": "connected mobile menu [API fixture]",
+      "text": "Close menu\nWorkspace navigation\nOverview\nBucket\nStatic Sites\nFullstack\nAppForge\nActivity\nUsage\nSettings",
+      "visibleAccountOpeners": 0
+    },
+    {
+      "name": "connected mobile identity options [API fixture]",
+      "text": "Close\n\nYour account, on this device\n\nIdentity options\n\nSign in with Google, GitHub or email\n\nAlready have a CLI identity? Choose its key.json below. Imported keys stay in page memory and are cleared when you reload.\n\nIdentity key file\nEncrypted key passphrase\n\nUnlocked locally. The passphrase is never sent or stored and is cleared after each attempt. Leave empty for a legacy v1 key.\n\nLoad selected key\n\nLoaded ed25519:b78426b9d0a9aa57234e8b45210d3f86309bff60516379bd8bc8b8141c0182bf in page memory only.\n\nForget signing key\n\nFirst time? Install the CLI and create your identity.",
+      "visibleAccountOpeners": 0
+    },
+    {
+      "name": "publication review focus [API fixture]",
+      "focus": {
+        "tag": "BUTTON",
+        "id": "publication-next",
+        "text": "Publish release",
+        "ariaLabel": null
+      },
+      "confirmationChecked": false,
+      "review": "Site\nAudit sites\nChannel\nmain\nContent generation\ng_verified\nRelease label\nAudit release\nCurrent active release\nrel_one\nEffect\nCreate release metadata, then verify and activate this channel. Content is public. Routing and TLS remain separately observed."
+    },
+    {
+      "name": "Tab after entering review [API fixture]",
+      "focus": {
+        "tag": "ASTRO-DEV-TOOLBAR",
+        "id": "",
+        "text": "",
+        "ariaLabel": null
+      }
+    },
+    {
+      "name": "publish without checkbox error [API fixture]",
+      "error": "Review the target Site and confirm the public content before publishing.",
+      "confirmationAriaInvalid": null,
+      "errorFocus": {
+        "tag": "DIV",
+        "id": "form-error-e51063d9-551f-4476-82ac-14890e09358a",
+        "text": "Review the target Site and confirm the public content before publishing.",
+        "ariaLabel": null
+      }
+    },
+    {
+      "name": "IME composing Enter in Find [synthetic key on actual UI]",
+      "eventNotCancelled": false,
+      "dialogOpen": false,
+      "pathname": "/sites"
+    },
+    {
+      "name": "remove reference [API fixture]",
+      "focus": {
+        "tag": "BODY",
+        "id": "",
+        "text": " Skip to workspace  p/permahub. PAudit OneConnected · key in memory  OverviewProductsBucketGitStatic",
+        "ariaLabel": null
+      },
+      "legends": [
+        "Artifact reference 1",
+        "Artifact reference 2"
+      ],
+      "removeLabels": [
+        "Remove artifact reference 2",
+        "Remove artifact reference 3"
+      ]
+    },
+    {
+      "name": "connected editor responsive [API fixture]",
+      "theme": "light",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor responsive [API fixture]",
+      "theme": "light",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor responsive [API fixture]",
+      "theme": "light",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor responsive [API fixture]",
+      "theme": "dark",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor responsive [API fixture]",
+      "theme": "dark",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor responsive [API fixture]",
+      "theme": "dark",
+      "width": 1440,
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor text adaptation [API fixture]",
+      "mode": "root text 200%",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "32px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor text adaptation [API fixture]",
+      "mode": "root text 200%",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "32px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor text adaptation [API fixture]",
+      "mode": "WCAG text spacing",
+      "width": 320,
+      "viewport": 320,
+      "documentWidth": 320,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    },
+    {
+      "name": "connected editor text adaptation [API fixture]",
+      "mode": "WCAG text spacing",
+      "width": 768,
+      "viewport": 768,
+      "documentWidth": 768,
+      "rootFontSize": "16px",
+      "unnamedVisibleFields": []
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "frontend-landing-320.png",
+      "url": "http://127.0.0.1:14330/",
+      "viewport": {
+        "width": 320,
+        "height": 1000
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-landing-1440.png",
+      "url": "http://127.0.0.1:14330/",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-overview-320.png",
+      "url": "http://127.0.0.1:14329/overview",
+      "viewport": {
+        "width": 320,
+        "height": 1000
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-overview-1440.png",
+      "url": "http://127.0.0.1:14329/overview",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-sign-in-network-error-320.png",
+      "url": "http://127.0.0.1:14329/overview",
+      "viewport": {
+        "width": 320,
+        "height": 900
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-partial-service-failure.png",
+      "url": "http://127.0.0.1:14329/overview",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-connected-mobile-menu.png",
+      "url": "http://127.0.0.1:14329/overview",
+      "viewport": {
+        "width": 320,
+        "height": 900
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-publication-review.png",
+      "url": "http://127.0.0.1:14329/publish?workspace=w_one&project=p_site&resource=r_sites",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    },
+    {
+      "file": "frontend-appforge-references-1440.png",
+      "url": "http://127.0.0.1:14329/appforge",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "description": "Genuine local browser capture; no visual review available"
+    }
+  ],
+  "blockedExternalOrigins": [],
+  "apiCalls": [
+    "/api/v2/identity/query",
+    "/api/v2/workspaces/query",
+    "/api/v2/usage/query",
+    "/api/v2/workspaces/query",
+    "/api/v2/bucket/query",
+    "/api/v2/access/query",
+    "/api/v2/projects/query",
+    "/api/v2/access/query",
+    "/api/v2/sites/query",
+    "/api/v2/services/query",
+    "/api/v2/appforge/apps/query",
+    "/api/v2/bucket/query",
+    "/api/v2/usage/query",
+    "/api/v2/workspaces/query",
+    "/api/v2/bucket/query",
+    "/api/v2/access/query",
+    "/api/v2/sites/query",
+    "/api/v2/services/query",
+    "/api/v2/appforge/apps/query",
+    "/api/v2/bucket/query",
+    "/api/v2/sites/query",
+    "/api/v2/sources/query",
+    "/api/v2/build-configs/query",
+    "/api/v2/builds/query",
+    "/api/v2/workspaces/query",
+    "/api/v2/bucket/query",
+    "/api/v2/generations/query",
+    "/api/v2/sites/releases/query",
+    "/api/v2/sites/channels/query",
+    "/api/v2/sites/history/query",
+    "/api/v2/access/query",
+    "/api/v2/sites/query",
+    "/api/v2/generations/query",
+    "/api/v2/sites/channels/query",
+    "/api/v2/sites/query",
+    "/api/v2/generations/query",
+    "/api/v2/sites/releases/query",
+    "/api/v2/sites/channels/query",
+    "/api/v2/sites/history/query",
+    "/api/v2/appforge/apps/query",
+    "/api/v2/workspaces/query",
+    "/api/v2/bucket/query",
+    "/api/v2/appforge/drafts/query",
+    "/api/v2/appforge/releases/query",
+    "/api/v2/appforge/links/query",
+    "/api/v2/generations/query",
+    "/api/v2/access/query"
+  ],
+  "consoleErrors": [
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Pattern attribute value [A-Za-z0-9][A-Za-z0-9_-]{0,127} is not a valid regular expression: Uncaught SyntaxError: Invalid regular expression: /[A-Za-z0-9][A-Za-z0-9_-]{0,127}/v: Invalid character in character class",
+    "Pattern attribute value [A-Za-z0-9][A-Za-z0-9_-]{0,127} is not a valid regular expression: Uncaught SyntaxError: Invalid regular expression: /[A-Za-z0-9][A-Za-z0-9_-]{0,127}/v: Invalid character in character class",
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+  ],
+  "pageErrors": []
+}

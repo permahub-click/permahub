@@ -18,6 +18,7 @@ import {
   type ReservationRequest,
 } from '../control-plane/commands';
 import * as C from './contracts';
+import { initializeBucketGit } from './bucket-git';
 import { readbackEvidenceStatements, type ReadbackSummary } from './readback';
 import {
   generationStorageGuards,
@@ -216,7 +217,7 @@ export async function createProduct(ctx: ControlContext, kind: Kind) {
       resourceId: id,
       resourceVersion: 1,
       guards: [
-        ...(kind === 'bucket' ? [] : [productCountQuota(ctx, p.project_id, kind)]),
+        ...(kind === 'bucket' ? [repositoryCountQuota(ctx, p.project_id)] : [productCountQuota(ctx, p.project_id, kind)]),
         guard(
           'project-owner',
           "EXISTS(SELECT 1 FROM projects WHERE id=? AND account_id=? AND kind=? AND status='active')",
@@ -239,26 +240,24 @@ export async function createProduct(ctx: ControlContext, kind: Kind) {
         ctx.db
           .prepare('INSERT INTO product_resources VALUES(?,?,?,?,?,1,?)')
           .bind(id, resourceAccount(ctx), p.project_id, kind, p.name, now()),
+        ...(kind === 'bucket' ? [initializeBucketGit(ctx.db, id, resourceAccount(ctx), now())] : []),
       ],
     };
   });
 }
-export async function createRepo(ctx: ControlContext, id: string) {
-  const p = C.createRepository(ctx.envelope.payload);
-  return executeDomainCommand(ctx, p, (commandId) => {
-    const repo = crypto.randomUUID();
-    return {
-      resourceId: repo,
-      resourceVersion: 1,
-      guards: [ownerGuard(ctx, id, 'bucket'), versionGuard(ctx, id, p.expected_version), repositoryCountQuota(ctx, id)],
-      statements: [
-        ...cas(ctx, id, p.expected_version, commandId),
-        ctx.db
-          .prepare("INSERT INTO bucket_repositories VALUES(?,?,?,?,?,?,'legacy-do',1,?)")
-          .bind(repo, resourceAccount(ctx), id, p.name, p.visibility, p.default_branch, now()),
-      ],
-    };
-  });
+export async function configureBucketGit(ctx: ControlContext, id: string) {
+  const p = C.configureBucketGit(ctx.envelope.payload);
+  return executeDomainCommand(ctx, p, (commandId) => ({
+    resourceId: id,
+    resourceVersion: p.expected_version + 1,
+    guards: [ownerGuard(ctx, id, 'bucket'), versionGuard(ctx, id, p.expected_version)],
+    statements: [
+      ...cas(ctx, id, p.expected_version, commandId),
+      ctx.db.prepare('UPDATE bucket_git SET visibility=?,default_branch=?,version=version+1 WHERE bucket_id=? AND account_id=?')
+        .bind(p.visibility, p.default_branch, id, resourceAccount(ctx)),
+      changedOne(ctx, commandId, 'bucket-git-config'),
+    ],
+  }));
 }
 export async function createGeneration(ctx: ControlContext, id: string, kind: Kind) {
   const p = C.createGeneration(ctx.envelope.payload);

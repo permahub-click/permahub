@@ -50,10 +50,14 @@ permahub operation list --environment local
 
 Use a unique idempotency key for a new intent. After an ambiguous response, retain the original input file/key and inspect operation history. Do not mint a new key simply to force another upload or deployment. Resource IDs and versions come from actual query/command responses.
 
+A bucket is a Git repository, not a repository container. Creating a bucket initializes its private Git transport in the same transaction. Copy `clone_url` from `bucket list` or `bucket remotes`: personal URLs use `owner/bucket`, workspace URLs use `workspace/project/bucket`. Git settings input contains `expected_version`, `idempotency_key`, `visibility`, and `default_branch`; it has no child name.
+
+Migration `0024_bucket_is_repository.sql` renames the old child table to one-to-one `bucket_git` metadata, initializes empty buckets, and splits old multi-repository buckets while preserving transport identities, ACLs and tombstones. Apply it as a coordinated Worker/web/CLI/helper release: the old nested creation/query endpoints are removed. Back up the control database before a remote rollout; local test migrations do not change deployed data. Existing canonical `ed25519:` remotes remain supported.
+
 Product operations, payloads and version ownership are specified in [the product API contract](packages/worker/src/modules/products/API.md). Examples:
 
 ```sh
-permahub bucket repo-create <bucket-id> --environment local --input repository.json
+permahub bucket configure <bucket-id> --environment local --input repository.json
 permahub generation verify <generation-id> --environment local --input command.json
 permahub site releases --environment local --input filter.json
 permahub site rollback <site-id> --environment local --input rollback.json
@@ -120,3 +124,11 @@ Akash Sandbox requires an approved isolated chain/provider, independent signer c
 Review the upstream maintainer, release notes and diff from the current commit. Resolve a release with `git ls-remote https://github.com/OWNER/REPO.git refs/tags/vX 'refs/tags/vX^{}'`. Use the peeled commit for an annotated tag. For dtolnay/rust-toolchain use `refs/heads/stable`. Check the selected commit against the upstream release or branch before editing the workflow. Record the full SHA and keep the version comment. Preserve read-only contents and disabled checkout credential persistence. Run `bun run check:actions` and the affected CI jobs before merging.
 
 After a reviewed dependency change, regenerate the inventory with `bun run sbom`, inspect changes to versions, direct dependencies and lockfile hashes, then run `bun run sbom --check` and the regression suite. The inventory covers the root Bun and Cargo lockfiles, including optional platforms. It does not establish what runs in production.
+
+## Free beta Git publication
+
+Free Git uploads use the CLI's built-in zero-spend Devnet profile and dedicated encrypted local upload signer. Users do not configure a wallet, funding, or `PERMAHUB_IRYS_CONFIG`. Keep the existing API/environment selection and unlock the CLI key normally. Native writes on beta use `ENABLE_V2_IRYS_WRITE=true`, `GIT_STORAGE_MODE=free`, and `IRYS_DEVNET_GATEWAY=https://devnet.irys.xyz`; the server initializes the Free byte allowance on first admitted push without overriding existing restricted policy.
+
+Payloads stay at most 95,000 bytes and Git chunks at 90,000 bytes. The entire signed storage envelope must remain at most 100,000 bytes. Free mode rejects a nonzero upload price cap. Lost upload acknowledgements trigger read-only receipt lookup, not another upload; transient official gateway GETs have bounded retries. No funding, replacement transaction, network fallback or paid retry occurs.
+
+The explicit remote integration test is `bun scripts/beta-free-push-clone.ts --allow-beta-write`. It creates isolated synthetic beta resources; see [live evidence](audit/engineering/free-plan-beta-2026-12-13.md).

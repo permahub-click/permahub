@@ -99,7 +99,7 @@ export async function requirePublicGitObject(env: Env, sha: string, budget = new
     if (!env.CONTROL_DB || !policy.accountId) continue;
     const repositories = await env.CONTROL_DB.withSession('first-primary')
       .prepare(
-        `SELECT DISTINCT r.name FROM bucket_repositories r WHERE r.account_id=? AND r.visibility='public' AND ${liveResourcePredicate('r.bucket_id')} ORDER BY r.name LIMIT 128`,
+        `SELECT DISTINCT r.name FROM bucket_git r WHERE r.account_id=? AND r.visibility='public' AND ${liveResourcePredicate('r.bucket_id')} ORDER BY r.name LIMIT 128`,
       )
       .bind(policy.accountId)
       .all<{ name: string }>();
@@ -167,7 +167,7 @@ export function createBucketDataRouter(ports: GitReadPorts = {}) {
     const result = await executePrivateQuery<{ owner: string; default_branch: string }>(ctx, [
       ctx.db
         .prepare(
-          'SELECT l.owner,r.default_branch FROM bucket_repositories r JOIN legacy_owners l ON l.account_id=r.account_id WHERE r.bucket_id=? AND r.name=? AND r.account_id=?',
+          'SELECT l.owner,r.default_branch FROM bucket_git r JOIN legacy_owners l ON l.account_id=r.account_id WHERE r.bucket_id=? AND r.name=? AND r.account_id=?',
         )
         .bind(id, payload.repo, resourceAccount(ctx)),
     ]);

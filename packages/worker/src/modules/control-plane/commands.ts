@@ -37,7 +37,7 @@ export async function authorizeLegacyAlias(ctx: ControlContext) {
   if (payload.action === 'deploy' && alias.account_id !== ctx.envelope.account_id)
     throw new ControlError('FORBIDDEN', 403, 'Legacy deployment requires the storage account owner');
   const repo = await ctx.db
-    .prepare('SELECT bucket_id FROM bucket_repositories WHERE account_id=? AND name=?')
+    .prepare('SELECT bucket_id FROM bucket_git WHERE account_id=? AND name=?')
     .bind(alias.account_id, payload.repo)
     .first<{ bucket_id: string }>();
   if (repo) {

@@ -31,7 +31,7 @@ async function setup() {
     db.prepare("INSERT INTO workspaces VALUES('workspace',?,'Workspace','active',1,1)").bind(id),
     db.prepare("INSERT INTO projects VALUES('project',?,'workspace','project','bucket','active',1,1)").bind(id),
     db.prepare("INSERT INTO product_resources VALUES('bucket',?,'project','bucket','bucket',1,1)").bind(id),
-    db.prepare("INSERT INTO bucket_repositories VALUES('repo',?,'bucket','repo','public','trunk','legacy-do',1,1)").bind(id),
+    db.prepare("INSERT INTO bucket_git VALUES('repo',?,'bucket','repo','public','trunk','legacy-do',1,1)").bind(id),
     db.prepare("INSERT INTO meter_policies VALUES(?,'storage_bytes','irys-devnet','STORAGE_CREDIT',1,100000,'fixture',1)").bind(id),
   ]);
   const data=encoder.encode('git content'), object={git_sha1:await gitSha('blob',data),object_type:'blob',size:data.length,chunked:false};
@@ -137,6 +137,17 @@ describe('signed Git push',()=>{
     });
     expect(await usage()).toEqual({used:data.length,reserved:0});
     expect(await count('usage_receipts')).toBe(1);
+  });
+  it('bootstraps the declared Free byte allowance once without overriding an existing restriction',async()=>{
+    const {key,payload}=await setup();
+    await db.prepare("DELETE FROM meter_policies WHERE account_id=? AND meter='storage_bytes'").bind(account(key)).run();
+    const bindings={...runtime,GIT_STORAGE_MODE:'free' as const};
+    const admitted=await post(key,'admit',payload,200,bindings);
+    await post(key,'abort',{operation_id:admitted.operation_id},200,bindings);
+    expect(await db.prepare("SELECT limit_amount,approved_by FROM meter_policies WHERE account_id=? AND meter='storage_bytes'").bind(account(key)).first()).toEqual({limit_amount:536870912,approved_by:'free-plan-zero-spend'});
+    await db.prepare("UPDATE meter_policies SET approved_by=NULL,approved_at=NULL WHERE account_id=? AND meter='storage_bytes'").bind(account(key)).run();
+    await post(key,'admit',{...payload,idempotency_key:'revoked'},503,bindings);
+    expect(await db.prepare("SELECT approved_by FROM meter_policies WHERE account_id=? AND meter='storage_bytes'").bind(account(key)).first('approved_by')).toBeNull();
   });
   it('rejects stale refs, viewers, disabled gate, malformed input, missing or exhausted policy before reservation',async()=>{
     const {key,payload,update}=await setup(),other=await identity('74');
@@ -294,7 +305,7 @@ it('advertises the managed default for an empty public repository and ignores a 
   const url='https://api.permahub.click/api/v1/bucket/'+owner(key)+'/repo/refs';
   expect(await (await SELF.fetch(url)).json()).toEqual({head:'refs/heads/trunk',refs:{}});
   await env.PERMAHUB_KV.put('refs:'+owner(key)+'/repo',JSON.stringify({head:'refs/heads/trunk',refs:{}}));
-  await db.prepare("UPDATE bucket_repositories SET default_branch='feature',version=version+1 WHERE id='repo'").run();
+  await db.prepare("UPDATE bucket_git SET default_branch='feature',version=version+1 WHERE id='repo'").run();
   expect(await (await SELF.fetch(url)).json()).toEqual({head:'refs/heads/feature',refs:{}});
 });
 

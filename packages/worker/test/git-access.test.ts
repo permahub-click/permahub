@@ -31,7 +31,7 @@ async function repository(key: KeyFile, name: string, visibility = 'private') {
     db.prepare("INSERT INTO workspaces VALUES(?,?,'Git fixture','active',1,?)").bind(workspace, account(key), now()),
     db.prepare("INSERT INTO projects VALUES(?,?,?,?,'bucket','active',1,?)").bind(project, account(key), workspace, project, now()),
     db.prepare("INSERT INTO product_resources VALUES(?,?,?,'bucket',?,1,?)").bind(bucket, account(key), project, bucket, now()),
-    db.prepare("INSERT INTO bucket_repositories VALUES(?,?,?,?,?,'main','legacy-do',1,?)").bind(`repo-${name}`, account(key), bucket, name, visibility, now()),
+    db.prepare("INSERT INTO bucket_git VALUES(?,?,?,?,?,'main','legacy-do',1,?)").bind(`repo-${name}`, account(key), bucket, name, visibility, now()),
   ]);
   return { workspace, bucket };
 }
@@ -105,7 +105,7 @@ describe('Git access across legacy data and mixed visibility', () => {
     await runInDurableObject(catalog(runtime), async (_instance, durableState) => {
       for (const name of ['legacy-public', 'managed-sibling']) durableState.storage.sql.exec('INSERT INTO repos VALUES(?,?)', owner(a), name);
     });
-    expect(await db.prepare("SELECT COUNT(*) AS n FROM bucket_repositories WHERE name='legacy-public'").first()).toEqual({ n: 0 });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM bucket_git WHERE name='legacy-public'").first()).toEqual({ n: 0 });
     if (state === 'deleted') {
       await db.prepare("INSERT INTO resource_deletions(kind,resource_id,deletion_id,deleted_at,restore_until,deleted_by,restore_owner,status,version) VALUES('bucket',?,'deletion',?,?,?,?,'deleted',1)").bind(sibling.bucket, now(), now() + 86400, account(a), account(a)).run();
     }
@@ -147,7 +147,7 @@ describe('Git access across legacy data and mixed visibility', () => {
     expect(lookup.status).toBe(200);
     expect(await lookup.json()).toMatchObject({ objects: { [visible.blob.mapping.git_sha1]: visible.blob.mapping } });
     // Removing the last public path also removes anonymous object access.
-    await db.prepare("UPDATE bucket_repositories SET visibility='private' WHERE bucket_id=?").bind(publicRepo.bucket).run();
+    await db.prepare("UPDATE bucket_git SET visibility='private' WHERE bucket_id=?").bind(publicRepo.bucket).run();
     expect((await SELF.fetch(url(visible.blob.mapping.git_sha1))).status).toBe(404);
   });
 });

@@ -7,6 +7,9 @@
 	"routes": [],
 	"vars": {
 		"CONTROL_ENVIRONMENT": "sandbox",
+		"ENABLE_V2_IRYS_WRITE": "true",
+		"GIT_STORAGE_MODE": "free",
+		"IRYS_DEVNET_GATEWAY": "https://devnet.irys.xyz",
 		"WORKOS_CLIENT_ID": "client_01M98C311M8XSK991ZE8JB0F9Z",
 		"WORKOS_REDIRECT_URI": "https://permahub-api-beta.hackonteam.workers.dev/api/auth/callback",
 		"AUTH_WEB_ORIGIN": "https://permahub-dashboard-beta.hackonteam.workers.dev"

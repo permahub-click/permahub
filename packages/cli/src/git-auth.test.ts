@@ -51,8 +51,8 @@ test('Git discovery uses the saved actor account while targeting another canonic
       fetch: async (_url, init) => {
         const envelope = await verifyV2Envelope(JSON.parse(String(init!.body)), {
           method: 'POST',
-          path: '/api/v2/bucket/repos/query',
-          action: 'bucket.repos.query',
+          path: '/api/v2/bucket/git/query',
+          action: 'bucket.git.query',
           environment: 'local',
         });
         expect(envelope.account_id).toBe('acct_collaborator');
@@ -171,8 +171,8 @@ test('Git requires an explicit environment when bindings share an API and signs 
     calls++;
     const envelope = await verifyV2Envelope(JSON.parse(String(init!.body)), {
       method: 'POST',
-      path: '/api/v2/bucket/repos/query',
-      action: 'bucket.repos.query',
+      path: '/api/v2/bucket/git/query',
+      action: 'bucket.git.query',
       environment: 'sandbox',
     });
     expect(envelope.account_id).toBe('acct_sandbox');
@@ -230,8 +230,8 @@ test('discovery pages by cursor and matches both canonical owner and repository 
       fetch: async (_url, init) => {
         const envelope = await verifyV2Envelope(JSON.parse(String(init!.body)), {
           method: 'POST',
-          path: '/api/v2/bucket/repos/query',
-          action: 'bucket.repos.query',
+          path: '/api/v2/bucket/git/query',
+          action: 'bucket.git.query',
           environment: 'local',
         });
         if (++calls === 1) {
@@ -425,4 +425,30 @@ test('Git permit propagates outcome_unknown without retrying an upload', async (
     },
   );
   expect(result).toMatchObject({ state: 'outcome_unknown' });
+});
+
+test('short bucket aliases resolve an immutable transport name and accept historical handle redirects', async () => {
+  const key = await loginKey();
+  await saveAccountBinding({api,environment:'local',account_id:'acct_viewer',key_id:`key_${key.public_key}`,public_key:key.public_key}, key);
+  for (const [url, canonical] of [
+    ['permahub://old-owner/My%20bucket', 'permahub://new-owner/My%20bucket'],
+    ['permahub://old-team/project/My%20bucket', 'permahub://new-team/project/My%20bucket'],
+  ]) {
+    const response = {legacy_owner:owner,repo:'b-immutable',bucket_id:'bucket_shared',clone_url:canonical,legacy_clone_url:`permahub://${owner}/b-immutable`,authenticated:true};
+    const result = await gitAuthRequest({operation:'resolve',api,url}, {selectedEnvironment:'local', fetch: async (_url, init) => {
+      const envelope = await verifyV2Envelope(JSON.parse(String(init!.body)), {method:'POST',path:'/api/v2/git/resolve',action:'git.resolve',environment:'local'});
+      expect(envelope.payload).toEqual({url});
+      return Response.json(response);
+    }});
+    expect(result).toEqual({...response,configured:true});
+    for (const clone_url of ['permahub://other/different', 'permahub://other/project/different']) {
+      await expect(gitAuthRequest({operation:'resolve',api,url}, {selectedEnvironment:'local',fetch: async () => Response.json({...response,clone_url})})).rejects.toThrow('Invalid repository resolution response');
+    }
+  }
+});
+
+test('bucket aliases reject old workspace nesting and unsafe bucket segments before network access', async () => {
+  for (const url of ['permahub://team/project/bucket/child', 'permahub://owner', 'permahub://owner/%2F', 'permahub://owner/%2E%2E', 'permahub://owner/%00', 'permahub://owner/%GG']) {
+    await expect(gitAuthRequest({operation:'resolve',api,url}, {fetch: async () => {throw new Error('Unexpected network access');}})).rejects.toThrow('Invalid Git clone alias');
+  }
 });

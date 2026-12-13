@@ -26,17 +26,17 @@ const queries: QuerySpec[] = [
     { path: '/appforge/apps/query', action: 'appforge.apps.query', kind: 'forge_app' },
   ].map((s) => ({
     ...s,
-    from: 'product_resources t',
+    from: s.kind === 'bucket' ? 'product_resources t JOIN projects p ON p.id=t.project_id JOIN bucket_access ba ON ba.bucket_id=t.id LEFT JOIN bucket_git bg ON bg.bucket_id=t.id' : 'product_resources t',
     columns:
-      't.*,a.generation_id AS active_generation_id,a.version AS active_generation_version,a.activation_evidence_ref',
+      't.*,a.generation_id AS active_generation_id,a.version AS active_generation_version,a.activation_evidence_ref' + (s.kind === 'bucket' ? `,bg.name AS git_name,bg.visibility,bg.default_branch,(SELECT owner FROM legacy_owners WHERE account_id=t.account_id) AS legacy_owner,${repositoryAliasColumns.replaceAll('r.name', 't.name')}` : ''),
     id: 't.id',
     parent: 't.id',
     project: 't.project_id',
   })),
   {
-    path: '/bucket/repos/query',
-    action: 'bucket.repos.query',
-    from: 'bucket_repositories t JOIN product_resources r ON r.id=t.bucket_id JOIN projects p ON p.id=r.project_id JOIN bucket_access ba ON ba.bucket_id=r.id',
+    path: '/bucket/git/query',
+    action: 'bucket.git.query',
+    from: 'bucket_git t JOIN product_resources r ON r.id=t.bucket_id JOIN projects p ON p.id=r.project_id JOIN bucket_access ba ON ba.bucket_id=r.id',
     columns: `t.*,(SELECT owner FROM legacy_owners WHERE account_id=t.account_id) AS legacy_owner,'bucket-acl' AS visibility_enforcement,${repositoryAliasColumns}`,
     id: 't.id',
     parent: 't.bucket_id',
@@ -232,7 +232,7 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
   command('/sites', 'sites.create', (ctx) => D.createProduct(ctx, 'site'));
   command('/services', 'services.create', (ctx) => D.createProduct(ctx, 'service'));
   command('/appforge/apps', 'appforge.apps.create', (ctx) => D.createProduct(ctx, 'forge_app'));
-  command('/bucket/:id/repos', 'bucket.repos.create', D.createRepo);
+  command('/bucket/:id/git/configure', 'bucket.git.configure', D.configureBucketGit);
   command('/bucket/:id/generations', 'bucket.generations.create', (ctx, id) => D.createGeneration(ctx, id, 'bucket'));
   command('/sites/:id/generations', 'sites.generations.create', (ctx, id) => D.createGeneration(ctx, id, 'site'));
   command('/appforge/apps/:id/generations', 'appforge.generations.create', (ctx, id) =>
@@ -325,7 +325,7 @@ export function createProductsRouter(source: D.ProductPorts | ProductPortsFactor
               item[key!] = JSON.parse(item[column!] as string);
               delete item[column!];
             }
-          if (q.path === '/bucket/repos/query')
+          if (q.path === '/bucket/git/query' || q.kind === 'bucket')
             Object.assign(item, repositoryCloneUrls(item as unknown as CloneMetadata));
           if (q.path === '/workloads/query') {
             item.observed_state_known = item.observed_at !== null;

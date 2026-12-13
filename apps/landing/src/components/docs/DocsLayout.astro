@@ -1,6 +1,8 @@
 ---
 import { getCollection, render } from 'astro:content';
 import { docLabel, docUrl, plainText, sortDocs, type DocEntry } from '../../lib/docs';
+import Brand from '../../../../web/src/components/Brand.astro';
+import BrandHead from '../../../../web/src/components/BrandHead.astro';
 import DocsNavigation from './DocsNavigation.astro';
 import DocsIcon from './DocsIcon.astro';
 import '../../styles/docs.css';
@@ -29,7 +31,7 @@ const legacyLinks = entries.filter(page => page.data.legacyAnchor && page.id !==
     <meta name="theme-color" content="#101211" media="(prefers-color-scheme: dark)" />
     <meta name="description" content={entry.data.description} />
     <link rel="canonical" href={canonical} />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%23d2ef9b'/%3E%3Ctext x='9' y='33' font-family='monospace' font-size='29' fill='%23182112'%3Ep/%3C/text%3E%3C/svg%3E" />
+    <BrandHead />
     <meta property="og:type" content="article" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={entry.data.description} />
@@ -42,7 +44,7 @@ const legacyLinks = entries.filter(page => page.data.legacyAnchor && page.id !==
   <body class="docs" data-docs-page={entry.id}>
     <a class="docs-skip" href="#main">Skip to content</a>
     <header class="docs-header">
-      <a class="docs-brand" href="/" aria-label="Permahub home"><span class="docs-brand-mark" aria-hidden="true">p/</span>permahub.</a>
+      <a class="docs-brand" href="/" aria-label="Permahub home"><Brand /></a>
       <a class="docs-header-label" href="/docs/" aria-current={home ? 'page' : undefined}>Docs</a>
       <button class="docs-search-trigger" data-open-search hidden aria-label="Search documentation" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog" aria-controls="docs-search"><DocsIcon name="search" /><span>Search documentation…</span><kbd>Ctrl K</kbd></button>
       <div class="docs-header-actions">

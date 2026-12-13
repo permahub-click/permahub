@@ -6,7 +6,7 @@ Stage B • 2026-12-04 • Product design source of truth
 
 ## 1. Product and design philosophy
 
-Permahub is developer infrastructure with four equal first-class product destinations: **Bucket** (including Git Repository), **Static Sites**, **Fullstack**, and **AppForge**. All four are included in Free. No destination is an upgrade-only shell or “coming soon” substitute. A provider outage may block an operation with an honest reason; it must not remove the product.
+Permahub is developer infrastructure with four equal first-class product destinations: **Bucket** (Git Repository), **Static Sites**, **Fullstack**, and **AppForge**. All four are included in Free. No destination is an upgrade-only shell or “coming soon” substitute. A provider outage may block an operation with an honest reason; it must not remove the product.
 
 Irys is storage: new writes use its current native SDK after version/API verification, not Turbo or deprecated Bundlr. Akash is compute: Sandbox is Preview-only; Mainnet is not enabled. Aleph is a future Paid option, not an implemented selector. Workers remain the control plane; a narrow Node service owns the Akash adapter and policy-controlled signing. Preserve Ed25519 user authorization and keep provider wallets out of clients.
 
@@ -90,8 +90,7 @@ Proposed route grammar (not implemented API routes):
 /w/:workspace
   overview
   buckets
-    /:bucket/objects | repositories | generations | activity | settings
-    /:bucket/repositories/:repo/tree | refs | commits | activity
+    /:bucket/objects | tree | refs | commits | generations | activity | settings
   sites
     /:site/releases | bindings | renewals | activity | settings
     /:site/releases/:release
@@ -183,7 +182,7 @@ Errors map stable codes such as `UNAUTHENTICATED`, `FORBIDDEN`, `CONFLICT`, `QUO
 ### Create and write
 
 1. Select workspace → Bucket → Create Bucket; enter name and confirm Free renewable/Irys Devnet semantics.
-2. Select object upload or repository workflow. Generic file upload belongs here, not to Free AppForge.
+2. The bucket is the Git repository: copy its personal `owner/bucket` or workspace `workspace/project/bucket` clone URL. Select the object upload or Git workflow. Generic file upload belongs here, not to Free AppForge.
 3. Display required bytes/operations and policy eligibility; reserve on backend before writes.
 4. Upload → provider accepted → confirmed → readback → integrity verification; show failed objects separately. “Uploaded” is not activation.
 5. Create complete generation manifest; verify required contents; activate atomically. Partial generation remains inactive.
@@ -192,7 +191,7 @@ Object list: path, bytes, type, generation and integrity status. Details include
 
 ### Git
 
-Repository screen shows owner, remote URL, default branch/ref, tree, commit history, blob detail and fetch/push instructions. Preserve existing remote-helper and CAS semantics. Branch/ref mutation conflicts display expected/current ref; force is deliberate, not silent retry. Uploading Git objects does not automatically imply a deployed website. Repositories live under Bucket; do not create a fifth product.
+Repository screen shows owner, remote URL, default branch/ref, tree, commit history, blob detail and fetch/push instructions. Preserve existing remote-helper and CAS semantics. Branch/ref mutation conflicts display expected/current ref; force is deliberate, not silent retry. Uploading Git objects does not automatically imply a deployed website. Bucket is the repository; there is no child repository layer or separate repository creation step. New buckets default to private with branch `main`. Git settings use the bucket version; human URLs end at the bucket name.
 
 ### Generations, renewal and recovery
 

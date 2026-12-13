@@ -174,17 +174,16 @@ export function parseGitAlias(url: string): string[] {
   } catch {
     throw new ContractError('url', 'Invalid UTF-8 or percent encoding in repository URL');
   }
-  if (parts.length !== 3 && parts.length !== 4)
-    throw new ContractError('url', 'Use handle/bucket/repo or workspace-handle/project-slug/bucket/repo');
+  if (parts.length !== 2 && parts.length !== 3)
+    throw new ContractError('url', 'Use owner-handle/bucket or workspace-handle/project-slug/bucket');
   publicHandle(parts[0], 'url.handle');
-  if (parts.length === 4) slug(parts[1], 'url.project');
-  if (!bucketSegment(parts.at(-2))) throw new ContractError('url.bucket', 'Invalid Bucket URL segment');
-  if (!NAME_RE.test(parts.at(-1)!))
-    throw new ContractError('url.repo', 'Git requires a lowercase repository slug of at most 63 characters');
+  if (parts.length === 3) slug(parts[1], 'url.project');
+  if (!bucketSegment(parts.at(-1))) throw new ContractError('url.bucket', 'Invalid Bucket URL segment');
   return parts;
 }
 export interface CloneMetadata {
   name: string;
+  git_name?: string | null;
   legacy_owner: string | null;
   scope: string;
   project_slug: string;
@@ -193,13 +192,14 @@ export interface CloneMetadata {
   workspace_handle: string | null;
 }
 export function repositoryCloneUrls(row: CloneMetadata): { clone_url: string | null; legacy_clone_url: string | null } {
-  const supported = NAME_RE.test(row.name) && row.legacy_owner !== null && OWNER_RE.test(row.legacy_owner);
-  const legacy_clone_url = supported ? `permahub://${row.legacy_owner}/${row.name}` : null;
+  const transportName = row.git_name === null ? '' : (row.git_name ?? row.name);
+  const supported = NAME_RE.test(transportName) && row.legacy_owner !== null && OWNER_RE.test(row.legacy_owner);
+  const legacy_clone_url = supported ? `permahub://${row.legacy_owner}/${transportName}` : null;
   if (!supported || !bucketSegment(row.bucket_name)) return { clone_url: null, legacy_clone_url };
   const segments =
     row.scope === 'standalone'
-      ? [row.owner_handle, row.bucket_name, row.name]
-      : [row.workspace_handle, row.project_slug, row.bucket_name, row.name];
+      ? [row.owner_handle, row.bucket_name]
+      : [row.workspace_handle, row.project_slug, row.bucket_name];
   if (segments.some((part) => !part)) return { clone_url: null, legacy_clone_url };
   return { clone_url: `permahub://${segments.map((part) => encodeGitSegment(part!)).join('/')}`, legacy_clone_url };
 }
@@ -212,14 +212,13 @@ export const repositoryAliasColumns = `
 type AliasRow = CloneMetadata & { bucket_id: string; authenticated: number };
 function aliasStatement(db: D1DatabaseSession, parts: string[], actor?: string): D1PreparedStatement {
   const permission = actor ? resourcePermission('r.id', actor, 'read') : { predicate: '0', values: [] };
-  const personal = parts.length === 3;
+  const personal = parts.length === 2;
   const location = personal
     ? "h.kind='account' AND ba.scope='standalone' AND h.account_id=ba.owner_account_id"
     : "h.kind='workspace' AND ba.scope='workspace' AND h.workspace_id=p.workspace_id AND ba.workspace_id=p.workspace_id AND w.status='active'";
   const values: SqlValue[] = [
     ...permission.values,
     parts[0]!,
-    parts.at(-2)!,
     parts.at(-1)!,
     ...(personal ? [] : [parts[1]!]),
     ...permission.values,
@@ -234,10 +233,10 @@ function aliasStatement(db: D1DatabaseSession, parts: string[], actor?: string):
     JOIN projects p ON p.id=r.project_id AND p.status='active'
     JOIN workspaces w ON w.id=p.workspace_id
     JOIN accounts a ON a.id=r.account_id AND a.status='active'
-    JOIN bucket_repositories br ON br.bucket_id=r.id AND br.account_id=r.account_id
+    JOIN bucket_git br ON br.bucket_id=r.id AND br.account_id=r.account_id
     JOIN legacy_owners l ON l.account_id=br.account_id
     WHERE h.handle=? AND h.status IN ('active','alias') AND ${location}
-      AND r.name=? AND br.name=? ${personal ? '' : 'AND p.slug=?'}
+      AND r.name=? ${personal ? '' : 'AND p.slug=?'}
       AND ${liveResourcePredicate('r.id')}
       AND (br.visibility='public' OR ${permission.predicate})
     LIMIT 2

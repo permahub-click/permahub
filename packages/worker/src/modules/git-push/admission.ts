@@ -57,7 +57,7 @@ export async function boundPush(env: Env, ctx: ControlContext, bucket: string, i
   ctx.accessGuards!.push(
     policyGuard(
       'git-repository',
-      `EXISTS(SELECT 1 FROM bucket_repositories b JOIN legacy_owners l ON l.account_id=b.account_id WHERE b.bucket_id=? AND b.account_id=? AND l.owner=? AND b.name=? AND 'refs/heads/'||b.default_branch=?)`,
+      `EXISTS(SELECT 1 FROM bucket_git b JOIN legacy_owners l ON l.account_id=b.account_id WHERE b.bucket_id=? AND b.account_id=? AND l.owner=? AND b.name=? AND 'refs/heads/'||b.default_branch=?)`,
       [bucket, push.storage_account_id, push.legacy_owner, push.repo, push.head],
     ),
   );
@@ -83,7 +83,7 @@ export async function admit(env: Env, ctx: ControlContext, bucket: string) {
     account = resourceAccount(ctx),
     actor = ctx.envelope.account_id;
   const repo = await db
-    .prepare(`SELECT l.owner,b.default_branch,r.project_id,p.workspace_id,b.version FROM bucket_repositories b
+    .prepare(`SELECT l.owner,b.default_branch,r.project_id,p.workspace_id,b.version FROM bucket_git b
     JOIN product_resources r ON r.id=b.bucket_id JOIN projects p ON p.id=r.project_id JOIN legacy_owners l ON l.account_id=b.account_id
     WHERE b.bucket_id=? AND b.account_id=? AND b.name=?`)
     .bind(bucket, account, payload.repo)
@@ -132,7 +132,7 @@ export async function admit(env: Env, ctx: ControlContext, bucket: string) {
     const guards = [
       policyGuard(
         'git-repository',
-        `EXISTS(SELECT 1 FROM bucket_repositories b JOIN legacy_owners l ON l.account_id=b.account_id WHERE b.bucket_id=? AND b.account_id=? AND b.name=? AND b.default_branch=? AND b.version=? AND l.owner=?)`,
+        `EXISTS(SELECT 1 FROM bucket_git b JOIN legacy_owners l ON l.account_id=b.account_id WHERE b.bucket_id=? AND b.account_id=? AND b.name=? AND b.default_branch=? AND b.version=? AND l.owner=?)`,
         [bucket, account, payload.repo, repo.default_branch, repo.version, repo.owner],
       ),
       ...generationStorageGuards(account, bucket, bytes),

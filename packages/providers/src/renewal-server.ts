@@ -36,7 +36,7 @@ const wireContent = (value: unknown): RenewalContentInput => {
     path.startsWith('/') ||
     /[\x00-\x20\\?#%]/.test(path) ||
     path.split('/').some((p) => !p || p === '.' || p === '..') ||
-    !/^[A-Za-z0-9_-]{43}$/.test(locator)
+    !/^[A-Za-z0-9_-]{43,44}$/.test(locator)
   )
     throw new ProviderError('INVALID_ARGUMENT', 'Invalid renewal content path or locator');
   return { path, locator, sha256: digest(item.sha256), size: integer(item.size) };
@@ -228,7 +228,7 @@ export function createRenewalPublisherServer(options: RenewalServerOptions) {
             ],
           });
           await bounded(tx.sign(), controller.signal);
-          if (!/^[A-Za-z0-9_-]{43}$/.test(tx.id))
+          if (!/^[A-Za-z0-9_-]{43,44}$/.test(tx.id))
             throw new ProviderError('INTEGRITY_MISMATCH', 'Invalid signed transaction identity');
           await bounded(admitNativeTransaction(sdk, policy, tx), controller.signal);
           assets.push({

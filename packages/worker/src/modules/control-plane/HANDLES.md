@@ -16,10 +16,10 @@ All requests use the normal v2 signed envelope:
 ## Clone URL forms
 
 ```text
-permahub://<workspace-handle>/<project-slug>/<bucket-name>/<repo-name>
-permahub://<owner-handle>/<bucket-name>/<repo-name>
+permahub://<workspace-handle>/<project-slug>/<bucket-name>
+permahub://<owner-handle>/<bucket-name>
 ```
 
-The bucket is URL-encoded as one segment (for example `Mã nguồn 你好 !` becomes `M%C3%A3%20ngu%E1%BB%93n%20%E4%BD%A0%E5%A5%BD%20%21`). A slash, backslash, control character, `.` or `..` bucket label cannot be represented as a clone alias. Repository names must remain lowercase Git slugs for the helper. Metadata rows outside those transport constraints return `clone_url:null` and keep their `legacy_clone_url` when possible.
+The bucket is URL-encoded as one segment (for example `Mã nguồn 你好 !` becomes `M%C3%A3%20ngu%E1%BB%93n%20%E4%BD%A0%E5%A5%BD%20%21`). A slash, backslash, control character, `.` or `..` bucket label cannot be represented as a clone alias. A bucket is the repository. Its immutable internal Git transport name remains a lowercase slug and may differ from the human bucket name. Each bucket has exactly one transport mapping; no child repository is created. Metadata rows outside those transport constraints return `clone_url:null` and keep their `legacy_clone_url` when possible.
 
 `GET /api/v1/git/resolve/<alias path>` resolves public repositories without authentication. `POST /api/v2/git/resolve` with action `git.resolve` and payload `{url}` resolves public repositories or private repositories for a current bucket reader. The response contains `legacy_owner`, `repo`, `bucket_id`, `clone_url`, `legacy_clone_url`, and `authenticated`. It never grants access: the helper uses the signed bucket read route only when `authenticated:true` and otherwise falls back to anonymous public Git reads. Existing `permahub://ed25519:<public-key>/<repository>` URLs remain supported.

@@ -121,13 +121,12 @@ try {
     project_id: bucketProject.resource_id,
     name: 'CLI Bucket',
   });
-  await cli(['bucket', 'repo-create', bucket.resource_id], {
+  await cli(['bucket', 'configure', bucket.resource_id], {
     ...fields(1),
-    name: 'fixture-repo',
     visibility: 'public',
     default_branch: 'main',
   });
-  assert.equal((await cli(['bucket', 'repos'], { resource_id: bucket.resource_id })).items.length, 1);
+  assert.equal((await cli(['bucket', 'remotes'], { resource_id: bucket.resource_id })).items.length, 1);
   const resources: Record<string, any> = { bucket };
   const projects: Record<string, string> = {};
   let workspaceVersion = 2;

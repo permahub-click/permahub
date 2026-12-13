@@ -24,7 +24,7 @@ const definitions = {
     label: 'Bucket',
     title: 'Bucket',
     icon: 'buckets',
-    note: 'Create Bucket metadata and repository records. New byte publication needs a configured native publisher; existing Git transport remains public.',
+    note: 'Each bucket is a Git repository. Create a bucket, copy its clone URL, and use Git to clone or push.',
   },
   sites: {
     route: 'sites',
@@ -611,14 +611,7 @@ document.addEventListener('keydown', (event) => {
     if (!findDialog.open) openFind();
   }
 });
-byId('theme-toggle').addEventListener('click', () => {
-  const picker = byId<HTMLSelectElement>('theme-select');
-  const dark =
-    document.documentElement.dataset.theme === 'dark' ||
-    (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-  picker.value = dark ? 'light' : 'dark';
-  picker.dispatchEvent(new Event('change'));
-});
+
 
 let createKind: Kind | null = null,
   createPending = false;

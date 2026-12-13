@@ -1,20 +1,25 @@
 ---
 title: "Bucket & Git"
-description: "Organize repository records, content generations, and public Git history."
+description: "Create Git buckets, clone, push, and manage access."
 section: "Products"
 order: 4
 legacyAnchor: "git"
 ---
 
-Select a Bucket project, open **Bucket**, enter a Bucket name, and select **Create Bucket**. Select that Bucket to access repository and generation actions.
-
-A project groups resources; a Bucket groups repository records and content generations. Creating either one does not create a Git repository. Under **Create repository metadata**, enter a repository name and default branch, then select **Create repository**. This creates a record only: it does not upload Git objects, create an initial commit, move existing refs, or import a repository. New names require 1–63 lowercase ASCII letters, digits or internal hyphens, such as `my-repo`. An older record with an incompatible name remains visible in metadata and may have no clone URL.
+A **bucket is a Git repository**. Select a Bucket project, open **Bucket**, enter a bucket name, and select **Create Bucket**. Personal buckets can be created directly without a project. Each new bucket is private, with default branch `main`; it is immediately cloneable as an empty repository. Use **Git settings** to change its visibility or default branch. No nested repository needs to be created.
 
 The managed repository's default branch controls checkout. Pushing a feature branch or tag does not change it. Push a commit to the configured default branch before expecting a normal checkout.
 
 ## Find the correct remote
 
-The remote format is `permahub://<canonical-owner>/<repository>`. The owner is `ed25519:` followed by 64 lowercase hexadecimal characters. It is not a username, project slug, or Bucket name. For example, `permahub://hackonteam/hackonteam` fails with `Invalid owner identity` before any API request.
+Copy the bucket's **Clone URL** from the dashboard. The formats are:
+
+```text
+permahub://<owner-handle>/<bucket-name>
+permahub://<workspace-handle>/<project-slug>/<bucket-name>
+```
+
+For example, a personal bucket can use `permahub://agenticbernie/nasa-2026`. A workspace bucket can use `permahub://hackonteam/research/nasa-2026`. Handles are distinct from display names. Spaces and Unicode in bucket names are percent-encoded in the copied URL.
 
 Use the API origin and signing environment of the dashboard where you created the repository. The CLI and Git helper default to `https://api.permahub.click`. For the public beta, use:
 
@@ -28,22 +33,22 @@ Unlock an existing encrypted CLI key using the hidden prompt in [local setup](/d
 ```bash
 permahub login --environment "$PERMAHUB_ENVIRONMENT"
 permahub bucket list --environment "$PERMAHUB_ENVIRONMENT"
-permahub bucket repos --environment "$PERMAHUB_ENVIRONMENT"
+permahub bucket remotes --environment "$PERMAHUB_ENVIRONMENT"
 ```
 
-Login asks you to approve this device in the browser. Reuse the account that owns the project; a newly generated key alone does not grant access to it. In the repository query result, find the record with the intended `bucket_id` and `name`, then copy its `legacy_owner`. Repository records are also visible under the selected Bucket's **Resource history and evidence** → **bucket/repos**. If the list is empty, check the selected account/API/environment and create repository metadata if it is missing.
+Login asks you to approve this device in the browser. Use the account that owns the bucket or has been granted access. Copy `clone_url` from the bucket list or the remotes query. Browser login does not automatically connect the CLI.
 
-`legacy_owner` is the canonical owner for the URL. It remains stable across collaborators, additional device keys, and key rotation. `permahub git-identity` reports the selected local signing key; that can differ from the canonical repository owner.
+Legacy `permahub://ed25519:<public-key>/<transport-name>` remotes remain supported and keep their immutable Git storage identity across handle changes, ownership transfers and migration. Prefer the human clone URL for new remotes.
 
 ## Clone a repository
 
-Install both local tools first. Replace `OWNER_PUBLIC_KEY` with the 64-character public-key hex from the record's `legacy_owner`, and `my-repo` with its `name`:
+Install both local tools first, then use the copied clone URL:
 
 ```bash
-git clone permahub://ed25519:OWNER_PUBLIC_KEY/my-repo
+git clone permahub://agenticbernie/nasa-2026
 ```
 
-Run this from the directory where you want the clone to be created. The `permahub://` URL uses the Git helper; it is not a browser URL. A repository with no published refs clones as an empty repository. Creating repository metadata does not create files to download.
+Run this from the directory where you want the clone created. A newly created bucket has no commits and clones as an empty repository; push your first commit to publish files.
 
 Current account-aware CLI/helper builds discover managed repositories through the signed API. Authorized members can clone private repositories; viewers can read but cannot push. Public repositories support anonymous clone. Use matching API/helper versions: older deployments may still expose only historical public Git behavior, and a `visibility_enforcement:metadata-only` response is not evidence of private access control. Private access through Permahub does not encrypt content already uploaded to permanent storage; use non-sensitive test content.
 
@@ -54,7 +59,7 @@ Publishing new objects requires the configured native storage uploader, signer, 
 On a configured installation, use the same canonical remote copied above, including when a collaborator signs with their own key:
 
 ```bash
-git remote add permahub permahub://ed25519:OWNER_PUBLIC_KEY/my-repo
+git remote add permahub permahub://agenticbernie/nasa-2026
 git push -u permahub main
 ```
 

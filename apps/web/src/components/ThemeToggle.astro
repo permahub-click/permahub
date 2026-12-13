@@ -1,0 +1,13 @@
+<button type="button" class="appearance-toggle" data-appearance-toggle aria-label="Toggle light and dark theme">◐ <span>Theme</span></button>
+<script>
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-appearance-toggle]')) {
+ button.addEventListener('click', () => {
+  const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  const theme = dark ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  const picker = document.querySelector<HTMLSelectElement>('#theme-select');
+  if (picker) { picker.value = theme; picker.dispatchEvent(new Event('change')); }
+  try { localStorage.setItem('permahub-theme', theme); } catch { /* Page appearance still works without storage. */ }
+ });
+}
+</script>

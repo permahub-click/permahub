@@ -24,19 +24,18 @@ Nếu đăng nhập/account chưa được bật cho bản beta, dừng ở bư�
 2. Kết nối đúng account/key đang sở hữu project `hackonteam`. Không claim một account mới chỉ để thử: account mới sẽ không có project/bucket hiện tại.
 3. Mở **Bucket**, chọn project `hackonteam` có loại **Bucket**, rồi chọn Bucket resource có tên `hackonteam`.
 4. Kiểm tra phần **Resource history and evidence**. Có thể kiểm tra thêm **Usage**, **Activity**, **Operations** và **Settings** để đánh giá điều hướng, trạng thái rỗng, lỗi và bản ghi signed.
-5. Trong phần **Create repository metadata**, xác nhận repository đã có. Nếu chưa, tạo repository thử tên chữ thường `hackonteam` và branch mặc định `main`. Ghi lại `name`, `bucket_id`, `legacy_owner` và trạng thái/version của bản ghi.
+5. Bucket chính là repository. Khi tạo bucket, hệ thống tạo Git repository rỗng, private, branch mặc định `main`. Copy **Clone URL** ngay trên bucket; dùng **Git settings** để đổi visibility hoặc branch.
 
-Ba tên này không đồng nghĩa: `hackonteam` project là nhóm tài nguyên; `hackonteam` Bucket là resource; tên repository là trường `name` của bản ghi Git. Tạo repository metadata **không** tạo commit, refs hoặc file để clone.
+Project nhóm các bucket; không có repository con nằm trong bucket. Tạo bucket chưa tạo commit, refs hay file.
 
-## 2. Lấy URL Git đúng (sửa lỗi hiện tại)
-
-URL có dạng:
+## 2. Lấy URL Git đúng
 
 ```text
-permahub://ed25519:<64 ký tự hex thường của public key owner>/<repository-name>
+permahub://<owner-handle>/<bucket-name>
+permahub://<workspace-handle>/<project-slug>/<bucket-name>
 ```
 
-Trong đó owner phải là giá trị `legacy_owner` trên đúng repository record; **không** phải project slug, Bucket name hay tên account. Tên repo phải là `name` của record. Vì thế URL `permahub://hackonteam/hackonteam` báo `Invalid owner identity`: `hackonteam` không có dạng identity `ed25519:...`.
+Ví dụ bucket cá nhân `nasa-2026` của account handle `agenticbernie` dùng `permahub://agenticbernie/nasa-2026`. Với workspace, cần thêm project slug. Copy nguyên `clone_url` từ dashboard hoặc CLI để tránh nhầm handle và tên hiển thị. URL legacy `permahub://ed25519:<public-key>/<transport-name>` vẫn được hỗ trợ cho remote cũ.
 
 Bạn có thể đọc bản ghi repo đã được signed-query từ terminal. Đặt CLI cùng môi trường với dashboard trước:
 
@@ -50,12 +49,12 @@ Dùng key của account đang sở hữu hoặc được cấp quyền vào Buck
 ```bash
 permahub login --environment sandbox
 permahub bucket list --environment sandbox
-permahub bucket repos --environment sandbox
+permahub bucket remotes --environment sandbox
 ```
 
-Trong kết quả `permahub bucket repos`, tìm dòng có `bucket_id` của Bucket `hackonteam` và `name` đúng repository; copy nguyên `legacy_owner`. Nếu chưa có repository record, tạo/kiểm tra ở dashboard trước. Trên bản CLI/Git helper tương thích, authenticated Git discovery dùng record này để tìm Bucket và kiểm tra quyền. Giữ `legacy_owner` trong remote ngay cả khi đang ký bằng một collaborator hoặc device key khác.
+Bucket chính là Git repository. Trong kết quả `permahub bucket remotes`, tìm đúng `bucket_id` và copy nguyên `clone_url`. URL cá nhân là `permahub://<owner-handle>/<bucket-name>`; URL workspace là `permahub://<workspace-handle>/<project-slug>/<bucket-name>`. Tạo bucket là có repository rỗng; không tạo thêm repository record.
 
-Có thể dùng bản ghi repository trong dashboard tại Bucket → **Resource history and evidence** → **bucket/repos**. Nếu terminal trả lỗi account hoặc không tìm thấy record, kiểm tra ba điều: `PERMAHUB_API_URL` là **API beta**, `PERMAHUB_ENVIRONMENT=sandbox`, và key/CLI login đúng account. CLI mặc định dùng production nếu không đặt API URL; đăng nhập browser không tự cấu hình terminal.
+Có thể dùng bản ghi repository trong dashboard tại Bucket → **Resource history and evidence** → **bucket/git**. Nếu terminal trả lỗi account hoặc không tìm thấy record, kiểm tra ba điều: `PERMAHUB_API_URL` là **API beta**, `PERMAHUB_ENVIRONMENT=sandbox`, và key/CLI login đúng account. CLI mặc định dùng production nếu không đặt API URL; đăng nhập browser không tự cấu hình terminal.
 
 ## 3. Thử clone và kiểm tra nội dung
 

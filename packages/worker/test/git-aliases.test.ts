@@ -73,7 +73,7 @@ async function workspace(actor: Identity, handle = 'team') {
   return id;
 }
 async function addRepo(actor: Identity, bucket: string, name: string, visibility = 'public') {
-  await db.prepare("INSERT INTO bucket_repositories VALUES(?,?,?,?,?,'main','legacy-do',1,?)")
+  await db.prepare("INSERT INTO bucket_git VALUES(?,?,?,?,?,'main','legacy-do',1,?)")
     .bind(unique('repository'), actor.account, bucket, name, visibility, now()).run();
 }
 async function repository(actor: Identity, options: {
@@ -87,7 +87,7 @@ async function repository(actor: Identity, options: {
     db.prepare("INSERT INTO product_resources VALUES(?,?,?,'bucket',?,1,?)").bind(bucket, actor.account, project, bucketName, now()),
   ]);
   await addRepo(actor, bucket, name, options.visibility);
-  return { workspace: ws, project, bucket, name, url: `permahub://${handle}/${projectSlug}/${encodeURIComponent(bucketName)}/${name}` };
+  return { workspace: ws, project, bucket, name, url: `permahub://${handle}/${projectSlug}/${encodeURIComponent(bucketName)}` };
 }
 async function member(scope: 'workspace' | 'bucket', id: string, actor: Identity, role: string, days = 0) {
   await db.prepare('INSERT INTO access_members(scope,resource_id,account_id,role,role_since,version) VALUES(?,?,?,?,?,1)')
@@ -100,7 +100,7 @@ function resolve(actor: Identity, url: string) {
   return request(actor, '/git/resolve', 'git.resolve', { url });
 }
 async function repositories(actor: Identity, bucket?: string) {
-  return json<{ items: Array<Record<string, unknown>> }>(await request(actor, '/bucket/repos/query', 'bucket.repos.query', bucket ? { resource_id: bucket } : {}));
+  return json<{ items: Array<Record<string, unknown>> }>(await request(actor, '/bucket/git/query', 'bucket.git.query', bucket ? { resource_id: bucket } : {}));
 }
 async function expectHidden(response: Response) {
   expect(response.status, await response.clone().text()).toBe(404);
@@ -217,7 +217,7 @@ describe('public handles and Git alias URLs through the Worker', () => {
     await expectHidden(await request(a, `/workspaces/${repo.workspace}/handle`, 'workspaces.handle.set', originalIntent));
     await command(admin, `/workspaces/${repo.workspace}/handle`, 'workspaces.handle.set', { ...fields(3), handle: 'new-owner-team' });
     const result = await json<Resolution>(await publicResolve(repo.url));
-    expect(result).toMatchObject({ legacy_owner: a.owner, bucket_id: repo.bucket, clone_url: 'permahub://new-owner-team/code/source/repo', authenticated: false });
+    expect(result).toMatchObject({ legacy_owner: a.owner, bucket_id: repo.bucket, clone_url: 'permahub://new-owner-team/code/source', authenticated: false });
     const historical = await db.prepare("SELECT kind,workspace_id,status FROM public_handles WHERE handle='team'").first();
     expect(historical).toEqual({ kind: 'workspace', workspace_id: repo.workspace, status: 'alias' });
     await expectHidden(await request(a, `/workspaces/${repo.workspace}/handle`, 'workspaces.handle.set', { ...fields(4), handle: 'former-owner' }));
@@ -263,22 +263,22 @@ describe('public handles and Git alias URLs through the Worker', () => {
       expect(await json<Resolution>(response)).toEqual({ legacy_owner: a.owner, repo: repo.name, bucket_id: repo.bucket, clone_url: repo.url, legacy_clone_url: legacy, authenticated: false });
       expect((await repositories(a, repo.bucket)).items).toEqual([expect.objectContaining({ name: repo.name, clone_url: repo.url, legacy_clone_url: legacy })]);
     }
-    await expectHidden(await publicResolve('permahub://team/second/source/repo-one'));
-    await expectHidden(await publicResolve('permahub://team/first/unknown/repo-one'));
-    await expectHidden(await publicResolve('permahub://team/first/source/missing'));
+    await expectHidden(await publicResolve('permahub://team/unknown/source'));
+    await expectHidden(await publicResolve('permahub://team/first/unknown'));
+    expect((await publicResolve('permahub://team/first/source/missing')).status).toBe(400);
   });
 
   it('keeps private aliases anonymous to strangers while ACL members get authenticated bindings and public strangers do not', async () => {
     const a = await identity(), viewer = await identity(), stranger = await identity();
     const repo = await repository(a, { visibility: 'private', name: 'private-repo' });
-    await addRepo(a, repo.bucket, 'public-repo');
+    const publicRepo = await repository(a, { workspace: repo.workspace, projectSlug: 'public', name: 'public-repo' });
     await member('workspace', repo.workspace, viewer, 'viewer');
     await expectHidden(await publicResolve(repo.url));
     await expectHidden(await resolve(stranger, repo.url));
     for (const actor of [a, viewer]) {
       expect(await json<Resolution>(await resolve(actor, repo.url))).toMatchObject({ legacy_owner: a.owner, repo: 'private-repo', bucket_id: repo.bucket, authenticated: true });
     }
-    const publicUrl = 'permahub://team/code/source/public-repo';
+    const publicUrl = publicRepo.url;
     expect(await json<Resolution>(await resolve(stranger, publicUrl))).toMatchObject({ repo: 'public-repo', authenticated: false });
     expect(await json<Resolution>(await publicResolve(publicUrl))).toMatchObject({ repo: 'public-repo', authenticated: false });
     await db.prepare("UPDATE access_members SET removed_at=? WHERE scope='workspace' AND resource_id=? AND account_id=?").bind(now(), repo.workspace, viewer.account).run();
@@ -289,9 +289,9 @@ describe('public handles and Git alias URLs through the Worker', () => {
     const a = await identity(), viewer = await identity();
     await accountHandle(a, 'alice');
     const created = await command(a, '/bucket/standalone', 'bucket.standalone.create', { ...fields(0), name: 'notes' });
-    await addRepo(a, created.resource_id, 'journal');
+    await db.prepare("UPDATE bucket_git SET name='journal',visibility='public' WHERE bucket_id=?").bind(created.resource_id).run();
     await member('bucket', created.resource_id, viewer, 'viewer');
-    const url = 'permahub://alice/notes/journal';
+    const url = 'permahub://alice/notes';
     expect((await repositories(a, created.resource_id)).items[0]).toMatchObject({ clone_url: url, legacy_clone_url: `permahub://${a.owner}/journal` });
     const internal = await db.prepare('SELECT workspace_id,project_id FROM standalone_bucket_containers WHERE account_id=?').bind(a.account).first<{ workspace_id: string; project_id: string }>();
     expect(internal).not.toBeNull();
@@ -299,9 +299,26 @@ describe('public handles and Git alias URLs through the Worker', () => {
     expect(url).not.toContain(internal!.project_id);
     expect(await json<Resolution>(await resolve(viewer, url))).toMatchObject({ bucket_id: created.resource_id, authenticated: true });
     await accountHandle(a, 'alice-new', 2);
-    expect(await json<Resolution>(await publicResolve(url))).toMatchObject({ clone_url: 'permahub://alice-new/notes/journal', authenticated: false });
-    expect((await repositories(a, created.resource_id)).items[0]).toMatchObject({ clone_url: 'permahub://alice-new/notes/journal' });
-    await expectHidden(await publicResolve('permahub://alice/personal/notes/journal'));
+    expect(await json<Resolution>(await publicResolve(url))).toMatchObject({ clone_url: 'permahub://alice-new/notes', authenticated: false });
+    expect((await repositories(a, created.resource_id)).items[0]).toMatchObject({ clone_url: 'permahub://alice-new/notes' });
+    expect((await publicResolve('permahub://alice/personal/notes/journal')).status).toBe(400);
+  });
+
+  it('creates a cloneable personal bucket atomically, exposes its URL in bucket.query and replays creation once', async () => {
+    const actor = await identity();
+    await accountHandle(actor, 'bucket-owner');
+    const payload = { ...fields(0), name: 'nasa-2026' };
+    const created = await command(actor, '/bucket/standalone', 'bucket.standalone.create', payload);
+    expect(await command(actor, '/bucket/standalone', 'bucket.standalone.create', payload)).toEqual(created);
+    const page = await json<{items: Array<Record<string, unknown>>}>(await request(actor, '/bucket/query', 'bucket.query', {}));
+    expect(page.items).toHaveLength(1);
+    const bucket = page.items[0]!;
+    expect(bucket).toMatchObject({id: created.resource_id, clone_url: 'permahub://bucket-owner/nasa-2026', visibility: 'private', default_branch: 'main'});
+    expect(await json<Resolution>(await resolve(actor, String(bucket.clone_url)))).toMatchObject({bucket_id: created.resource_id, repo: bucket.git_name, authenticated: true});
+    await expectHidden(await publicResolve(String(bucket.clone_url)));
+    expect((await repositories(actor, created.resource_id)).items).toHaveLength(1);
+    await command(actor, `/bucket/${created.resource_id}/git/configure`, 'bucket.git.configure', {...fields(1), visibility: 'public', default_branch: 'trunk'});
+    expect(await json<Resolution>(await publicResolve(String(bucket.clone_url)))).toMatchObject({bucket_id: created.resource_id, authenticated: false});
   });
 
   it('hides deleted buckets/workspaces, archived parents and suspended storage accounts from both resolvers', async () => {
@@ -329,12 +346,12 @@ describe('public handles and Git alias URLs through the Worker', () => {
 
   it('round-trips Unicode, spaces and reserved characters in Bucket labels with exactly one percent decoding', async () => {
     const a = await identity(), repo = await repository(a, { bucketName: 'Mã nguồn 你好 !' });
-    const url = 'permahub://team/code/M%C3%A3%20ngu%E1%BB%93n%20%E4%BD%A0%E5%A5%BD%20%21/repo';
+    const url = 'permahub://team/code/M%C3%A3%20ngu%E1%BB%93n%20%E4%BD%A0%E5%A5%BD%20%21';
     expect((await repositories(a, repo.bucket)).items[0]).toMatchObject({ clone_url: url });
     expect(await json<Resolution>(await publicResolve(url))).toMatchObject({ clone_url: url, bucket_id: repo.bucket });
-    expect(await json<Resolution>(await resolve(a, 'permahub://team/code/Mã nguồn 你好 !/repo'))).toMatchObject({ clone_url: url });
+    expect(await json<Resolution>(await resolve(a, 'permahub://team/code/Mã nguồn 你好 !'))).toMatchObject({ clone_url: url });
     const literal = await repository(a, { workspace: repo.workspace, projectSlug: 'literal', bucketName: 'literal%2Fname', name: 'percent' });
-    const literalUrl = 'permahub://team/literal/literal%252Fname/percent';
+    const literalUrl = 'permahub://team/literal/literal%252Fname';
     expect(await json<Resolution>(await publicResolve(literalUrl))).toMatchObject({ clone_url: literalUrl, bucket_id: literal.bucket });
   });
 
@@ -345,7 +362,7 @@ describe('public handles and Git alias URLs through the Worker', () => {
       expect((await repositories(a, repo.bucket)).items[0]).toMatchObject({ clone_url: null, legacy_clone_url: `permahub://${a.owner}/${repo.name}` });
     }
     const repo = await repository(a, { workspace: ws, projectSlug: 'unsupported', name: 'Mixed.Repo' });
-    await addRepo(a, repo.bucket, 'a'.repeat(64));
+    await repository(a, { workspace: ws, projectSlug: 'long-name', name: 'a'.repeat(64) });
     for (const row of (await repositories(a, repo.bucket)).items) expect(row).toMatchObject({ clone_url: null, legacy_clone_url: null });
   });
 
@@ -353,15 +370,15 @@ describe('public handles and Git alias URLs through the Worker', () => {
     const a = await identity();
     await repository(a);
     const invalid = [
-      'permahub://team/source', 'permahub://team/code/source/repo/extra', 'permahub://TEAM/code/source/repo',
-      'permahub://team/code//repo', 'permahub://team/code/%2F/repo', 'permahub://team/code/%5C/repo',
-      'permahub://team/code/%00/repo', 'permahub://team/code/%2E/repo', 'permahub://team/code/%2E%2E/repo',
-      'permahub://team/code/%GG/repo', 'permahub://team/code/%C3%28/repo',
+      'permahub://team', 'permahub://team/code/source/repo/extra', 'permahub://TEAM/code/source/repo',
+      'permahub://team/code/', 'permahub://team/code/%2F', 'permahub://team/code/%5C',
+      'permahub://team/code/%00', 'permahub://team/code/%2E', 'permahub://team/code/%2E%2E',
+      'permahub://team/code/%GG', 'permahub://team/code/%C3%28',
       'permahub://team/code/source/repo?x=1', 'permahub://team/code/source/repo#main',
       'permahub://team/code/source/Repo', 'permahub://team%2Fextra/code/source/repo',
     ];
     for (const url of invalid) expect((await resolve(a, url)).status, url).toBe(400);
-    for (const path of ['team/code/%2F/repo', 'team/code/%5C/repo', 'team/code/%GG/repo', 'team/code/%C3%28/repo', 'team/code/source/repo?x=1']) {
+    for (const path of ['team/code/%2F', 'team/code/%5C', 'team/code/%GG', 'team/code/%C3%28', 'team/code/source/repo?x=1']) {
       const response = await SELF.fetch(`https://api.permahub.click/api/v1/git/resolve/${path}`);
       expect(response.status, `${path}: ${await response.clone().text()}`).toBe(400);
     }

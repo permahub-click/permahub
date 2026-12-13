@@ -1,4 +1,3 @@
-import { REPOSITORY_INPUT_PATTERN } from '@permahub/shared';
 import { getAccountClient, getAccountId, getWorkspaceScope, refreshWorkspaceProjects, workspaceCommand } from './workspace';
 import { record, type Row, type V2Client } from './v2-api';
 import { action, node, timestamp, errorText, formError, clearFormError, badge, cloneUrlBlock } from './ui';
@@ -200,33 +199,29 @@ function renderPersonal(): void {
       window.dispatchEvent(new CustomEvent('permahub:navigate', { detail: '/settings' }));
       scopeSelect.value = 'bucket'; choices(); resourceSelect.value = String(bucket.id); await loadAccess(); byId('access-panel').scrollIntoView({ block: 'start' });
     }));
-    const repos = node('details', '', 'section-block'); repos.append(node('summary', 'Repositories'));
-    const records = node('div'); repos.append(records);
-    repos.addEventListener('toggle', () => {
-      if (!repos.open) return;
-      void run(async () => {
-        const page = await client().query('bucket/repos', { resource_id: bucket.id });
-        records.replaceChildren();
-        for (const repo of page.items) {
-          const item = node('section', '', 'record-row');
-          item.append(node('strong', `${repo.name} · ${repo.visibility}`), cloneUrlBlock(repo));
-          records.append(item);
-        }
-        if (!page.items.length) records.append(node('p', 'No repositories yet.', 'muted'));
-      });
-    });
-    section.append(repos);
+    section.append(cloneUrlBlock(bucket));
     if (['owner', 'collaborator', 'admin'].includes(String(bucket.access_role || bucket.role))) {
+      const settings = node('details', '', 'section-block');
+      settings.append(node('summary', 'Git settings'));
       const form = node('form', '', 'link-form');
-      const nameLabel = node('label', 'Repository name'); const name = node('input'); name.name = 'name'; name.required = true; name.pattern = REPOSITORY_INPUT_PATTERN; name.maxLength = 63; name.title = 'Use 1–63 lowercase letters, digits or internal hyphens'; nameLabel.append(name);
-      const submit = node('button', 'Create private repository', 'button quiet'); submit.type = 'submit';
-      form.append(nameLabel, submit);
+      const branchLabel = node('label', 'Default branch'), branch = node('input');
+      branch.name = 'default_branch'; branch.required = true; branch.value = String(bucket.default_branch || 'main'); branchLabel.append(branch);
+      const visibilityLabel = node('label', 'Visibility'), visibility = node('select');
+      visibility.name = 'visibility';
+      for (const value of ['private', 'public']) { const option = node('option', value === 'private' ? 'Private' : 'Public'); option.value = value; visibility.append(option); }
+      visibility.value = String(bucket.visibility || 'private'); visibilityLabel.append(visibility);
+      const submit = node('button', 'Save Git settings', 'button quiet'); submit.type = 'submit';
+      form.append(branchLabel, visibilityLabel, submit);
       form.addEventListener('submit', event => {
-        event.preventDefault(); void run(async () => {
-          await workspaceCommand(`/api/v2/bucket/${bucket.id}/repos`, 'bucket.repos.create', { expected_version: bucket.version, name: name.value.trim(), default_branch: 'main', visibility: 'private' }, client());
-          await refresh(); feedback('Private repository created.');
+        event.preventDefault();
+        void run(async () => {
+          await workspaceCommand(`/api/v2/bucket/${bucket.id}/git/configure`, 'bucket.git.configure', {
+            expected_version: bucket.version, visibility: visibility.value, default_branch: branch.value.trim(),
+          }, client());
+          await refresh(); feedback('Bucket Git settings saved.');
         }, form);
-      }); repos.append(form);
+      });
+      settings.append(form); section.append(settings);
     }
     target.append(section);
   }
@@ -262,7 +257,7 @@ byId<HTMLFormElement>('personal-bucket-create').addEventListener('submit', event
   void run(async () => {
     const result = await workspaceCommand('/api/v2/bucket/standalone', 'bucket.standalone.create', { expected_version: 0, name: String(new FormData(form).get('name')).trim() }, client());
     form.reset(); await refresh();
-    form.querySelector<HTMLElement>('[data-personal-feedback]')!.textContent = 'Personal bucket created. Manage its members above.';
+    form.querySelector<HTMLElement>('[data-personal-feedback]')!.textContent = 'Bucket created. Copy its clone URL above.';
     scopeSelect.value = 'bucket'; choices(); resourceSelect.value = result.resource_id;
   }, form);
 });

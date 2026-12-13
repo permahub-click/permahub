@@ -1,0 +1,47 @@
+{
+  "capturedAt": "2026-12-12T15:38:12.126Z",
+  "method": "Actual Chromium through installed @playwright/test; all API/auth responses for device state explicitly fixtures; only loopback permitted; no real backend/provider state modified",
+  "contrast": {
+    "observedResult": {
+      "contrastLowCandidates": []
+    },
+    "pages": [
+      "http://127.0.0.1:14330/",
+      "http://127.0.0.1:14329/overview",
+      "http://127.0.0.1:14329/sites",
+      "http://127.0.0.1:14329/fullstack",
+      "http://127.0.0.1:14329/settings",
+      "http://127.0.0.1:14329/create?kind=sites"
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    },
+    "limitations": "Computed RGB text and nearest solid opaque ancestor background; skipped unknown/composited backgrounds, alpha, hidden/disabled controls, dev toolbar. Does not establish full WCAG contrast or visual conformance."
+  },
+  "deviceReload": {
+    "fixture": true,
+    "url": "http://127.0.0.1:14329/overview",
+    "steps": [
+      "Clicked real Sign in button; real browser generated non-exportable CryptoKey; /api/auth/device/start fixture sent only public data",
+      "Navigated to explicit local authentication HTML fixture",
+      "Returned /overview; /api/auth/device/poll fixture approved; identity/workspaces/access returned fixtures",
+      "Reloaded /overview and reconnected via persisted browser assignment"
+    ],
+    "observedResult": {
+      "workspace": "Audit device workspace",
+      "label": "Connected · key in memory",
+      "topbar": "Account connected",
+      "state": "Connected acct_audit_device · active · authorization version 1. Workspace roles are checked for each action.",
+      "storage": {
+        "keyPresent": true,
+        "nonExportable": true,
+        "assignment": true
+      }
+    }
+  }
+}

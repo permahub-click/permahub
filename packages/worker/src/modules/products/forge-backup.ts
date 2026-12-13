@@ -117,7 +117,7 @@ export async function dispatchForgeBackupEvent(db: D1DatabaseSession, event: Out
     if (!result) throw new ControlError('DEPENDENCY_UNAVAILABLE', 503, 'Backup outcome requires reconciliation', true);
     if (
       result.network !== 'irys-devnet' ||
-      !/^[A-Za-z0-9_-]{43}$/.test(result.locator) ||
+      !/^[A-Za-z0-9_-]{43,44}$/.test(result.locator) ||
       result.contentSha256 !== job.content_sha256 ||
       result.size !== job.size ||
       !result.evidenceRef ||

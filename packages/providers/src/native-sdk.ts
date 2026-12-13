@@ -23,5 +23,6 @@ export async function connectNativeDevnet(key: UploadKey, rpcUrl: string): Promi
   if (privateKey.export({ format: 'jwk' }).x !== Buffer.from(key.public_key, 'hex').toString('base64url'))
     throw new ProviderError('INVALID_ARGUMENT', 'Storage upload key pair mismatch');
   const wallet = Buffer.concat([Buffer.from(key.private_key, 'hex'), Buffer.from(key.public_key, 'hex')]);
-  return await Uploader(Solana).withWallet(wallet).withRpc(rpc.href).devnet().timeout(30_000);
+  const sdk = await Uploader(Solana).withWallet(wallet).withRpc(rpc.href).devnet().timeout(30_000);
+  return Object.assign(sdk, { getReceipt: (id: string) => sdk.utils.getReceipt(id) });
 }

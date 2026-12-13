@@ -42,17 +42,16 @@ async function selectedBinding(api: string, key: KeyFile, selected?: Environment
     throw new Error('Multiple account environments match this API. Set PERMAHUB_ENVIRONMENT for Git.');
   return bindings[0];
 }
-function cloneAlias(value: unknown): { url: string; repo: string } {
+function cloneAlias(value: unknown): { url: string } {
   if (typeof value !== 'string' || !value.startsWith('permahub://')) throw new Error('Invalid Git clone alias');
   const parts = value.slice('permahub://'.length).split('/');
   if (
-    (parts.length !== 3 && parts.length !== 4) ||
+    (parts.length !== 2 && parts.length !== 3) ||
     !NAME_RE.test(parts[0]!) ||
-    (parts.length === 4 && !NAME_RE.test(parts[1]!)) ||
-    !NAME_RE.test(parts.at(-1)!)
+    (parts.length === 3 && !NAME_RE.test(parts[1]!))
   )
     throw new Error('Invalid Git clone alias');
-  const encodedBucket = parts.at(-2)!;
+  const encodedBucket = parts.at(-1)!;
   let bucket: string;
   try {
     if (/[?#]/.test(encodedBucket)) throw new Error('Unencoded URL delimiter');
@@ -62,11 +61,11 @@ function cloneAlias(value: unknown): { url: string; repo: string } {
   }
   if (!bucket || bucket.length > 128 || bucket === '.' || bucket === '..' || /[\/\\\p{Cc}]/u.test(bucket))
     throw new Error('Invalid Git clone alias bucket');
-  parts[parts.length - 2] = encodeURIComponent(bucket).replace(
+  parts[parts.length - 1] = encodeURIComponent(bucket).replace(
     /[!'()*]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return { url: `permahub://${parts.join('/')}`, repo: parts.at(-1)! };
+  return { url: `permahub://${parts.join('/')}` };
 }
 const pushAction = enumeration(['admit', 'permit', 'register', 'commit', 'abort', 'status'] as const);
 function bounded<T>(parse: Parser<T>, min: number, max: number): Parser<T[]> {
@@ -88,7 +87,7 @@ const descriptor = {
 };
 const mapping = strictObject({
   ...descriptor,
-  tx_id: text(TX_RE, 43),
+  tx_id: text(TX_RE, 44),
   backend: literal('irys'),
   network: literal('irys-devnet'),
 });
@@ -194,11 +193,11 @@ export async function gitAuthRequest(input: Record<string, unknown>, options: Gi
       !record(resolved) ||
       typeof resolved.legacy_owner !== 'string' ||
       !OWNER_RE.test(resolved.legacy_owner) ||
-      resolved.repo !== alias.repo ||
+      typeof resolved.repo !== 'string' || !NAME_RE.test(resolved.repo) ||
       typeof resolved.authenticated !== 'boolean' ||
       typeof resolved.clone_url !== 'string' ||
-      cloneAlias(resolved.clone_url).repo !== alias.repo ||
-      resolved.legacy_clone_url !== `permahub://${resolved.legacy_owner}/${alias.repo}`
+      cloneAlias(resolved.clone_url).url.split('/').slice(3).join('/') !== alias.url.split('/').slice(3).join('/') ||
+      resolved.legacy_clone_url !== `permahub://${resolved.legacy_owner}/${resolved.repo}`
     )
       throw new Error('Invalid repository resolution response');
     const bucketId = opaqueId(resolved.bucket_id);
@@ -209,7 +208,7 @@ export async function gitAuthRequest(input: Record<string, unknown>, options: Gi
       throw new Error('Unexpected Git discovery field');
     let cursor: string | undefined;
     for (let page = 0; page < 100; page++) {
-      const result = await controlRequest(control, '/api/v2/bucket/repos/query', 'bucket.repos.query', {
+      const result = await controlRequest(control, '/api/v2/bucket/git/query', 'bucket.git.query', {
         limit: 100,
         ...(cursor ? { cursor } : {}),
       });
