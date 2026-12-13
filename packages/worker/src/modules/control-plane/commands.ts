@@ -26,6 +26,8 @@ const legacyAliasPayload = strictObject({
 
 export async function authorizeLegacyAlias(ctx: ControlContext) {
   const payload = legacyAliasPayload(ctx.envelope.payload);
+  if (payload.action === 'objects.register')
+    throw new ControlError('FORBIDDEN', 403, 'Register managed objects through signed Git push admission');
   await currentPrincipal(ctx.db, ctx.envelope);
   const alias = await ctx.db
     .prepare('SELECT account_id FROM legacy_owners WHERE owner=?')
@@ -41,8 +43,6 @@ export async function authorizeLegacyAlias(ctx: ControlContext) {
   if (repo) {
     const { attachResourceAuthority } = await import('../access/policy');
     await attachResourceAuthority(ctx, repo.bucket_id);
-  } else if (payload.action === 'objects.register') {
-    throw new ControlError('FORBIDDEN', 403, 'Object writes require managed repository metadata');
   } else if (alias.account_id !== ctx.envelope.account_id)
     throw new ControlError('FORBIDDEN', 403, 'Legacy alias does not belong to this account');
   ctx.authorityAccountId = alias.account_id;

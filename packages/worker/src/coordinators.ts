@@ -4,6 +4,10 @@ import { type Env, HttpError, requireValue, verifyObject, pathManifest, rpc, cat
 import { ControlError, verifyLegacyAliasOperation } from './modules/control-plane/commands';
 import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
 import { legacyBucketPolicy } from './modules/access/policy';
+import { assertLegacyRepositoryWrite, readGitPush } from './modules/git-push/authority';
+import { hashJson, batchObjects } from './modules/git-push/admission';
+import { requireGitGateway } from './modules/git-push/router';
+import type { GitObjectDescriptor } from './modules/git-push/contracts';
 const ZERO = '0'.repeat(40);
 export interface Domain { fqdn: string; cloud_fqdn?: string; subdomain?: string; ttl: number; owner: string; mode: 'ephemeral' | 'permanent'; expires_at: number | null; manifest_tx_id: string | null; repo?: string; branch?: string }
 function errorResponse(e: unknown): Response { return Response.json({ error: e instanceof Error ? e.message : 'Internal error' }, { status: e instanceof HttpError || e instanceof ControlError ? e.status : 500 }); }
@@ -15,6 +19,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
     this.cache = new DurableKV(ctx, env);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS nonces (owner TEXT NOT NULL, nonce TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(owner, nonce));
       CREATE INDEX IF NOT EXISTS nonce_expiration ON nonces(expires);
+      CREATE TABLE IF NOT EXISTS git_batch_receipts(operation_id TEXT NOT NULL,batch_index INTEGER NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(operation_id,batch_index));
       CREATE TABLE IF NOT EXISTS objects (sha TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS object_owners (sha TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(sha, owner));
       CREATE TABLE IF NOT EXISTS repository_objects (owner TEXT NOT NULL,repo TEXT NOT NULL,sha TEXT NOT NULL,PRIMARY KEY(owner,repo,sha));
@@ -136,34 +141,48 @@ export class ObjectCoordinator extends DurableObject<Env> {
     }
     return { parents, edges };
   }
+  private async registerGitBatch(id: string, index: number): Promise<Response> {
+    requireGitGateway(this.env);
+    const push = await readGitPush(this.env,id,['uploading','registering','committing','committed']);
+    const expected = batchObjects(push,index);
+    const batch = await this.env.CONTROL_DB!.withSession('first-primary').prepare(
+      `SELECT receipt_json,receipt_sha256,batch_sha256 FROM git_push_batches WHERE operation_id=? AND batch_index=? AND state IN ('registering','registered')`,
+    ).bind(id,index).first<{receipt_json:string;receipt_sha256:string;batch_sha256:string}>();
+    requireValue(batch && batch.batch_sha256===await hashJson(expected.objects),'Batch has no admitted receipt',409);
+    const objects = JSON.parse(batch.receipt_json) as ObjectMapping[];
+    requireValue(await hashJson(objects)===batch.receipt_sha256,'Registration receipt changed',409);
+    const sql=this.ctx.storage.sql;
+    const registered=()=>sql.exec<{digest:string}>('SELECT digest FROM git_batch_receipts WHERE operation_id=? AND batch_index=?',id,index).toArray()[0];
+    if(!registered()) {
+      const {parents,edges}=await this.validateMappings({objects});
+      const current=await readGitPush(this.env,id,['uploading','registering','committing','committed']);
+      if(!registered()) {
+        requireValue(current.expires_at>Math.floor(Date.now()/1000) && ['uploading','registering'].includes(current.state),'Upload permit expired',409);
+        this.ctx.storage.transactionSync(()=>{
+          for(const m of objects) {
+            // The first verified locator remains canonical even if another
+            // account verified a different Devnet transaction for this SHA.
+            sql.exec('INSERT OR IGNORE INTO objects VALUES (?,?)',m.git_sha1,JSON.stringify(m));
+            sql.exec('INSERT OR IGNORE INTO object_owners VALUES (?,?)',m.git_sha1,push.legacy_owner);
+          }
+          for(const [sha,children] of edges)for(const child of children)sql.exec('INSERT OR IGNORE INTO object_edges VALUES (?,?)',sha,child);
+          for(const [sha,ids] of parents)sql.exec('INSERT OR IGNORE INTO commit_parents VALUES (?,?)',sha,JSON.stringify(ids));
+          sql.exec('INSERT INTO git_batch_receipts VALUES(?,?,?)',id,index,batch.receipt_sha256);
+        });
+      }
+    }
+    requireValue(registered()?.digest===batch.receipt_sha256,'Registration receipt conflict',409);
+    return Response.json({ok:true});
+  }
   async fetch(request: Request): Promise<Response> {
     try {
       const path = new URL(request.url).pathname;
       const body: any = request.method === 'POST' ? await request.json() : {};
       const sql = this.ctx.storage.sql;
+      if (path === '/git-register') return await this.registerGitBatch(body.operation_id, body.batch_index);
       if (path === '/legacy-alias-write') return await this.ctx.blockConcurrencyWhile(async () => {
         try {
         const alias = await verifyLegacyAliasOperation(this.env, body.envelope, body.operation_id);
-        if (alias.action === 'objects.register') {
-          requireValue(Object.keys(alias.payload).every(key => key === 'objects'), 'Unknown object registration field');
-          sql.exec('CREATE TABLE IF NOT EXISTS alias_object_receipts(operation_id TEXT PRIMARY KEY,result TEXT NOT NULL)');
-          const prior = sql.exec<{ result: string }>('SELECT result FROM alias_object_receipts WHERE operation_id=?', body.operation_id).toArray()[0];
-          if (prior) return Response.json(JSON.parse(prior.result));
-          const { parents, edges } = await this.validateMappings(alias.payload);
-          await verifyLegacyAliasOperation(this.env, body.envelope, body.operation_id);
-          const receipt = { ok: true, status: 'committed' };
-          this.ctx.storage.transactionSync(() => {
-            for (const mapping of alias.payload.objects as ObjectMapping[]) {
-              sql.exec('INSERT OR IGNORE INTO objects VALUES (?,?)', mapping.git_sha1, JSON.stringify(mapping));
-              sql.exec('INSERT OR IGNORE INTO object_owners VALUES (?,?)', mapping.git_sha1, alias.legacy_owner);
-              sql.exec('INSERT OR IGNORE INTO repository_objects VALUES (?,?,?)', alias.legacy_owner, alias.repo, mapping.git_sha1);
-            }
-            for (const [sha, children] of edges) for (const child of children) sql.exec('INSERT OR IGNORE INTO object_edges VALUES (?,?)', sha, child);
-            for (const [sha, ids] of parents) sql.exec('INSERT OR IGNORE INTO commit_parents VALUES (?,?)', sha, JSON.stringify(ids));
-            sql.exec('INSERT INTO alias_object_receipts VALUES(?,?)', body.operation_id, JSON.stringify(receipt));
-          });
-          return Response.json(receipt);
-        }
         requireValue(alias.action === 'deploy', 'Wrong alias action');
         const p = alias.payload, owner = alias.legacy_owner;
         requireValue(Object.keys(p).every(k => ['project','branch','manifest_tx_id','rollback_id'].includes(k)), 'Unknown deploy field');
@@ -209,12 +228,22 @@ export class ObjectCoordinator extends DurableObject<Env> {
       }
       if (path === '/repo-closure') {
         requireValue(Array.isArray(body.roots) && body.roots.length <= 128 && body.roots.every((sha: string) => SHA1_RE.test(sha)), 'Invalid root hashes');
+        const push = body.operation_id ? await readGitPush(this.env,body.operation_id,['committing','committed']) : null;
+        const advertised = push ? new Set((JSON.parse(push.objects_json) as GitObjectDescriptor[]).map(o=>o.git_sha1)) : null;
+        if(push)requireValue(push.repo===body.repo && push.legacy_owner===body.owner,'Repository identity changed',403);
         const queue = [...body.roots] as string[], seen = new Set<string>();
         while (queue.length) {
           const sha = queue.pop()!; if (seen.has(sha)) continue; seen.add(sha);
           requireValue(seen.size <= 4096, 'Push exceeds repository object verification budget', 422);
-          requireValue(sql.exec('SELECT 1 FROM repository_objects WHERE owner=? AND repo=? AND sha=?', body.owner, body.repo, sha).toArray().length > 0, 'Object is not registered for this repository', 422);
+          if(advertised)requireValue(advertised.has(sha),'Object outside admitted closure',422);
+          else requireValue(sql.exec('SELECT 1 FROM repository_objects WHERE owner=? AND repo=? AND sha=?', body.owner, body.repo, sha).toArray().length > 0, 'Object is not registered for this repository', 422);
           queue.push(...sql.exec<{ child: string }>('SELECT child FROM object_edges WHERE sha=?', sha).toArray().map(row => row.child));
+        }
+        if(advertised) {
+          requireValue(seen.size===advertised.size,'Unreachable object in push',422);
+          this.ctx.storage.transactionSync(()=>{
+            for(const sha of seen)sql.exec('INSERT OR IGNORE INTO repository_objects VALUES (?,?,?)',body.owner,body.repo,sha);
+          });
         }
         return Response.json({ ok: true });
       }
@@ -284,9 +313,13 @@ export class ObjectCoordinator extends DurableObject<Env> {
       try { await assertLegacyOwnerAuthorized(this.env, e.owner); } catch (error) { throw new HttpError((error as { status?: number }).status ?? 503, (error as Error).message); }
       if (path === '/register' || path === '/authorize') requireValue(!(await legacyBucketPolicy(this.env, e.owner, path === '/authorize' ? e.target.split('/')[5] : undefined)).restricted, 'Use authenticated bucket access for this repository', 404);
       requireValue(!sql.exec('SELECT 1 FROM nonces WHERE owner=? AND nonce=? AND expires>=?', e.owner, e.nonce, Math.floor(Date.now() / 1000)).toArray().length, 'Nonce has already been used', 409);
-      if (path === '/authorize') { requireValue(e.target.startsWith(`/api/v1/bucket/${e.owner}/`) && e.target.endsWith('/refs'), 'Owner does not match repository', 403); this.ctx.storage.transactionSync(() => this.consume(e)); return Response.json({ owner: e.owner }); }
+      if (path === '/authorize') { await assertLegacyRepositoryWrite(this.env, e.owner, e.target.split('/')[5]!); requireValue(e.target.startsWith(`/api/v1/bucket/${e.owner}/`) && e.target.endsWith('/refs'), 'Owner does not match repository', 403); this.ctx.storage.transactionSync(() => this.consume(e)); return Response.json({ owner: e.owner }); }
       const p: any = e.payload;
       if (path === '/register') {
+        if (Array.isArray(p.objects) && p.objects.some((m: ObjectMapping) => m?.backend === 'irys' || m?.network === 'irys-devnet')) {
+          requireGitGateway(this.env);
+          throw new HttpError(403, 'Native object registration requires signed Git push admission');
+        }
         const { parents, edges } = await this.validateMappings(p);
         await assertLegacyOwnerAuthorized(this.env, e.owner);
         requireValue(!(await legacyBucketPolicy(this.env, e.owner)).restricted, 'Use authenticated bucket access for this repository', 404);
@@ -360,12 +393,15 @@ export class RepoCoordinator extends DurableObject<Env> {
     const head = this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM settings WHERE key='head'").toArray()[0]?.value ?? 'refs/heads/main';
     return { refs, head };
   }
-  private async receipt(operationId:string,owner:string,repo:string,requestHash:string):Promise<Response|null> {
+  private async receipt(operationId:string,owner:string,repo:string,requestHash:string, project=true):Promise<Response|null> {
     const sql=this.ctx.storage.sql;
     const prior=sql.exec<{owner:string;repo:string;request_hash:string;snapshot:string}>('SELECT * FROM ref_commands WHERE operation_id=?',operationId).toArray()[0];
     if(!prior)return null;
     requireValue(prior.owner===owner && prior.repo===repo && prior.request_hash===requestHash,'Operation ID has different ref intent',409);
+    const snapshot = JSON.parse(prior.snapshot);
+    if (snapshot.status === 'rejected') return Response.json(snapshot);
     const receipts=sql.exec<{operation_id:string;ref_name:string;committed_sha:string;committed_at:number}>('SELECT * FROM command_receipts WHERE operation_id=? ORDER BY ref_name',operationId).toArray();
+    if (!project) return Response.json({...snapshot,operation_id:operationId,receipts,status:'committed_projection_pending'});
     let status='committed';
     try {
       // Rebuild from current authority, never overwrite projection with an old receipt snapshot.
@@ -373,7 +409,7 @@ export class RepoCoordinator extends DurableObject<Env> {
       await this.cache.put(`refs:${owner}/${repo}`,JSON.stringify(current));
       await rpc(catalog(this.env),'/repo-record',{owner,repo,branches:Object.keys(current.refs).filter(n=>n.startsWith('refs/heads/')).map(n=>n.slice(11))});
     } catch { status='committed_projection_pending'; }
-    return Response.json({...JSON.parse(prior.snapshot),operation_id:operationId,receipts,status});
+    return Response.json({...snapshot,operation_id:operationId,receipts,status});
   }
   async fetch(request: Request): Promise<Response> {
     try {
@@ -384,19 +420,29 @@ export class RepoCoordinator extends DurableObject<Env> {
       if (request.method === 'GET') return Response.json(this.snapshot());
       const body:any = await request.json();
       const compatibility = new URL(request.url).pathname === '/legacy-alias-write';
+      const statusOnly = new URL(request.url).pathname === '/git-status';
+      const push = statusOnly || new URL(request.url).pathname === '/git-commit' ? await readGitPush(this.env, body.operation_id, ['committing','committed']) : null;
       const alias = compatibility ? await verifyLegacyAliasOperation(this.env,body.envelope,body.operation_id) : null;
       if(alias)requireValue(alias.action==='refs/update','Wrong alias action');
-      const owner:string=alias?.legacy_owner??body.owner,repo:string=alias?.repo??body.repo;
-      const p:{updates:RefUpdate[];head?:string;operation_id?:string}= (alias?.payload??body.payload) as any;
+      const owner:string=push?.legacy_owner??alias?.legacy_owner??body.owner,repo:string=push?.repo??alias?.repo??body.repo;
+      const p:{updates:RefUpdate[];head?:string;operation_id?:string}= push ? { updates: JSON.parse(push.updates_json), head: push.head! } : (alias?.payload??body.payload) as any;
       const operationId:string=body.operation_id;
       requireValue(typeof operationId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(operationId),'Invalid operation ID');
       const requestHash=await sha256(encoder.encode(canonicalize({owner,repo,payload:p})));
       requireValue(OWNER_RE.test(owner) && NAME_RE.test(repo), 'Invalid repository');
-      const authorize=async()=>{if(compatibility)await verifyLegacyAliasOperation(this.env,body.envelope,operationId);else {await assertLegacyOwnerAuthorized(this.env,owner);requireValue(!(await legacyBucketPolicy(this.env,owner,repo)).restricted,'Use authenticated bucket access for this repository',404);}};
+      const authorize=async()=>{
+        if(push)await readGitPush(this.env,operationId,['committing','committed']);
+        else if(compatibility)await verifyLegacyAliasOperation(this.env,body.envelope,operationId);
+        else {
+          await assertLegacyOwnerAuthorized(this.env,owner);
+          await assertLegacyRepositoryWrite(this.env,owner,repo);
+          requireValue(!(await legacyBucketPolicy(this.env,owner,repo)).restricted,'Use authenticated bucket access for this repository',404);
+        }
+      };
       await authorize();
-      const prior=await this.ctx.blockConcurrencyWhile(async()=>{try{return await this.receipt(operationId,owner,repo,requestHash);}catch(error){return errorResponse(error);}});
+      const prior=await this.ctx.blockConcurrencyWhile(async()=>{try{return await this.receipt(operationId,owner,repo,requestHash,!statusOnly);}catch(error){return errorResponse(error);}});
       if(prior)return prior;
-      if(new URL(request.url).pathname==='/receipt')return Response.json(null);
+      if(statusOnly || new URL(request.url).pathname==='/receipt')return Response.json(null);
       requireValue(Array.isArray(p.updates) && p.updates.length > 0 && p.updates.length <= 128 && new Set(p.updates.map(u => u.name)).size === p.updates.length, 'Expected distinct ref updates');
       for (const u of p.updates) {
         requireValue(validRef(u.name) && SHA1_RE.test(u.old) && SHA1_RE.test(u.new) && typeof u.force === 'boolean', 'Invalid ref update');
@@ -409,7 +455,7 @@ export class RepoCoordinator extends DurableObject<Env> {
           }
         }
       }
-      if (alias && (await legacyBucketPolicy(this.env, owner, repo)).bucketIds.length) await rpc(catalog(this.env), '/repo-closure', { owner, repo, roots: p.updates.map(update => update.new).filter(sha => sha !== ZERO) });
+      if (push || (await legacyBucketPolicy(this.env, owner, repo)).bucketIds.length) await rpc(catalog(this.env), '/repo-closure', { owner, repo, roots: p.updates.map(update => update.new).filter(sha => sha !== ZERO), operation_id:push?.id });
       if (p.head !== undefined) requireValue(validRef(p.head) && p.head.startsWith('refs/heads/'), 'Invalid symbolic HEAD');
       return await this.ctx.blockConcurrencyWhile(async () => {
         try {
@@ -417,10 +463,18 @@ export class RepoCoordinator extends DurableObject<Env> {
         const raced=await this.receipt(operationId,owner,repo,requestHash);if(raced)return raced;
         this.ctx.storage.transactionSync(() => {
           const sql = this.ctx.storage.sql;
-          for (const u of p.updates) { const current = sql.exec<{ sha: string }>('SELECT sha FROM refs WHERE name=?', u.name).toArray()[0]?.sha ?? ZERO; requireValue(current === u.old, `Ref conflict: ${u.name}`, 409); }
+          for (const u of p.updates) {
+            const current = sql.exec<{ sha: string }>('SELECT sha FROM refs WHERE name=?', u.name).toArray()[0]?.sha ?? ZERO;
+            if (current === u.old) continue;
+            if (!push) throw new HttpError(409, `Ref conflict: ${u.name}`);
+            // Persist the negative decision in the same serial order as successful writes.
+            const rejected = {operation_id:operationId,status:'rejected',code:'VERSION_CONFLICT'};
+            sql.exec('INSERT INTO ref_commands VALUES(?,?,?,?,?)',operationId,owner,repo,requestHash,JSON.stringify(rejected));
+            return;
+          }
           for (const u of p.updates) { if (u.new === ZERO) sql.exec('DELETE FROM refs WHERE name=?', u.name); else sql.exec('INSERT INTO refs VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha', u.name, u.new); }
           const snapshot = this.snapshot();
-          if (p.head && snapshot.refs[p.head]) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", p.head);
+          if (p.head && (push || snapshot.refs[p.head])) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", p.head);
           else if (!snapshot.refs[snapshot.head]) { const head = snapshot.refs['refs/heads/main'] ? 'refs/heads/main' : Object.keys(snapshot.refs).find(r => r.startsWith('refs/heads/')); if (head) sql.exec("INSERT INTO settings VALUES('head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", head); }
           const committedAt=Math.floor(Date.now()/1000);
           for(const u of p.updates)sql.exec('INSERT INTO command_receipts VALUES(?,?,?,?)',operationId,u.name,u.new,committedAt);

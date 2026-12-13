@@ -38,7 +38,7 @@ Verification vocabulary: Formally proven; Exhaustively verified within a bounded
 - Transitions: viewer→collaborator→admin→owner obey tenure/version; transfer B→owner and A→admin; removing/demoting A to viewer removes write. **Transfer alone retains A's admin write semantics.**
 - Code/boundary: [policy.ts](../../packages/worker/src/modules/access/policy.ts), [domain.ts](../../packages/worker/src/modules/access/domain.ts), migration0018.
 - Concurrent/failure: membership/ownership/deletion races during planning are guarded inside batch; metadata query reauthorization at release boundary.
-- Status: baseline access-control regressions pass for v2. Refuted for legacy v1 by I-GIT-03; generalized role/tenure generators pending.
+- Status: baseline access-control regressions pass for v2. Legacy v1 baseline counterexample and local regression evidence in I-GIT-03; generalized role/tenure generators pending.
 
 ## I-ACL-02 — Lifecycle tombstones and budgets
 
@@ -55,15 +55,15 @@ Verification vocabulary: Formally proven; Exhaustively verified within a bounded
 - Preconditions: managed authenticated repository, operation-bound object descriptor set. Postcondition: admitted reserve→upload→verify→register→commit, tracked unknown liability.
 - Code/boundary: [main.rs](../../packages/git-helper/src/main.rs), [git-auth.ts](../../packages/cli/src/git-auth.ts), Worker admission/DO register.
 - Concurrent/failure: crash after each fence, TTL, duplicate/resumed push, revocation after admission; unknown upload must not mint new operation or blindly retry.
-- Status: **Refuted by source counterexample** main.rs upload_object called before objects.register/admission. Fake-uploader executable counter pending; PH-GIT-001/PH-SEC-001.
+- Status: Baseline refuted. Regression-tested with the real helper and signed CLI against local D1/DO and a counting fake uploader. Quota denial made zero calls. The test provider requires an attempted claim for every call. Authority is measured at the permit boundary. A local uploader outside this client cannot be controlled by D1. PH-GIT-001/PH-SEC-001.
 
 ## I-GIT-02 — Exactly-once Git accounting and push quota
 
-- Statement: each verified native object association has one canonical owned attribution; duplicate/replay does not double-charge; `Σattributed + Σheld ≤ approved capacity`; a single bounded1600-object push consumes operation-level write allowance independent of16-object batching.
+- Statement: each verified native object association has one canonical owned attribution; duplicate/replay does not double-charge; `Σverified + Σdistinct outstanding liabilities ≤ approved capacity`; a single bounded1600-object push consumes operation-level write allowance independent of16-object batching.
 - Preconditions: object descriptor SHA/type/size bound to reservation, verified receipt/readback, original immutable mapping semantics. Postconditions: no v1/native bypass; partial publication liability remains tracked.
-- Code: coordinators.ts validateMappings/register; quota.ts; migration0016 currently excludes Git.
+- Code: coordinators.ts validateMappings/register; quota.ts; migration0020 extends the 0016 view. Do not sum overlapping view and meter totals.
 - Boundary/scenarios: D1 reservation and catalog DO separate; cross-account/shared SHA and storage-account transfer semantics must be explicit; concurrent reservation SQL fence.
-- Status: **Refuted by source** native/v1 registration bypasses storage attribution;1600/16+refs=101 commands exceeds100 ceiling. Tests planned PH-GIT-002/005/SEC-002.
+- Status: Baseline refuted. Property-tested on D1 with 24 deterministic runs of the byte model. The connected 1,600-object fixture completed all 100 batches at 99/100 daily commands, settled one receipt, and denied the next command. PH-GIT-002/005/SEC-002.
 
 ## I-GIT-03 — Legacy current ACL
 
@@ -72,7 +72,7 @@ Verification vocabulary: Formally proven; Exhaustively verified within a bounded
 - Transitions: prior owner A/admin→removed/viewer cannot update/delete refs; B owner authorized. Public visibility changes only read access.
 - Code: index.ts v1 refs; coordinators.ts authorize; identity.ts only key check; policy.ts.
 - Concurrency: recheck immediately before DO commit; D1+DO not atomic, requiring documented reservation authority semantics rather than a distributed-proof claim.
-- Status: **Refuted by source** missing resourcePermission in raw legacy path; PH-GIT-003/SEC-003. Transfer-alone denial would be an incorrect test because A remains admin.
+- Status: Baseline refuted. Public repository transfer regression checks raw v1 owner-only writes. A retains admin authority through account-scoped v2 until removal. The old raw credential is denied immediately on transfer. New owner B succeeds via v2. PH-GIT-003/SEC-003.
 
 ## I-GIT-04 — Public reachability and bounded reads
 
@@ -220,3 +220,12 @@ Cross-store pre-effect revocation requires a specified admission/capability line
 | I-RENEW-02 | Property and integration tested. Migration 0021, publisher SQLite restart, lost reply, partial receipt, concurrent claims, bounded retries and read-only recovery. | No automatic upload after an ambiguous outcome. Missing evidence may require human reconciliation. |
 | I-PROVIDER-01 | Renewal transport and receipt handling exercised with local success and negative cases. | Other ports and live operation remain unverified. |
 | I-QUOTA-01 and lifetime attribution | Generated renewal budget cases and eight concurrent renewal polls on a 60 MiB fixture. Seven successors produced exactly 480 MiB total including the source. The next publication was denied. | Simulated byte counts, no live transactions. Git accounting has a separate verification scope. |
+
+
+## I-GIT-06 — Ref decision survives a lost reply
+
+- Statement. Once the repository DO records a ref compare-and-set rejection for an operation, no replay of that operation may mutate refs, even if current refs later return to the old hashes. A status query must never start a commit.
+- Preconditions. An admitted operation has completed registration. D1 holds immutable ref intent. The repository DO serializes comparison and decision with its local transaction.
+- Postconditions. The DO records one decision per operation bound to the intent hash. Reconciliation projects matching positive receipts or the recorded rejection to D1. Storage bytes remain attributed after a rejected ref update.
+- Failure. A response can be lost between the DO and D1. Without a durable decision, a conflict left D1 in `committing` and the client could try the comparison again. A missing decision now leaves status pending. No synthetic success is produced.
+- Verification. Regression-tested with a competing push, deletion, and simulated lost D1 projection. The test first observed `committing` instead of `failed`. A separate lost-success test reads the DO receipt under the signed status action with the upload gate off. See `git-push.test.ts`, `RepoCoordinator` and `git-push/router.ts`. Other permanent validation failures and unavailable authority can still require manual intervention.

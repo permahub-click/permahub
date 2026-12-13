@@ -3,6 +3,9 @@ import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { verifyEnvelope, OWNER_RE, NAME_RE, SHA1_RE, base64url, parseTree, decoder, normalizeDomain, type Envelope } from '@permahub/shared';
 import { assertLegacyOwnerAuthorized } from './modules/control-plane/identity';
+import { assertLegacyRepositoryWrite } from './modules/git-push/authority';
+import { expireGitPushes } from './modules/git-push/admission';
+import { gitPushRouter } from './modules/git-push/router';
 import { catalog, repoStub, rpc, object, objectOwner, accountForLegacyOwner, pathManifest, storedContent, repoAsset, verifyObject, HttpError, QuotaExceededError, requireValue, type Env } from './core';
 import { dnsQuery, domainLabel, resolveCloudDomain } from './dns';
 import { v2Router } from './modules/control-plane/router';
@@ -200,6 +203,7 @@ if (c.req.header('If-None-Match') === etag)
   await chargeContentEgress(c, domain.owner, served);
   return served;
 });
+app.route('/api/v2', gitPushRouter);
 app.route('/api/v2', bucketDataRouter);
 app.route('/api/v2', accessRouter);
 app.route('/api/v2', createProductsRouter(createRuntimeProductPorts));
@@ -243,7 +247,7 @@ app.post('/api/v1/bucket/:owner/:repo/refs', async c => {
   const o = owner(c.req.param('owner')), r = repo(c.req.param('repo')), e = await c.req.json<Envelope>();
   requireValue(e.owner === o && e.target === `/api/v1/bucket/${o}/${r}/refs`, 'Envelope owner or target mismatch', 403);
   try { await verifyEnvelope(e,'refs',e.target); } catch { throw new HttpError(401,'Invalid or expired request signature'); }
-  try { await assertLegacyOwnerAuthorized(c.env,o); } catch(error) { throw new HttpError((error as {status:number}).status,(error as Error).message); }
+  try { await assertLegacyOwnerAuthorized(c.env,o); await assertLegacyRepositoryWrite(c.env,o,r); } catch(error) { throw new HttpError((error as {status:number}).status ?? 503,(error as Error).message); }
   await requirePublicBucket(c.env, o, r);
   const operation_id=(e.payload as {operation_id?:string}).operation_id??e.nonce;
   requireValue(typeof operation_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(operation_id),'Invalid operation ID');
@@ -296,6 +300,7 @@ export default {
     };
     const run = (name: string, task: Promise<unknown>) => task.catch((error) => console.error('Scheduled consumer failed:', name, error));
     ctx.waitUntil(Promise.all([
+      run('git-push-expiry', expireGitPushes(db)),
       run('account-auth-cleanup', cleanupAccountAuth(db)),
       run('outbox', dispatchOutboxEvents(db, consumers, { limit: 25 })),
                               run('builds', dispatchPendingBuilds(db, consumers, { limit: 10 })),
