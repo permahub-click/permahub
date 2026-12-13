@@ -685,9 +685,16 @@ describe('Site renewal scheduler (PH-23)', () => {
               },
             ],
       );
-      const callsBeforeRetry = [...calls];
-      expect(await scheduledRenewal(port, 300, 'retry')).toEqual({ claimed: 0, activated: 0, failed: 0 });
-      expect(calls).toEqual(callsBeforeRetry);
+      const publicationsBeforeRetry = calls.filter((call) => call === 'writeReceipt').length;
+      // Only a lost write acknowledgement without a lookup capability is held
+      // for manual reconciliation. Preparation/readback failures remain due.
+      expect(await scheduledRenewal(port, 300, 'retry')).toEqual(
+        stage === 'writeReceipt'
+          ? { claimed: 0, activated: 0, failed: 0 }
+          : { claimed: 1, activated: 0, failed: 1 },
+      );
+      expect(calls.filter((call) => call === 'writeReceipt')).toHaveLength(publicationsBeforeRetry);
+      await expectNoSchedulerActivation(pointers);
     },
   );
 

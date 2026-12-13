@@ -47,11 +47,19 @@ it('fences policy revocation during prepare before attempting publication', asyn
   expect(await db.prepare('SELECT generation_id FROM product_active_generations').first()).toEqual({ generation_id: 'renew-old' });
   expect(await db.prepare('SELECT state FROM storage_renewal_jobs').first()).toEqual({ state: 'failed' });
 });
-it('keeps old active generation on failed verification and never retries ambiguous publication', async () => {
+it('keeps old active generation on failed verification and resumes readback without another publication', async () => {
   await seed();
-  expect(await renewStorageGenerations(db, port(true), { owner: 'scheduler', now: 100 })).toMatchObject({ failed: 1, activated: 0 });
+  const failing = port(true); let writes = 0;
+  failing.writeReceipt = async () => { writes++; return { receiptRef: 'fixture-receipt' }; };
+  expect(await renewStorageGenerations(db, failing, { owner: 'scheduler', now: 100 })).toMatchObject({ failed: 1, activated: 0 });
   expect(await db.prepare('SELECT generation_id FROM product_active_generations').first()).toEqual({ generation_id: 'renew-old' });
-  expect(await renewStorageGenerations(db, port(), { owner: 'retry', now: 200 })).toMatchObject({ claimed: 0 });
+  const resumed = port();
+  resumed.prepare = async () => { throw new Error('Persisted preparation must be reused'); };
+  resumed.writeReceipt = async () => { writes++; throw new Error('Publication must not be repeated'); };
+  expect(await renewStorageGenerations(db, resumed, { owner: 'retry', now: 200 })).toEqual({ claimed: 1, activated: 1, failed: 0 });
+  expect(writes).toBe(1);
+  expect(await db.prepare("SELECT state,manual_attention,attempts FROM storage_renewal_jobs").first()).toEqual({ state: 'verified', manual_attention: 0, attempts: 2 });
+  expect(await db.prepare('SELECT COUNT(*) AS n FROM usage_receipts').first()).toEqual({ n: 1 });
 });
 it('does not activate after account suspension during trusted verification', async () => {
   await seed();

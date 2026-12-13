@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { canonicalize, sha256 } from '@permahub/shared';
 import { scheduleRenewals } from '../src/modules/control-plane/consumers';
 import { createRuntimeStorageRenewalPort } from '../src/modules/products/renewal-port';
+const RECEIPT = `irys-receipt:sha256:${'e'.repeat(64)}`;
 import { resolveActiveGeneration } from '../src/modules/products/serving';
 import type { Env } from '../src/core';
 
@@ -10,6 +11,9 @@ const db = env.CONTROL_DB.withSession('first-primary');
 const GATEWAY = 'https://devnet-gateway.fixture';
 const PUBLISHER = 'https://renewal-publisher.fixture';
 const TOKEN = 'test-publisher-token';
+const transportContents = [{ path: 'index.html', locator: 'b'.repeat(43), sha256: 'c'.repeat(64), size: 1 }];
+const transportManifest = await sha256(new TextEncoder().encode(canonicalize(transportContents)));
+const transportWireManifest = `sha256:${await sha256(new TextEncoder().encode(canonicalize(transportContents.map((c) => ({ ...c, sha256: `sha256:${c.sha256}` })))) )}`;
 
 describe('Runtime StorageRenewalPort (N8: Day 52 -> Day 56)', () => {
   beforeEach(async () => {
@@ -89,13 +93,13 @@ describe('Runtime StorageRenewalPort (N8: Day 52 -> Day 56)', () => {
       .get(PUBLISHER)
       .intercept({ path: '/prepare', method: 'POST' })
       .reply(200, JSON.stringify({
-        contents: [{ path: 'index.html', locator: newLocator, sha256: htmlHash, size: htmlBytes.byteLength }],
-      }));
+        contents: [{ path: 'index.html', locator: newLocator, sha256: `sha256:${htmlHash}`, size: htmlBytes.byteLength }],
+      }), { headers: { 'Content-Type': 'application/json' } });
 
     fetchMock
       .get(PUBLISHER)
       .intercept({ path: '/publish', method: 'POST' })
-      .reply(200, JSON.stringify({ receiptRef: 'irys-receipt:fixture-n8' }));
+      .reply(200, JSON.stringify({ receiptRef: RECEIPT }), { headers: { 'Content-Type': 'application/json' } });
 
     fetchMock
       .get(GATEWAY)
@@ -129,5 +133,51 @@ describe('Runtime StorageRenewalPort (N8: Day 52 -> Day 56)', () => {
       prepare_due_at: day52 + 52 * 86400,
       cycle_due_at: day52 + 56 * 86400,
     });
+  });
+});
+
+describe('Renewal publisher transport security and digest boundary', () => {
+  const config = { IRYS_DEVNET_GATEWAY: GATEWAY, RENEWAL_PUBLISHER_URL: PUBLISHER, RENEWAL_PUBLISHER_TOKEN: TOKEN };
+  const input = { generationId: 'renewal_fixture', manifestSha256: transportManifest, contents: transportContents };
+  it.each(['http://publisher.fixture', 'https://user:password@publisher.fixture', 'https://publisher.fixture/path', 'https://publisher.fixture?token=x', 'not-a-url'])('rejects unsafe configured URL %s before fetch', (url) => {
+    expect(() => createRuntimeStorageRenewalPort(db, { ...config, RENEWAL_PUBLISHER_URL: url })).toThrow('HTTPS origin');
+  });
+  it('converts bare digests only at the adapter and enforces a nonredirecting bounded request', async () => {
+    let request: RequestInit | undefined;
+    const fake = (async (_url: RequestInfo | URL, init?: RequestInit) => { request = init; return Response.json({ receiptRef: RECEIPT }); }) as typeof fetch;
+    const port = createRuntimeStorageRenewalPort(db, config, fake)!;
+    expect(await port.writeReceipt(input)).toEqual({ receiptRef: RECEIPT });
+    expect(JSON.parse(String(request?.body))).toMatchObject({ generation_id: input.generationId, manifest_sha256: transportWireManifest, contents: [{ ...input.contents[0], sha256: `sha256:${input.contents[0]!.sha256}` }] });
+    expect(request?.redirect).toBe('manual'); expect(request?.signal).toBeInstanceOf(AbortSignal);
+    expect(request?.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
+  });
+  it.each(['redirect', '503', 'unauthorized', 'malformed', 'schema', 'oversized', 'wrong-content-type'])('rejects %s with sanitized error and no retry', async (kind) => {
+    let calls = 0;
+    const fake = (async () => {
+      calls++;
+      if (kind === 'redirect') return new Response(null, { status: 302, headers: { Location: 'https://other.fixture' } });
+      if (kind === '503' || kind === 'unauthorized') return new Response(`token=${TOKEN}`, { status: kind === '503' ? 503 : 401 });
+      if (kind === 'malformed') return new Response('{', { headers: { 'Content-Type': 'application/json' } });
+      if (kind === 'schema') return Response.json({ receiptRef: RECEIPT, private_key: 'sensitive' });
+      if (kind === 'oversized') return new Response('x'.repeat(65), { headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ receiptRef: RECEIPT }));
+    }) as typeof fetch;
+    const port = createRuntimeStorageRenewalPort(db, config, fake, { maxResponseBytes: 64 })!;
+    await expect(port.writeReceipt(input)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE', retryable: false });
+    expect(calls).toBe(1);
+  });
+  it('times out both a hung fetch and a stalled response stream without blind retry', async () => {
+    for (const phase of ['fetch', 'stream']) {
+      let calls = 0;
+      const fake = (async () => { calls++; return phase === 'fetch' ? new Promise<Response>(() => {}) : new Response(new ReadableStream({ start() {} }), { headers: { 'Content-Type': 'application/json' } }); }) as typeof fetch;
+      const port = createRuntimeStorageRenewalPort(db, config, fake, { timeoutMs: 5 })!;
+      await expect(port.writeReceipt(input)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' }); expect(calls).toBe(1);
+    }
+  });
+  it('uses read-only status reconciliation and preserves unknown outcome', async () => {
+    const seen: string[] = [];
+    const fake = (async (url: RequestInfo | URL) => { seen.push(String(url)); return Response.json({ status: 'unknown' }); }) as typeof fetch;
+    const port = createRuntimeStorageRenewalPort(db, config, fake)!;
+    expect(await port.reconcile!({ ...input })).toEqual({ status: 'unknown' }); expect(seen).toEqual([`${PUBLISHER}/status`]);
   });
 });
