@@ -8,7 +8,7 @@ const { tmpdir } = await import('node:os');
 process.env.HOME = requestedFixtureHome || tmpdir();
 const { mkdir, mkdtemp, realpath, readdir } = await import('node:fs/promises');
 const { join } = await import('node:path');
-const { cleanupTestFixture } = await import('./test-isolation');
+const { cleanupTestFixture, fixtureEnvironment } = await import('./test-isolation');
 
 // Start Bun with an isolated HOME before any module can cache node:os.homedir().
 // Individual tests may use their own fixtures, but cannot inherit the operator's
@@ -31,9 +31,10 @@ try {
       './packages/cli',
       './packages/providers',
       './packages/builds',
+      './apps/web/src/scripts',
     ],
     {
-      env: { ...process.env, HOME: fixtureHome, PERMAHUB_KEY_PASSPHRASE: 'isolated test fixture passphrase' },
+      env: { ...fixtureEnvironment(fixtureHome), PERMAHUB_KEY_PASSPHRASE: 'isolated test fixture passphrase' },
       stdin: 'ignore',
       stdout: 'inherit',
       stderr: 'inherit',
@@ -47,7 +48,7 @@ try {
       .map((name) => join('packages/akash-adapter/test', name));
     if (!files.length) throw new Error('Akash adapter runtime tests are missing');
     const adapter = Bun.spawn(['node', '--test', ...files], {
-      env: { ...process.env, HOME: fixtureHome },
+      env: fixtureEnvironment(fixtureHome),
       stdin: 'ignore',
       stdout: 'inherit',
       stderr: 'inherit',
@@ -56,7 +57,7 @@ try {
   }
   if (exitCode === 0) {
     const worker = Bun.spawn([process.execPath, 'run', '--cwd', 'packages/worker', 'test'], {
-      env: { ...process.env, HOME: fixtureHome, WRANGLER_SEND_METRICS: 'false' },
+      env: fixtureEnvironment(fixtureHome),
       stdin: 'ignore',
       stdout: 'inherit',
       stderr: 'inherit',

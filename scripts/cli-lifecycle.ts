@@ -1,3 +1,4 @@
+import { fixtureEnvironment } from './test-isolation';
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -12,16 +13,13 @@ const port = probe.port!;
 probe.stop(true);
 const origin = `http://127.0.0.1:${port}`;
 const runtimeEnvironment = {
-  ...process.env,
-  HOME: fixture,
+  ...fixtureEnvironment(fixture),
   PERMAHUB_API_URL: origin,
   PERMAHUB_ENVIRONMENT: 'local',
   PERMAHUB_KEY_FILE: 'key.json',
   PERMAHUB_KEY_PASSPHRASE: 'ephemeral CLI lifecycle fixture only',
-  WRANGLER_SEND_METRICS: 'false',
   CI: 'true',
 };
-delete runtimeEnvironment.PERMAHUB_IRYS_CONFIG;
 let server: ReturnType<typeof Bun.spawn> | undefined;
 async function run(command: string[], cwd = repository): Promise<string> {
   const child = Bun.spawn(command, { cwd, env: runtimeEnvironment, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });

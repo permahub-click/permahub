@@ -29,6 +29,9 @@
       "apps/web/e2e/**",
       "apps/web/playwright.config.ts",
       "scripts/test.ts",
+      "scripts/test-isolation.ts",
+      "packages/cli/src/test-isolation.test.ts",
+      "apps/web/src/scripts/resource-index*.ts",
       "scripts/cli-lifecycle.ts"
     ]
   },

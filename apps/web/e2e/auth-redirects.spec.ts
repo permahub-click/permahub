@@ -71,15 +71,19 @@ async function browserBinding(page: Page) {
         const request = db.transaction('identities').objectStore('identities').get(storageId);
         request.onsuccess = () => {
           const saved = request.result;
-          resolve(saved ? {
-            publicKey: saved.key.public_key,
-            isCryptoKey: saved.key.privateKey instanceof CryptoKey,
-            type: saved.key.privateKey.type,
-            algorithm: saved.key.privateKey.algorithm.name,
-            extractable: saved.key.privateKey.extractable,
-            assignment: saved.assignment ?? null,
-            pendingDeviceId: saved.pending?.device_id ?? null,
-          } : null);
+          resolve(
+            saved
+              ? {
+                  publicKey: saved.key.public_key,
+                  isCryptoKey: saved.key.privateKey instanceof CryptoKey,
+                  type: saved.key.privateKey.type,
+                  algorithm: saved.key.privateKey.algorithm.name,
+                  extractable: saved.key.privateKey.extractable,
+                  assignment: saved.assignment ?? null,
+                  pendingDeviceId: saved.pending?.device_id ?? null,
+                }
+              : null,
+          );
         };
         request.onerror = () => reject(request.error);
       });
@@ -130,7 +134,10 @@ async function browserAuthorizationFixture(
       '/api/v2/projects/query': 'projects.query',
     };
     const envelope = await verifyV2Envelope(input, {
-      method: request.method(), path, action: expectedActions[path] ?? input.action, environment: 'local',
+      method: request.method(),
+      path,
+      action: expectedActions[path] ?? input.action,
+      environment: 'local',
     });
     expect(envelope).toMatchObject({ account_id: accountId, key_id: `key_${publicKey}`, public_key: publicKey });
     if (path === '/api/v2/identity/query') {
@@ -152,17 +159,32 @@ async function browserAuthorizationFixture(
     if (path === '/api/v2/access/query') {
       return route.fulfill({
         json: {
-          scope: envelope.payload.scope, resource_id: envelope.payload.resource_id,
-          role: 'owner', inherited_from: null, version: 1, members: [], invitations: [], pending_promotions: [],
+          scope: envelope.payload.scope,
+          resource_id: envelope.payload.resource_id,
+          role: 'owner',
+          inherited_from: null,
+          version: 1,
+          members: [],
+          invitations: [],
+          pending_promotions: [],
         },
       });
     }
     if (path === '/api/v2/workspaces/query') stats.workspaces++;
     return route.fulfill({
       json: {
-        items: path === '/api/v2/workspaces/query'
-          ? [{ id: workspaceId, account_id: accountId, name: 'Restored browser workspace', status: 'active', version: 1 }]
-          : [],
+        items:
+          path === '/api/v2/workspaces/query'
+            ? [
+                {
+                  id: workspaceId,
+                  account_id: accountId,
+                  name: 'Restored browser workspace',
+                  status: 'active',
+                  version: 1,
+                },
+              ]
+            : [],
         next_cursor: null,
         observed_at: Math.floor(Date.now() / 1000),
       },
@@ -191,7 +213,9 @@ async function browserAuthorizationFixture(
   };
 }
 
-test('approved browser authorization restores the assigned account and protected key after reload', async ({ page }) => {
+test('approved browser authorization restores the assigned account and protected key after reload', async ({
+  page,
+}) => {
   const fixture = await browserAuthorizationFixture(page);
   await page.goto('/overview?account_auth=complete');
   await expect(page.locator('#account-state')).toContainText(`Connected ${fixture.accountId}`);
@@ -206,7 +230,9 @@ test('approved browser authorization restores the assigned account and protected
 
   const workspacesBeforeReload = fixture.stats.workspaces;
   await page.reload();
-  await expect(page.locator('#account-login-status')).toHaveText('Signed in with this browser’s authorized device key.');
+  await expect(page.locator('#account-login-status')).toHaveText(
+    'Signed in with this browser’s authorized device key.',
+  );
   await expect(page.locator('#account-state')).toContainText(`Connected ${fixture.accountId}`);
   await expect(page.locator('#account-key-id')).toHaveValue(fixture.keyId);
   await expect(page.locator('#signing-context')).toHaveText('Account connected');
@@ -217,11 +243,13 @@ test('approved browser authorization restores the assigned account and protected
   expect(fixture.stats.workspaces).toBeGreaterThan(workspacesBeforeReload);
 });
 
-test('temporary identity failure preserves the approved browser assignment and reconnects after reload', async ({ page }) => {
+test('temporary identity failure preserves the approved browser assignment and reconnects after reload', async ({
+  page,
+}) => {
   const message = 'Identity service is temporarily unavailable. Please retry.';
-  const fixture = await browserAuthorizationFixture(page, (attempt) => attempt === 1
-    ? { status: 503, code: 'DEPENDENCY_UNAVAILABLE', message }
-    : undefined);
+  const fixture = await browserAuthorizationFixture(page, (attempt) =>
+    attempt === 1 ? { status: 503, code: 'DEPENDENCY_UNAVAILABLE', message } : undefined,
+  );
   await page.goto('/overview?account_auth=complete');
   const account = page.locator('#account-dialog');
   await expect(account).toBeVisible();
@@ -233,7 +261,9 @@ test('temporary identity failure preserves the approved browser assignment and r
   expect(fixture.stats.workspaces).toBe(0);
 
   await page.reload();
-  await expect(page.locator('#account-login-status')).toHaveText('Signed in with this browser’s authorized device key.');
+  await expect(page.locator('#account-login-status')).toHaveText(
+    'Signed in with this browser’s authorized device key.',
+  );
   await expect(page.locator('#account-state')).toContainText(`Connected ${fixture.accountId}`);
   await expect(page.locator('#account-key-id')).toHaveValue(fixture.keyId);
   await expect(page.locator('#signing-context')).toHaveText('Account connected');
@@ -244,11 +274,13 @@ test('temporary identity failure preserves the approved browser assignment and r
   expect(fixture.stats.workspaces).toBeGreaterThan(0);
 });
 
-test('temporary browser identity failure permits a keyboard connection retry without reenrollment', async ({ page }) => {
+test('temporary browser identity failure permits a keyboard connection retry without reenrollment', async ({
+  page,
+}) => {
   const message = 'Identity service is temporarily unavailable. Retry this connection.';
-  const fixture = await browserAuthorizationFixture(page, (attempt) => attempt === 1
-    ? { status: 503, code: 'DEPENDENCY_UNAVAILABLE', message }
-    : undefined);
+  const fixture = await browserAuthorizationFixture(page, (attempt) =>
+    attempt === 1 ? { status: 503, code: 'DEPENDENCY_UNAVAILABLE', message } : undefined,
+  );
   await page.goto('/overview?account_auth=complete');
   const account = page.locator('#account-dialog');
   await expect(account).toBeVisible();
@@ -260,7 +292,9 @@ test('temporary browser identity failure permits a keyboard connection retry wit
   await expect(retry).toBeEnabled();
   await retry.focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('#account-login-status')).toHaveText('Signed in with this browser’s authorized device key.');
+  await expect(page.locator('#account-login-status')).toHaveText(
+    'Signed in with this browser’s authorized device key.',
+  );
   await expect(page.locator('#account-state')).toContainText(`Connected ${fixture.accountId}`);
   await expect(page.locator('#signing-context')).toHaveText('Account connected');
   await expect(retry).toBeHidden();
