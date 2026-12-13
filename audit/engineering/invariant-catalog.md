@@ -229,3 +229,16 @@ Cross-store pre-effect revocation requires a specified admission/capability line
 - Postconditions. The DO records one decision per operation bound to the intent hash. Reconciliation projects matching positive receipts or the recorded rejection to D1. Storage bytes remain attributed after a rejected ref update.
 - Failure. A response can be lost between the DO and D1. Without a durable decision, a conflict left D1 in `committing` and the client could try the comparison again. A missing decision now leaves status pending. No synthetic success is produced.
 - Verification. Regression-tested with a competing push, deletion, and simulated lost D1 projection. The test first observed `committing` instead of `failed`. A separate lost-success test reads the DO receipt under the signed status action with the upload gate off. See `git-push.test.ts`, `RepoCoordinator` and `git-push/router.ts`. Other permanent validation failures and unavailable authority can still require manual intervention.
+
+## Phase 4 evidence update
+
+The earlier source counterexamples document the baseline. The following later observations supersede their implementation status within the tested scope. See [Phase 4 verification](phase-4-local.md) and [browser integration](phase-3-local.md).
+
+| Invariant | Later evidence | Boundary |
+| --- | --- | --- |
+| I-GIT-04 | Shared request counters, deduplicated hashes, scoped metadata lookup and verified traversal. Local tests cover private and deleted siblings, 256 repeated hashes, shared refs, a 4,097-node queue and 80 MiB of sibling metadata. | No edge deployment or proof across concurrent ACL and DO updates. |
+| I-SCHED-01 | A versioned cursor scans 51 eligible rows in three bounded pages per simulated day. Events expose skips, failures, attention and backlog. | Finite stable inputs, completed calls, no retention deletion. |
+| I-DEVICE-01 | Two local starts contend for one remaining slot. Expiry releases it before cleanup. The shared window resets independently of keys. | Limits are per D1 database. Real traffic and availability during bursts are unverified. |
+| I-UI-01 and I-UI-02 | Isolated dashboard, keyboard journeys and authorization recovery passed on Chromium in the previous batch. | No physical IME or assistive device test. |
+| I-CLI-01 | CLI lifecycle with read-only inherited paths and explicit child XDG assertions passed. | No host-wide write trace. |
+| I-DEPLOY-01 | Production preflight blocks all 511 incomplete subsets of nine required profile sections and rejects invalid rate limiter configuration. | Live bindings and the separate supply chain work remain unverified. |

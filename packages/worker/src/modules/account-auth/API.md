@@ -60,3 +60,9 @@ Without a configured trigger, exporting the scheduled handler alone does not sch
 The CLI stores only a public account/key/API/environment binding, with 0600 permissions. Control-plane commands read it automatically. Bindings are scoped to the exact API origin, environment and public key. If Git finds more than one saved environment for an API/key, set `PERMAHUB_ENVIRONMENT` explicitly. If an explicit environment has no matching binding but the same API/key is bound in another environment, Git fails before sending a request instead of falling back to the environment-free legacy signer. The Rust helper's `git-auth` bridge accepts only managed repository discovery, bucket Git reads and alias Git writes; it cannot sign arbitrary paths or account-management actions.
 
 Real WorkOS OAuth and social provider callbacks require operator credentials and dashboard configuration; the security suite uses a bounded mock of the documented WorkOS token endpoint plus real D1 transactions and Ed25519 signatures.
+
+## Device start capacity
+
+The initial local policy allows 120 proof-verified start attempts per fixed UTC minute across the shared D1 database. Each verified attempt consumes the global budget before the per-key check. Existing IP and key checks still apply. Admission checks the 1,000 active pending limit and inserts the device in one statement. A full window or pool returns HTTP 429 with `RATE_LIMITED`. Avoid polling the start endpoint. Resume a saved pending request where available.
+
+Only pending devices with expiry strictly later than the admission timestamp occupy slots. Expired requests release capacity immediately even if diagnostic cleanup has not run. The scheduler reports `device_pending` capped at 1,000 and alerts at saturation. Review these initial thresholds against expected sign-in volume before release. The global limit can also delay legitimate users during bursts.
