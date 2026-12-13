@@ -10,8 +10,16 @@ export function checkWorkflow(source: string) {
       if (key === 'permissions') assert.deepEqual(value, { contents: 'read' });
       if (key === 'uses') {
         assert.match(value, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
-        assert(source.split('\n').some(line => line.trim().endsWith(value + ' # stable') ||
-          (line.includes(value + ' # v') && / # v\d+(\.\d+)*$/.test(line.trim()))), 'Missing version comment');
+        assert(
+          source
+            .split('\n')
+            .some(
+              (line) =>
+                line.trim().endsWith(value + ' # stable') ||
+                (line.includes(value + ' # v') && / # v\d+(\.\d+)*$/.test(line.trim())),
+            ),
+          'Missing version comment',
+        );
         if (value.startsWith('actions/checkout@')) assert.equal((item as any).with?.['persist-credentials'], false);
       }
       visit(value);
@@ -22,8 +30,8 @@ export function checkWorkflow(source: string) {
 
 if (import.meta.main) {
   const dir = new URL('../.github/workflows/', import.meta.url);
-  const files = (await readdir(dir)).filter(name => /\.ya?ml$/.test(name));
+  const files = (await readdir(dir)).filter((name) => /\.ya?ml$/.test(name));
   assert(files.length > 0);
-  for (const name of files) checkWorkflow(await readFile(new URL(name,dir),'utf8'));
+  for (const name of files) checkWorkflow(await readFile(new URL(name, dir), 'utf8'));
   console.log('Checked GitHub Actions policy for', files.length, 'workflow(s)');
 }
