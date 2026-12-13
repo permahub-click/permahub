@@ -212,3 +212,30 @@ it('counts shared refs once and bounds queued Git nodes before scheduling reads'
   await expect(reachableGitObject(sha,large,read)).rejects.toMatchObject({status:429});
   expect(reads).toBe(1);
 });
+
+it('reads a small historical target alongside 80 MiB of metadata-only siblings across public repositories', async () => {
+  const a = await identity('d7');
+  await repository(a, 'private', 'private');
+  const target = await fixtureObject('blob', encoder.encode('small'));
+  const entries = Array.from({ length: 80 }, (_, i) => ({
+    ...target.mapping,
+    size: 1024 * 1024,
+    git_sha1: (i + 1).toString(16).padStart(40, '0'),
+    tx_id: (i + 1).toString(16).padStart(43, 'a'),
+  }));
+  const tree = await fixtureObject('tree', new Uint8Array([target.mapping, ...entries].flatMap((mapping, i) =>
+    [...encoder.encode('100644 file-' + String(i).padStart(3, '0') + '\0'), ...Buffer.from(mapping.git_sha1, 'hex')])));
+  await historicalObjects(a, [tree, target]);
+  await runInDurableObject(catalog(runtime), async (_, state) => {
+    for (const entry of entries) {
+      state.storage.sql.exec('INSERT INTO objects VALUES(?,?)', entry.git_sha1, JSON.stringify(entry));
+      state.storage.sql.exec('INSERT INTO object_owners VALUES(?,?)', entry.git_sha1, owner(a));
+    }
+    for (let i = 0; i < 16; i++) state.storage.sql.exec('INSERT INTO repos VALUES(?,?)', owner(a), 'earlier-' + i);
+    state.storage.sql.exec('INSERT INTO repos VALUES(?,?)', owner(a), 'visible');
+  });
+  await refs(a, 'visible', tree.mapping.git_sha1);
+  const response = await SELF.fetch('https://api.permahub.click/api/v1/bucket/objects/' + target.mapping.git_sha1);
+  expect(response.status).toBe(200);
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(target.data);
+});
