@@ -42,16 +42,7 @@ impl Remote {
              Use permahub://ed25519:<owner-public-key>/<repository>, or copy the repository's \
              clone_url from permahub bucket repos."
         );
-        ensure!(
-            !repo.is_empty()
-                && repo.len() <= 63
-                && repo
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                && !repo.starts_with('-')
-                && !repo.ends_with('-'),
-            "Invalid repository name"
-        );
+        ensure!(slug(repo), "Invalid repository name");
         Ok(Self {
             owner: owner.into(),
             repo: repo.into(),
@@ -1292,6 +1283,21 @@ mod tests {
             public_key: hex::encode(k.verifying_key().as_bytes()),
         }
     }
+    #[test]
+    fn repository_contract_matches_api() {
+        let cases: Vec<(String, bool)> =
+            serde_json::from_str(include_str!("../../shared/repository-names.json")).unwrap();
+        for (name, accepted) in cases {
+            let url = format!("permahub://ed25519:{}/{}", "a".repeat(64), name);
+            assert_eq!(Remote::parse(&url).is_ok(), accepted, "{name:?}");
+            assert_eq!(
+                RemoteAddress::parse(&format!("permahub://team/bucket/{name}")).is_ok(),
+                accepted,
+                "{name:?}"
+            );
+        }
+    }
+
     #[test]
     fn custom_url_preserves_colon() {
         let owner = format!("ed25519:{}", "a".repeat(64));

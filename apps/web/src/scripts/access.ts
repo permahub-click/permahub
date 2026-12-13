@@ -1,3 +1,4 @@
+import { REPOSITORY_INPUT_PATTERN } from '@permahub/shared';
 import { getAccountClient, getAccountId, getWorkspaceScope, refreshWorkspaceProjects, workspaceCommand } from './workspace';
 import { record, type Row, type V2Client } from './v2-api';
 import { action, node, timestamp, errorText, formError, clearFormError, badge, cloneUrlBlock } from './ui';
@@ -217,7 +218,7 @@ function renderPersonal(): void {
     section.append(repos);
     if (['owner', 'collaborator', 'admin'].includes(String(bucket.access_role || bucket.role))) {
       const form = node('form', '', 'link-form');
-      const nameLabel = node('label', 'Repository name'); const name = node('input'); name.name = 'name'; name.required = true; name.pattern = '[a-zA-Z0-9][a-zA-Z0-9._-]*'; name.maxLength = 100; nameLabel.append(name);
+      const nameLabel = node('label', 'Repository name'); const name = node('input'); name.name = 'name'; name.required = true; name.pattern = REPOSITORY_INPUT_PATTERN; name.maxLength = 63; name.title = 'Use 1–63 lowercase letters, digits or internal hyphens'; nameLabel.append(name);
       const submit = node('button', 'Create private repository', 'button quiet'); submit.type = 'submit';
       form.append(nameLabel, submit);
       form.addEventListener('submit', event => {

@@ -1,3 +1,6 @@
+import names from '../../shared/repository-names.json';
+import { REPOSITORY_INPUT_PATTERN } from '@permahub/shared';
+import { createRepository } from '../src/modules/products/contracts';
 import { observePage, backlog } from '../src/modules/control-plane/scheduler';
 import { env, fetchMock, createExecutionContext, waitOnExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
@@ -757,4 +760,19 @@ it('rotates through failed observation pages for three days and preserves every 
     expect(await count('outbox')).toBe(before+day+1);
   }
   expect(await backlog(db.withSession('first-primary'))).toMatchObject({observation_due:51});
+});
+
+it('shares the repository contract with both browser forms and Git helper URL parsers', async () => {
+  const pattern = new RegExp('^' + REPOSITORY_INPUT_PATTERN + '$', 'v');
+  for (const [name, accepted] of names as [string,boolean][]) {
+    const parse = () => createRepository({...fields(1),name,visibility:'private',default_branch:'main'});
+    expect(pattern.test(name),name).toBe(accepted);
+    if (accepted) expect(parse().name).toBe(name);
+    else expect(parse).toThrow();
+  }
+  const f = await setup('bucket');
+  const response = await post(f.app,f.k,`/bucket/${f.id}/repos`,'bucket.repos.create',
+    {...fields(1),name:'Mixed.Repo',visibility:'private',default_branch:'main'});
+  expect(response.status).toBe(400);
+  expect(await count('bucket_repositories')).toBe(0);
 });

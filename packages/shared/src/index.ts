@@ -6,7 +6,9 @@ export const OWNER_RE = /^ed25519:[0-9a-f]{64}$/;
 export const TX_RE = /^[A-Za-z0-9_-]{43}$/;
 export const SHA1_RE = /^[0-9a-f]{40}$/;
 export const HEX256_RE = /^[0-9a-f]{64}$/;
-export const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// HTML patterns use Unicode sets, which require an escaped hyphen inside a class.
+export const REPOSITORY_INPUT_PATTERN = String.raw`[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?`;
+export const NAME_RE = new RegExp(`^${REPOSITORY_INPUT_PATTERN}$`);
 export function normalizeDomain(value: string): string {
   const name = value.toLowerCase().replace(/\.$/, '');
   const fqdn = name.includes('.') ? name : `${name}.permahub.click`;

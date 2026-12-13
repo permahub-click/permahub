@@ -11,7 +11,7 @@ import {
   commandFields,
   type Parser,
 } from '@permahub/shared/contracts/v2';
-import { normalizeDomain, RESERVED_DOMAINS } from '@permahub/shared';
+import { NAME_RE, normalizeDomain, RESERVED_DOMAINS } from '@permahub/shared';
 
 // These limits bound control-plane requests; they are not approved storage/compute entitlements.
 export const digest = text(/^[0-9a-f]{64}$/, 64);
@@ -51,7 +51,7 @@ export const branch: Parser<string> = (v, f = 'branch') => {
 export const createResource = strictObject({ ...commandFields, project_id: opaqueId, name: label });
 export const createRepository = strictObject({
   ...commandFields,
-  name: text(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/, 100),
+  name: text(NAME_RE, 63),
   visibility: enumeration(['private', 'public'] as const),
   default_branch: branch,
 });
