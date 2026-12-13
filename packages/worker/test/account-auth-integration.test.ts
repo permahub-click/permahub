@@ -281,7 +281,11 @@ describe('root account-auth maintenance cron', () => {
     const ctx = createExecutionContext();
     worker.scheduled({} as ScheduledController, { ...runtime, CONTROL_DB: db, STORAGE_RENEWAL: { network: 'irys-devnet' } } as unknown as Env, ctx);
     await waitOnExecutionContext(ctx);
-    expect(errors).toHaveBeenCalledWith('Scheduled consumer failed:', 'account-auth-cleanup', failure);
+    expect(errors).toHaveBeenCalledWith({
+      event: 'scheduler.consumer', consumer: 'account-auth-cleanup', status: 'failed', alert: true,
+    });
+    expect(errors.mock.calls.flat()).not.toContain(failure);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(failure.message);
     expect(renewalScans).toBe(1);
   });
 
