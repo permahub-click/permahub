@@ -18,12 +18,14 @@ function pending() {
 }
 
 async function interceptNavigation(page: Page) {
-  for (const path of [loginPath, verificationPath]) {
-    await page.route(`${api}${path}`, (route) =>
-      route.fulfill({
-        contentType: 'text/html',
-        body: '<h1>Authentication navigation fixture</h1>',
-      }),
+  for (const target of [`${api}${loginPath}`, `${api}${verificationPath}`]) {
+    await page.route(
+      (url) => url.href === target,
+      (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body: '<h1>Authentication navigation fixture</h1>',
+        }),
     );
   }
 }
@@ -102,13 +104,20 @@ async function browserAuthorizationFixture(
   const stats = { starts: 0, polls: 0, identities: 0, workspaces: 0 };
   let publicKey = '';
   await page.route(`${api}/api/auth/device/start`, (route) => {
+    const cors = {
+      'Access-Control-Allow-Origin': 'http://127.0.0.1:14321',
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'content-type',
+      'Access-Control-Allow-Private-Network': 'true',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const request = route.request().postDataJSON();
     stats.starts++;
     publicKey = request.public_key;
     expect(request).toMatchObject({ client_type: 'browser', device_name: 'Permahub browser' });
     expect(publicKey).toMatch(/^[0-9a-f]{64}$/);
     expect(request).not.toHaveProperty('private_key');
-    return route.fulfill({ status: 201, json: pending() });
+    return route.fulfill({ status: 201, headers: cors, json: pending() });
   });
   await page.route(`${api}/api/auth/device/poll`, (route) => {
     stats.polls++;

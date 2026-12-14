@@ -1,3 +1,4 @@
+import { checkTags, FREE_UPLOAD } from './free-upload';
 import { fetchNativeGateway } from '../../shared/src/native-gateway';
 import { boundedBody, digest, https, integer, ProviderError, record, sha256, text } from './validation';
 export { ProviderError, sha256 } from './validation';
@@ -74,7 +75,7 @@ export interface WriteJournal {
   /** Must atomically claim the operation, persist signed bytes before I/O, and reject conflicting replays. */
   claim(operation: string, prepared: PreparedWrite): Promise<void | VerifiedWrite>;
   /** Return durable verified evidence before any SDK effect. */
-  verified?(operation: string, requestHash: string): Promise<VerifiedWrite | undefined>;
+  lookup?(operation: string, requestHash: string): Promise<VerifiedWrite | PreparedWrite | undefined>;
   complete(operation: string, result: VerifiedWrite): Promise<void>;
 }
 export type NativePolicy = {
@@ -141,7 +142,7 @@ export async function admitNativeTransaction(
   // entire signed DataItem, including signature and tags, not only its payload.
   // Never inspect a wallet balance, fund, or fall back to a paid upload here.
   if (atomic(policy.max_price_atomic) === 0n) {
-    if (transaction.getRaw().length > 100_000)
+    if (transaction.getRaw().length > FREE_UPLOAD.signedBytes)
       throw new ProviderError('POLICY_REJECTED', 'Signed upload exceeds the free-tier transaction limit');
     return;
   }
@@ -171,19 +172,21 @@ export async function verifyNativeReceipt(
 }
 export class NativeIrysStorage {
   constructor(
-    private sdk: NativeSdk,
+    private sdk: NativeSdk | (() => Promise<NativeSdk>),
     private policy: NativePolicy,
     private journal: WriteJournal,
     private fetcher: typeof fetch = fetch,
+    private beforeClaim?: () => Promise<void>,
   ) {
     validateNativePolicy(policy);
-    validateNativeSdk(sdk);
+    if (typeof sdk !== 'function') validateNativeSdk(sdk);
   }
   async publish(
     operation: string,
     content: Uint8Array,
     expectedDigest: string,
     tags: Record<string, string>,
+    reconcileOnly = false,
   ): Promise<VerifiedWrite> {
     text(operation);
     digest(expectedDigest);
@@ -208,39 +211,65 @@ export class NativeIrysStorage {
     })
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, value]) => ({ name, value }));
+    checkTags(normalized);
     const requestHash = await sha256(
       Buffer.from(JSON.stringify({ expectedDigest, tags: normalized, policy: this.policy.policy_version })),
     );
-    const verified = await this.journal.verified?.(operation, requestHash);
-    if (verified) return verified;
-    const transaction = this.sdk.createTransaction(Buffer.from(data), { tags: normalized });
-    await transaction.sign();
-    const locator = parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: transaction.id });
-    await admitNativeTransaction(this.sdk, this.policy, transaction);
-    const completed = await this.journal.claim(operation, {
-      request_sha256: requestHash,
-      tx_id: locator.tx_id,
-      signed_transaction_base64: Buffer.from(transaction.getRaw()).toString('base64'),
-      content_sha256: expectedDigest,
-      size: data.length,
-    });
-    if (completed) return completed;
+    const prior = await this.journal.lookup?.(operation, requestHash);
+    if (prior && (prior.content_sha256 !== expectedDigest || prior.size !== data.length))
+      throw new ProviderError('INTEGRITY_MISMATCH', 'Journal does not match upload bytes');
+    if (prior && 'locator' in prior) {
+      parseLocator(prior.locator);
+      if (!this.policy.receipt_public_keys.includes(receipt(prior.receipt).public))
+        throw new ProviderError('INTEGRITY_MISMATCH', 'Journal receipt key no longer trusted');
+      return prior;
+    }
+    if (!prior && reconcileOnly)
+      throw new ProviderError(
+        'OUTCOME_UNKNOWN',
+        'No prior signed transaction for this permit. No upload submitted.',
+        'unknown',
+      );
+    const sdk = typeof this.sdk === 'function' ? await this.sdk() : this.sdk;
+    validateNativeSdk(sdk);
+    let transaction: NativeTransaction | undefined;
+    let locator: StorageLocator;
+    if (prior) {
+      // A v1 prepared file may already have reached Irys. Never sign or submit on replay.
+      locator = parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: prior.tx_id });
+    } else {
+      transaction = sdk.createTransaction(Buffer.from(data), { tags: normalized });
+      await transaction.sign();
+      locator = parseLocator({ backend: 'irys', network: 'irys-devnet', tx_id: transaction.id });
+      await admitNativeTransaction(sdk, this.policy, transaction);
+      await this.beforeClaim?.();
+      const completed = await this.journal.claim(operation, {
+        request_sha256: requestHash,
+        tx_id: locator.tx_id,
+        signed_transaction_base64: Buffer.from(transaction.getRaw()).toString('base64'),
+        content_sha256: expectedDigest,
+        size: data.length,
+      });
+      if (completed) return completed;
+    }
     try {
       let uploaded: unknown;
-      try {
-        uploaded = await transaction.upload({ getReceiptSignature: true });
-      } catch (error) {
-        if (process.env.PERMAHUB_DEBUG_UPLOAD === '1')
-          console.error(
-            'Upload response diagnostic:',
-            error instanceof Error ? error.message.slice(0, 240) : 'unknown',
-          );
-        // A lost acknowledgement is reconciled by receipt lookup only. Never
-        // submit another upload or create a replacement signed transaction.
-        if (!this.sdk.getReceipt) throw error;
-        uploaded = await this.sdk.getReceipt(locator.tx_id);
+      if (!transaction) {
+        if (!sdk.getReceipt) throw new ProviderError('OUTCOME_UNKNOWN', 'Receipt lookup unavailable');
+        uploaded = await sdk.getReceipt(locator.tx_id);
+      } else {
+        try {
+          uploaded = await transaction.upload({ getReceiptSignature: true });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : '';
+          if (/^402 error:/.test(message)) throw new ProviderError('FUNDING_REQUIRED', 'Provider declined free upload');
+          if (/^whilst uploading Irys transaction: 429\b/.test(message))
+            throw new ProviderError('RATE_LIMITED', 'Provider rate limited upload');
+          if (!sdk.getReceipt) throw error;
+          uploaded = await sdk.getReceipt(locator.tx_id);
+        }
       }
-      const proof = await verifyNativeReceipt(this.sdk, this.policy, locator.tx_id, uploaded);
+      const proof = await verifyNativeReceipt(sdk, this.policy, locator.tx_id, uploaded);
       const readback = await readStorage(
         locator,
         expectedDigest,
@@ -270,7 +299,7 @@ export class NativeIrysStorage {
         );
       throw new ProviderError(
         error instanceof ProviderError ? error.code : 'PROVIDER_UNAVAILABLE',
-        'Native upload requires reconciliation; do not repeat the write',
+        `${error instanceof ProviderError ? error.code : 'PROVIDER_UNAVAILABLE'}: Native upload requires reconciliation for ${locator.tx_id}; do not repeat the write`,
         'unknown',
         encodeLocator(locator),
       );

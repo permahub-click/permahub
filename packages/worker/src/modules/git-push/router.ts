@@ -119,7 +119,7 @@ async function register(env: Env, ctx: ControlContext, push: GitPushRow) {
   const rows = await executePrivateQuery<{ state: string; receipt_sha256: string }>(ctx, [
     db
       .prepare(
-        `UPDATE git_push_batches SET state='registering',receipt_sha256=?,receipt_json=?,updated_at=unixepoch() WHERE operation_id=? AND batch_index=? AND state='upload_attempted' AND EXISTS(SELECT 1 FROM git_pushes WHERE id=? AND state IN ${activeStates} AND expires_at>unixepoch())`,
+        `UPDATE git_push_batches SET state='registering',receipt_sha256=?,receipt_json=?,updated_at=unixepoch() WHERE operation_id=? AND batch_index=? AND state='upload_attempted' AND EXISTS(SELECT 1 FROM git_pushes WHERE id=? AND ((state IN ${activeStates} AND expires_at>unixepoch()) OR state='outcome_unknown'))`,
       )
       .bind(digest, json, id, index, id),
     db
@@ -136,7 +136,7 @@ async function register(env: Env, ctx: ControlContext, push: GitPushRow) {
     await db.batch([
       db
         .prepare(
-          `UPDATE git_object_claims AS c SET state='verified',mapping_json=(SELECT value FROM json_each(?) WHERE json_extract(value,'$.git_sha1')=c.sha),updated_at=unixepoch() WHERE operation_id=? AND state='attempted' AND sha IN (SELECT json_extract(value,'$.git_sha1') FROM json_each(?))`,
+          `UPDATE git_object_claims AS c SET state='verified',mapping_json=(SELECT value FROM json_each(?) WHERE json_extract(value,'$.git_sha1')=c.sha),updated_at=unixepoch() WHERE operation_id=? AND state IN ('attempted','outcome_unknown') AND sha IN (SELECT json_extract(value,'$.git_sha1') FROM json_each(?))`,
         )
         .bind(json, id, json),
       db
@@ -144,6 +144,13 @@ async function register(env: Env, ctx: ControlContext, push: GitPushRow) {
           `UPDATE git_push_batches SET state='registered',updated_at=unixepoch() WHERE operation_id=? AND batch_index=? AND state='registering' AND receipt_sha256=? AND changes()=?`,
         )
         .bind(id, index, digest, objects.length),
+      // Reuse the settlement trigger only after all liabilities have evidence.
+      // A closed push can settle storage but can never advance Git refs.
+      db
+        .prepare(`UPDATE git_pushes SET state='failed',updated_at=unixepoch()
+        WHERE id=? AND state='outcome_unknown' AND changes()=1
+        AND NOT EXISTS (SELECT 1 FROM git_object_claims WHERE operation_id=? AND state<>'verified')`)
+        .bind(id, id),
     ]);
     const done = await db
       .prepare("SELECT 1 FROM git_push_batches WHERE operation_id=? AND batch_index=? AND state='registered'")

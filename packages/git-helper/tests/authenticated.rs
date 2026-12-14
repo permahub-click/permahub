@@ -489,7 +489,13 @@ const shas = () => saved().objects.map(o=>o.git_sha1);
 const attempted = existsSync('permit');
 const registered = existsSync('registered');
 const committed = existsSync('committed');
-appendFileSync('events', (action || input.operation || 'upload')+'\n');
+const reconcile = process.argv[2] === 'storage-reconcile';
+appendFileSync('events', (action || input.operation || (reconcile ? 'reconcile' : 'upload'))+'\n');
+if(reconcile) {
+  if(fault !== 'proof') process.exit(1);
+  reply({version:1,backend:'irys',network:'irys-devnet',verified:true,id:Buffer.from(input.content_sha256,'hex').toString('base64url'),content_sha256:input.content_sha256});
+  process.exit(0);
+}
 if(process.argv[2] === 'storage-upload') {
   if(fault === 'partial' && existsSync('first')) process.exit(1);
   writeFileSync('first','');
@@ -609,6 +615,8 @@ fn unknown_permit_or_incomplete_mapping_never_reuploads() {
         assert!(fixture.push("").starts_with("error "));
         assert!(fixture.journal().is_file());
         assert_eq!(fixture.calls("upload"), calls, "{fault}");
+        assert_eq!(fixture.calls("reconcile"), 1);
+        assert_eq!(fixture.calls("abort"), 0);
         assert_eq!(fixture.calls("register"), 0);
         assert_eq!(fixture.calls("commit"), 0);
     }
@@ -644,4 +652,15 @@ fn concurrent_writer_cannot_overwrite_pending_journal() {
     assert_eq!(fixture.calls("upload"), 0);
     drop(lock);
     assert_eq!(fixture.push(""), "ok refs/heads/main\n\n");
+}
+
+#[test]
+fn partial_recovery_only_queries_missing_receipts() {
+    let fixture = PushFixture::new();
+    assert!(fixture.push("partial").starts_with("error "));
+    assert_eq!(fixture.push("proof"), "ok refs/heads/main\n\n");
+    assert_eq!(fixture.calls("upload"), 2);
+    assert_eq!(fixture.calls("reconcile"), 2);
+    assert_eq!(fixture.calls("register"), 1);
+    assert_eq!(fixture.calls("abort"), 0);
 }

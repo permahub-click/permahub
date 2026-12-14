@@ -4,7 +4,10 @@ import { ContractError, integer, literal, opaqueId, strictObject, text } from '@
 export const ZERO_SHA = '0'.repeat(40);
 export const MAX_GIT_PUSH_OBJECTS = 1600;
 export const GIT_PUSH_BATCH_SIZE = 16;
-export const GIT_PUSH_TTL_SECONDS = 15 * 60;
+// D1 v20 stores indices 0..99. Use the smallest window that fits,
+// keeping old persisted batches (up to 16) readable on replay.
+export const permitWindow = (count: number) => Math.max(2, Math.ceil(count / 100));
+export const GIT_PUSH_TTL_SECONDS = 30 * 60;
 export const MAX_GIT_OBJECT_BYTES = 64 * 1024 * 1024;
 
 const objectType = (value: unknown): ObjectMapping['object_type'] => {

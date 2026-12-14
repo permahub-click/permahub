@@ -143,7 +143,7 @@ export class ObjectCoordinator extends DurableObject<Env> {
   }
   private async registerGitBatch(id: string, index: number): Promise<Response> {
     requireGitGateway(this.env);
-    const push = await readGitPush(this.env,id,['uploading','registering','committing','committed']);
+    const push = await readGitPush(this.env,id,['uploading','registering','committing','committed','outcome_unknown']);
     const expected = batchObjects(push,index);
     const batch = await this.env.CONTROL_DB!.withSession('first-primary').prepare(
       `SELECT receipt_json,receipt_sha256,batch_sha256 FROM git_push_batches WHERE operation_id=? AND batch_index=? AND state IN ('registering','registered')`,
@@ -155,9 +155,9 @@ export class ObjectCoordinator extends DurableObject<Env> {
     const registered=()=>sql.exec<{digest:string}>('SELECT digest FROM git_batch_receipts WHERE operation_id=? AND batch_index=?',id,index).toArray()[0];
     if(!registered()) {
       const {parents,edges}=await this.validateMappings({objects});
-      const current=await readGitPush(this.env,id,['uploading','registering','committing','committed']);
+      const current=await readGitPush(this.env,id,['uploading','registering','committing','committed','outcome_unknown']);
       if(!registered()) {
-        requireValue(current.expires_at>Math.floor(Date.now()/1000) && ['uploading','registering'].includes(current.state),'Upload permit expired',409);
+        requireValue(current.state==='outcome_unknown' || (current.expires_at>Math.floor(Date.now()/1000) && ['uploading','registering'].includes(current.state)),'Upload permit expired',409);
         this.ctx.storage.transactionSync(()=>{
           for(const m of objects) {
             // The first verified locator remains canonical even if another

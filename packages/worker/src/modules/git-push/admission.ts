@@ -1,4 +1,4 @@
-import { canonicalize, encoder, sha256, validRef } from '@permahub/shared';
+import { CHUNK_SIZE, DIRECT_LIMIT, canonicalize, encoder, sha256, validRef } from '@permahub/shared';
 import { ContractError, semanticRequestHash } from '@permahub/shared/contracts/v2';
 import { repoStub, rpc, type Env } from '../../core';
 import { nowSeconds, policyGuard } from '../access/policy';
@@ -6,7 +6,7 @@ import { ControlError, executeDomainCommand, resourceAccount, type ControlContex
 import { generationStorageGuards } from '../products/quota';
 import { readGitPush, type GitPushRow } from './authority';
 import {
-  GIT_PUSH_BATCH_SIZE,
+  permitWindow,
   GIT_PUSH_TTL_SECONDS,
   parseGitPushPayload,
   ZERO_SHA,
@@ -111,23 +111,42 @@ export async function admit(env: Env, ctx: ControlContext, bucket: string) {
     const missing = payload.objects.filter((o) => {
       const claim = known.get(o.git_sha1);
       if (!claim) return true;
+      if (claim.state === 'outcome_unknown')
+        throw new ControlError(
+          'RESOURCE_BUSY',
+          409,
+          `Unresolved prior upload for ${o.git_sha1}. Recover its signed receipt before pushing again`,
+        );
       if (claim.state !== 'verified')
         throw new ControlError('RESOURCE_BUSY', 409, 'An earlier push owns this object. Resume that operation');
       if (claim.size !== o.size || claim.object_type !== o.object_type)
         throw conflict('Object descriptor disagrees with verified content');
       return false;
     });
+    const bytes = missing.reduce((n, o) => n + o.size, 0);
+    if (env.GIT_STORAGE_MODE === 'free') {
+      let transactions = 0;
+      for (const object of missing) {
+        const chunks = Math.ceil(object.size / CHUNK_SIZE);
+        // Match the v1 helper's conservative manifest estimate before any permit.
+        if (object.chunked && chunks * 160 + 256 > DIRECT_LIMIT)
+          throw new ContractError('payload.objects', 'Git object exceeds the v1 chunk manifest limit');
+        transactions += object.chunked ? chunks + 1 : 1;
+      }
+      if (bytes > 128 * 1024 * 1024 || transactions > 3000)
+        throw new ContractError('payload.objects', 'Free push exceeds 128 MiB or 3000 estimated transactions');
+    }
     const batches: GitBatch[] = [];
-    for (let start = 0; start < missing.length; start += GIT_PUSH_BATCH_SIZE) {
-      const batch = missing.slice(start, start + GIT_PUSH_BATCH_SIZE);
+    const window = permitWindow(missing.length);
+    for (let start = 0; start < missing.length; start += window) {
+      const batch = missing.slice(start, start + window);
       batches.push({
         batch_index: batches.length,
         shas: batch.map((o) => o.git_sha1),
         batch_sha256: await hashJson(batch),
       });
     }
-    const bytes = missing.reduce((n, o) => n + o.size, 0),
-      now = nowSeconds(),
+    const now = nowSeconds(),
       expiry = now + GIT_PUSH_TTL_SECONDS;
     const guards = [
       policyGuard(
@@ -216,7 +235,7 @@ export async function admit(env: Env, ctx: ControlContext, bucket: string) {
     });
   });
   const push = await boundPush(env, ctx, bucket, result.operation_id);
-  if (push.state === 'outcome_unknown') throw conflict('An upload may have completed. Reconciliation required');
+  // Replays can recover receipts even after abort. Permit and commit still require active state.
   const rows = await db
     .prepare('SELECT batch_index,state FROM git_push_batches WHERE operation_id=? ORDER BY batch_index')
     .bind(push.id)

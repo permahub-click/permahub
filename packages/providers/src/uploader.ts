@@ -1,7 +1,8 @@
+import { waitForUploadSlot } from './free-upload';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, lstat } from 'node:fs/promises';
+import { mkdir, open, link, unlink, lstat } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
-import { createHash } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import type { UploadKey } from './native-sdk';
 import {
   NativeIrysStorage,
@@ -62,7 +63,9 @@ export type Configuration = {
   upload_key_file: string;
   journal_directory: string;
 };
-export async function readPrivateJson(path: string): Promise<unknown> {
+const limits = { private: 65536, prepared: 256 * 1024, verified: 65536 } as const;
+type Kind = keyof typeof limits;
+export async function readPrivateJson(path: string, kind: Kind = 'private'): Promise<unknown> {
   if (!isAbsolute(path)) throw new ProviderError('POLICY_UNCONFIGURED', 'Configuration/key path must be absolute');
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -79,9 +82,23 @@ export async function readPrivateJson(path: string): Promise<unknown> {
         'POLICY_UNCONFIGURED',
         `Configuration/key permissions are too broad (mode ${(stat.mode & 0o777).toString(8)}; run chmod 600): ${path}`,
       );
-    if (stat.size > 65536)
-      throw new ProviderError('POLICY_UNCONFIGURED', `Configuration/key file is too large: ${path}`);
-    return JSON.parse(await file.readFile('utf8'));
+    const max = limits[kind];
+    const tooLarge = () =>
+      new ProviderError(
+        kind === 'private' ? 'POLICY_UNCONFIGURED' : 'JOURNAL_TOO_LARGE',
+        `${kind} file is too large (limit ${max} bytes): ${path}`,
+      );
+    if (stat.size > max) throw tooLarge();
+    const bytes = Buffer.allocUnsafe(stat.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset > max) throw tooLarge();
+    if (offset !== stat.size) throw new ProviderError('JOURNAL_CHANGED', 'File changed while reading');
+    return JSON.parse(bytes.toString('utf8', 0, offset));
   } finally {
     await file.close();
   }
@@ -111,13 +128,23 @@ async function configuration(): Promise<Configuration> {
     journal_directory: text(r.journal_directory, 2048),
   };
 }
-async function exclusiveJson(path: string, value: unknown): Promise<void> {
-  const file = await open(path, 'wx', 0o600);
+// Publish a complete inode without overwriting another process's claim.
+async function exclusiveJson(path: string, value: unknown, kind: 'prepared' | 'verified'): Promise<void> {
+  const bytes = Buffer.from(JSON.stringify(value));
+  if (bytes.length > limits[kind])
+    throw new ProviderError('JOURNAL_TOO_LARGE', `${kind} journal exceeds ${limits[kind]} bytes`);
+  const tmp = path + '.' + randomUUID();
+  const file = await open(tmp, 'wx', 0o600);
   try {
-    await file.writeFile(JSON.stringify(value));
-    await file.sync();
+    try {
+      await file.writeFile(bytes);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await link(tmp, path);
   } finally {
-    await file.close();
+    await unlink(tmp);
   }
 }
 export class FileWriteJournal implements WriteJournal {
@@ -133,21 +160,37 @@ export class FileWriteJournal implements WriteJournal {
   private path(operation: string, suffix: string): string {
     return join(this.directory, createHash('sha256').update(operation).digest('hex') + suffix);
   }
-  async verified(operation: string, requestHash: string): Promise<VerifiedWrite | undefined> {
+  async lookup(operation: string, requestHash: string): Promise<VerifiedWrite | PreparedWrite | undefined> {
     let prepared: PreparedWrite;
     try {
-      prepared = (await readPrivateJson(this.path(operation, '.prepared.json'))) as PreparedWrite;
+      prepared = (await readPrivateJson(this.path(operation, '.prepared.json'), 'prepared')) as PreparedWrite;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        try {
+          await lstat(this.path(operation, '.verified.json'));
+        } catch (missing) {
+          if ((missing as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+          throw missing;
+        }
+        throw new ProviderError('INTEGRITY_MISMATCH', 'Verified receipt missing its prepared journal', 'unknown');
+      }
       throw error;
     }
+    record(prepared, ['request_sha256', 'tx_id', 'signed_transaction_base64', 'content_sha256', 'size']);
+    if (
+      typeof prepared.signed_transaction_base64 !== 'string' ||
+      !prepared.signed_transaction_base64 ||
+      Buffer.from(prepared.signed_transaction_base64, 'base64').toString('base64') !==
+        prepared.signed_transaction_base64
+    )
+      throw new ProviderError('INTEGRITY_MISMATCH', 'Invalid journal transaction encoding', 'unknown');
     if (prepared.request_sha256 !== requestHash)
       throw new ProviderError('IDEMPOTENCY_CONFLICT', 'Operation content or policy differs');
     let result: VerifiedWrite;
     try {
-      result = (await readPrivateJson(this.path(operation, '.verified.json'))) as VerifiedWrite;
+      result = (await readPrivateJson(this.path(operation, '.verified.json'), 'verified')) as VerifiedWrite;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return prepared;
       throw error;
     }
     if (
@@ -166,14 +209,12 @@ export class FileWriteJournal implements WriteJournal {
   }
   async claim(operation: string, prepared: PreparedWrite): Promise<void | VerifiedWrite> {
     try {
-      await exclusiveJson(this.path(operation, '.prepared.json'), prepared);
+      await exclusiveJson(this.path(operation, '.prepared.json'), prepared, 'prepared');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const previous = JSON.parse(await readFile(this.path(operation, '.prepared.json'), 'utf8')) as PreparedWrite;
-      if (previous.request_sha256 !== prepared.request_sha256)
-        throw new ProviderError('IDEMPOTENCY_CONFLICT', 'Operation content or policy differs');
-      const verified = await this.verified(operation, prepared.request_sha256);
-      if (verified) return verified;
+      const previous = await this.lookup(operation, prepared.request_sha256);
+      if (!previous) throw new ProviderError('OUTCOME_UNKNOWN', 'Concurrent journal change', 'unknown');
+      if ('locator' in previous) return previous;
       throw new ProviderError(
         'OUTCOME_UNKNOWN',
         'Existing signed upload requires reconciliation',
@@ -190,7 +231,7 @@ export class FileWriteJournal implements WriteJournal {
     }
   }
   async complete(operation: string, result: VerifiedWrite): Promise<void> {
-    await exclusiveJson(this.path(operation, '.verified.json'), result);
+    await exclusiveJson(this.path(operation, '.verified.json'), result, 'verified');
     const directory = await open(this.directory, 'r');
     try {
       await directory.sync();
@@ -200,6 +241,7 @@ export class FileWriteJournal implements WriteJournal {
   }
 }
 export type UploadOptions = {
+  reconcileOnly?: boolean;
   configuration?: Configuration;
   requireFree?: boolean;
   unlockUploadKey?: (path: string) => Promise<UploadKey>;
@@ -220,18 +262,24 @@ export async function publishFromEnvironment(value: unknown, options: UploadOpti
     throw new ProviderError('POLICY_REJECTED', 'Free plan forbids paid upload configuration');
   const request = parseUploadRequest(value, config.policy.max_bytes);
   const data = Buffer.from(request.content_base64, 'base64');
-  if ((await sha256(data)) !== request.content_sha256)
-    throw new ProviderError('INTEGRITY_MISMATCH', 'Uploader input hash mismatch');
-  const key = await readUploadKey(config.upload_key_file, options.unlockUploadKey);
+
   const journal = new FileWriteJournal(config.journal_directory);
   await journal.initialize();
-  const { connectNativeDevnet } = await import('./native-sdk');
-  const sdk = await connectNativeDevnet(key, config.rpc_url);
-  return new NativeIrysStorage(sdk, config.policy, journal).publish(
+  const connect = async () => {
+    const key = await readUploadKey(config.upload_key_file, options.unlockUploadKey);
+    const { connectNativeDevnet } = await import('./native-sdk');
+    return connectNativeDevnet(key, config.rpc_url);
+  };
+  const pace =
+    config.policy.max_price_atomic === '0'
+      ? () => waitForUploadSlot(join(config.journal_directory, 'free-rate.sqlite'))
+      : undefined;
+  return new NativeIrysStorage(connect, config.policy, journal, fetch, pace).publish(
     request.operation_id,
     data,
     request.content_sha256,
     request.tags,
+    options.reconcileOnly,
   );
 }
 export async function publishBytesFromEnvironment(

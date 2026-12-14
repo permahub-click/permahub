@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { fromBase64, hex, privateKey, type KeyFile } from '@permahub/shared';
 import { verifyV2Envelope } from '@permahub/shared/contracts/v2';
-import { controlRequest, resolveControlRoute } from './control';
+import { ApiFailure, controlRequest, resolveControlRoute } from './control';
 
 async function fixtureKey(): Promise<KeyFile> {
   const seed = '27'.repeat(32),
@@ -150,4 +150,28 @@ describe('signed control-plane CLI transport', () => {
       ),
     ).rejects.toMatchObject({ code: 'POLICY_UNCONFIGURED', status: 503, requestId: 'request-1', retryable: false });
   });
+});
+
+it('reports the failed signed action and safe cause without echoing exception text', async () => {
+  const key = await fixtureKey();
+  for (const code of ['ECONNRESET', 'ENOTFOUND', 'sensitive']) {
+    const error = await controlRequest(
+      {
+        api: 'https://api.invalid',
+        environment: 'sandbox',
+        key,
+        fetch: async () => {
+          throw Object.assign(Error('sensitive'), { code });
+        },
+      },
+      '/api/v2/accounts/test/keys/add',
+      'keys.add',
+      {},
+    ).catch((e) => e);
+    if (!(error instanceof ApiFailure)) throw Error('Expected a structured API failure');
+    expect(error.code).toBe('OUTCOME_UNKNOWN');
+    expect(error.message).toContain('keys.add');
+    expect(error.message).toContain(code === 'sensitive' ? 'TRANSPORT' : code);
+    expect(error.message).not.toContain('sensitive');
+  }
 });

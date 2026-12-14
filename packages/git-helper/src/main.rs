@@ -21,6 +21,7 @@ use std::{
     time::Duration,
 };
 
+const PUSH_JOURNAL_LIMIT: usize = 4 * 1024 * 1024;
 const DIRECT: usize = 95_000;
 const CHUNK: usize = 90_000;
 const ZERO: &str = "0000000000000000000000000000000000000000";
@@ -429,7 +430,7 @@ fn cli_helper(command: &str, request: &Value) -> Result<Value> {
     }
     ensure!(
         child.wait()?.success(),
-        "Native helper failed; no upload/signature is assumed successful"
+        "Permahub CLI command {command} failed; inspect the preceding diagnostic"
     );
     serde_json::from_slice(&output).context("Invalid native helper response")
 }
@@ -589,14 +590,23 @@ impl Api {
         );
         Ok(serde_json::from_slice(&data)?)
     }
-    fn upload(&self, data: &[u8], tags: &BTreeMap<String, String>) -> Result<String> {
+    fn upload(
+        &self,
+        data: &[u8],
+        tags: &BTreeMap<String, String>,
+        reconcile: bool,
+    ) -> Result<String> {
         ensure!(
             data.len() <= DIRECT,
             "Native upload chunk exceeds transport bound"
         );
         let digest = hex::encode(Sha256::digest(data));
         let receipt = cli_helper(
-            "storage-upload",
+            if reconcile {
+                "storage-reconcile"
+            } else {
+                "storage-upload"
+            },
             &json!({"version":1,"content_base64":base64::engine::general_purpose::STANDARD.encode(data),"content_sha256":digest,"tags":tags}),
         )?;
         let id = receipt["id"]
@@ -613,7 +623,13 @@ impl Api {
         );
         Ok(id.into())
     }
-    fn upload_object(&self, sha: Oid, kind: ObjectType, data: &[u8]) -> Result<Mapping> {
+    fn upload_object(
+        &self,
+        sha: Oid,
+        kind: ObjectType,
+        data: &[u8],
+        reconcile: bool,
+    ) -> Result<Mapping> {
         ensure!(
             data.len() <= 64 * 1024 * 1024,
             "Object exceeds reconstruction safety bound"
@@ -627,14 +643,16 @@ impl Api {
         let chunked = data.len() > DIRECT;
         let tx = if !chunked {
             tags.insert("Permahub-Kind".into(), "object".into());
-            self.upload(data, &tags)?
+            self.upload(data, &tags, reconcile)?
         } else {
             ensure!(
                 data.len().div_ceil(CHUNK) * 160 + 256 <= DIRECT,
                 "Chunk manifest exceeds direct upload limit"
             );
             tags.insert("Permahub-Kind".into(), "chunk".into());
-            let chunks = upload_chunk_set(data.chunks(CHUNK), |chunk| self.upload(chunk, &tags))?;
+            let chunks = upload_chunk_set(data.chunks(CHUNK), |chunk| {
+                self.upload(chunk, &tags, reconcile)
+            })?;
             let manifest = Manifest {
                 version: 1,
                 git_sha1: Some(sha.to_string()),
@@ -645,7 +663,7 @@ impl Api {
             let encoded = serde_jcs::to_vec(&manifest)?;
             tags.insert("Permahub-Kind".into(), "manifest".into());
             tags.insert("Content-Type".into(), "application/json".into());
-            self.upload(&encoded, &tags)?
+            self.upload(&encoded, &tags, reconcile)?
         };
         Ok(Mapping {
             git_sha1: sha.to_string(),
@@ -786,11 +804,23 @@ fn read_push_journal(repo: &Repository) -> Result<Option<PushJournal>> {
         !metadata.file_type().is_symlink() && metadata.is_file(),
         "Git push journal must be a regular file"
     );
-    Ok(Some(serde_json::from_slice(&std::fs::read(path)?)?))
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(PUSH_JOURNAL_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= PUSH_JOURNAL_LIMIT,
+        "Git push journal exceeds 4 MiB"
+    );
+    Ok(Some(serde_json::from_slice(&bytes)?))
 }
 fn write_push_journal(repo: &Repository, journal: &PushJournal) -> Result<()> {
     let path = push_journal_path(repo);
     let bytes = serde_json::to_vec(journal)?;
+    ensure!(
+        bytes.len() <= PUSH_JOURNAL_LIMIT,
+        "Git push journal exceeds 4 MiB"
+    );
     let temporary = path.with_file_name(format!("permahub-push-{}.tmp", uuid::Uuid::new_v4()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -978,13 +1008,14 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
             "Admission replay returned a different operation ID"
         );
     }
+    let closed = admitted["state"] == "outcome_unknown";
     match admitted["state"].as_str() {
         Some("expired" | "failed") => {
             clear_push_journal(&repo)?;
             bail!("Prior Git push is closed. Retry explicitly to create a new operation");
         }
         Some("committed") if journal.operation_id.is_some() => return clear_push_journal(&repo),
-        Some("admitted" | "uploading" | "registering" | "committing") => {}
+        Some("admitted" | "uploading" | "registering" | "committing" | "outcome_unknown") => {}
         _ => bail!("Unexpected Git push admission state"),
     }
     journal.operation_id = Some(operation_id.clone());
@@ -1027,79 +1058,71 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
         if batch["state"] == "registered" {
             continue;
         }
-        let permit = api.managed_push(
-            remote,
-            "permit",
-            json!({"operation_id":operation_id,"batch_index":batch_index}),
-        )?;
-        ensure!(
-            permit["operation_id"] == operation_id && permit["batch_index"] == batch_index,
-            "Upload permit does not match the requested operation and batch"
-        );
-        let permit_state = permit["state"]
-            .as_str()
-            .context("Permit returned no state")?;
-        if permit_state == "registered" {
-            continue;
+        if closed && batch["state"] == "admitted" {
+            continue; // Unattempted claims were released on close.
         }
-        let mappings_recovered = hashes
-            .iter()
-            .all(|hash| journal.mappings.contains_key(hash.as_str().unwrap_or("")));
-        if permit_state == "outcome_unknown" && !mappings_recovered {
-            bail!("Git upload outcome is unknown for batch {batch_index}; no objects were re-uploaded");
-        }
-        ensure!(
-            permit_state == "upload_attempted"
-                || (permit_state == "outcome_unknown" && mappings_recovered),
-            "Unexpected Git upload permit state: {permit_state}"
-        );
-        if permit_state == "upload_attempted" {
-            ensure!(
-                permit["shas"].as_array() == Some(hashes),
-                "Upload permit hash set differs from admission"
-            );
-        }
-        let mut mappings = Vec::with_capacity(hashes.len());
-        if mappings_recovered {
-            mappings.extend(hashes.iter().map(|hash| {
-                journal
-                    .mappings
-                    .get(hash.as_str().unwrap())
-                    .unwrap()
-                    .clone()
-            }));
+        let reconcile = if closed {
+            true
         } else {
+            let permit = api.managed_push(
+                remote,
+                "permit",
+                json!({"operation_id":operation_id,"batch_index":batch_index}),
+            )?;
             ensure!(
-                hashes
-                    .iter()
-                    .all(|hash| !journal.mappings.contains_key(hash.as_str().unwrap_or(""))),
-                "Partial local upload journal cannot be safely replayed"
+                permit["operation_id"] == operation_id && permit["batch_index"] == batch_index,
+                "Upload permit does not match the requested operation and batch"
             );
-            let result = (|| -> Result<()> {
-                for (offset, hash) in hashes.iter().enumerate() {
-                    let sha =
-                        Oid::from_str(hash.as_str().context("Invalid admitted object hash")?)?;
-                    let object = odb.read(sha)?;
-                    eprintln!(
-                        "Uploading Git object batch {}/{} item {}/{}: {sha}",
-                        batch_index + 1,
-                        batches.len(),
-                        offset + 1,
-                        hashes.len()
-                    );
-                    let mapping = api.upload_object(sha, object.kind(), object.data())?;
-                    journal
-                        .mappings
-                        .insert(hash.as_str().unwrap().to_string(), mapping.clone());
-                    write_push_journal(&repo, &journal)?;
-                    mappings.push(mapping);
-                }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                let _ = api.managed_push(remote, "abort", json!({"operation_id":operation_id}));
-                return Err(error);
+            let permit_state = permit["state"]
+                .as_str()
+                .context("Permit returned no state")?;
+            if permit_state == "registered" {
+                continue;
             }
+            let reconcile = permit_state == "outcome_unknown";
+            ensure!(
+                reconcile || permit_state == "upload_attempted",
+                "Unexpected Git upload permit state: {permit_state}"
+            );
+            if !reconcile {
+                ensure!(
+                    permit["shas"].as_array() == Some(hashes),
+                    "Upload permit hash set differs from admission"
+                );
+            }
+            reconcile
+        };
+        // Lost permits never authorize new writes. Fill missing mappings only
+        // from prior signed transactions. Keep the active operation on errors.
+        let mut mappings = Vec::with_capacity(hashes.len());
+        for (offset, hash) in hashes.iter().enumerate() {
+            let key = hash.as_str().context("Invalid admitted object hash")?;
+            if let Some(mapping) = journal.mappings.get(key) {
+                mappings.push(mapping.clone());
+                continue;
+            }
+            let sha = Oid::from_str(key)?;
+            let object = odb.read(sha)?;
+            let verb = if reconcile {
+                "Reconciling"
+            } else {
+                "Uploading"
+            };
+            eprintln!(
+                "{verb} Git object batch {}/{} item {}/{}: {sha}",
+                batch_index + 1,
+                batches.len(),
+                offset + 1,
+                hashes.len()
+            );
+            let mapping = api
+                .upload_object(sha, object.kind(), object.data(), reconcile)
+                .with_context(|| {
+                    format!("Push {operation_id} paused at {sha}. Keep the journal for recovery")
+                })?;
+            journal.mappings.insert(key.to_owned(), mapping.clone());
+            write_push_journal(&repo, &journal)?;
+            mappings.push(mapping);
         }
         let registered = api.managed_push(
             remote,
@@ -1116,6 +1139,9 @@ fn push(api: &Api, remote: &Remote, specs: &[String]) -> Result<()> {
             journal.mappings.remove(hash.as_str().unwrap());
         }
         write_push_journal(&repo, &journal)?;
+    }
+    if closed {
+        bail!("Recovered available receipts for closed push {operation_id}. Retry explicitly after checking operation status");
     }
     let receipt = api.managed_push(remote, "commit", json!({"operation_id":operation_id}))?;
     ensure!(

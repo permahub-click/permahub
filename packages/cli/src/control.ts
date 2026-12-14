@@ -52,6 +52,7 @@ export async function controlRequest(
     { path, action, environment: environment(options.environment), account_id: accountId, key_id: keyId },
     payload,
   );
+  const started = Date.now();
   let response: Response;
   try {
     response = await (options.fetch ?? globalThis.fetch)(new URL(path, base), {
@@ -59,13 +60,21 @@ export async function controlRequest(
       redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(envelope),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(action === 'bucket.git.push.admit' ? 60_000 : 30_000),
     });
-  } catch {
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    const cause =
+      error instanceof Error && error.name === 'TimeoutError'
+        ? 'TIMEOUT'
+        : typeof code === 'string' &&
+            /^(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|CERT_HAS_EXPIRED)$/.test(code)
+          ? code
+          : 'TRANSPORT';
     throw new ApiFailure(
       'OUTCOME_UNKNOWN',
       0,
-      'No confirmed API response. Inspect operation history before retrying; retain the same command idempotency key.',
+      `No confirmed API response. Inspect operation history before retrying; retain the same command idempotency key. (${action}, ${cause}, ${Date.now() - started}ms)`,
       true,
     );
   }

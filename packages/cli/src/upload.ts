@@ -5,7 +5,7 @@ import { encodeLocator, decodeLocator } from '../../providers/src/storage';
 import { record, ProviderError, sha256 as providerSha256 } from '../../providers/src/validation';
 let active = 0;
 const waiting: (() => void)[] = [];
-async function acquire(): Promise<void> { if (active < 4) { active++; return; } await new Promise<void>(resolve => waiting.push(resolve)); }
+async function acquire(): Promise<void> { if (active < 2) { active++; return; } await new Promise<void>(resolve => waiting.push(resolve)); }
 function release(): void { const next = waiting.shift(); if (next) next(); else active--; }
 export async function uploadItem(data: Uint8Array, key: KeyFile, tags: Record<string, string>): Promise<string> {
   if (data.length > DIRECT_LIMIT) throw new Error('Direct upload exceeds 95,000 content bytes');
@@ -57,11 +57,11 @@ function assertNativeActivation(tags: Record<string, string>): void {
   if (tags.Module === 'Deploy') throw new Error('NATIVE_ACTIVATION_UNAVAILABLE: CLI deploy requires an explicit native locator reader and verified-generation activation path; legacy v1 activation is disabled for new uploads');
 }
 /** Fixed local SDK bridge for the Rust helper. No identity seed, wallet, RPC or endpoint accepted. */
-export async function storageUpload(value: unknown): Promise<{ version: 1; backend: 'irys'; network: 'irys-devnet'; id: string; content_sha256: string; verified: true }> {
+export async function storageUpload(value: unknown, reconcileOnly = false): Promise<{ version: 1; backend: 'irys'; network: 'irys-devnet'; id: string; content_sha256: string; verified: true }> {
   const request = record(value, ['version', 'content_base64', 'content_sha256', 'tags']);
   if (request.version !== 1 || typeof request.content_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(request.content_sha256) || typeof request.content_base64 !== 'string' || !request.tags || typeof request.tags !== 'object' || Array.isArray(request.tags)) throw new ProviderError('INVALID_ARGUMENT', 'Invalid storage-upload protocol v1 request');
   const tags = Object.fromEntries(Object.entries(request.tags).sort(([a], [b]) => a.localeCompare(b)));
   const operation_id = 'rust-' + (await providerSha256(Buffer.from(JSON.stringify({ digest: request.content_sha256, tags })))).slice(7);
-  const result = await publishFromEnvironment({ schema_version: 1, operation_id, network: 'irys-devnet', content_base64: request.content_base64, content_sha256: `sha256:${request.content_sha256}`, tags }, freeStorageOptions());
+  const result = await publishFromEnvironment({ schema_version: 1, operation_id, network: 'irys-devnet', content_base64: request.content_base64, content_sha256: `sha256:${request.content_sha256}`, tags }, { ...freeStorageOptions(), reconcileOnly });
   return { version: 1, backend: 'irys', network: 'irys-devnet', id: result.locator.tx_id, content_sha256: result.content_sha256.slice(7), verified: true };
 }

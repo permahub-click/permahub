@@ -1,3 +1,4 @@
+import { permitWindow, GIT_PUSH_BATCH_SIZE, MAX_GIT_PUSH_OBJECTS } from '../src/modules/git-push/contracts';
 import { env, SELF, fetchMock, runInDurableObject } from 'cloudflare:test';
 import { Buffer } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -321,4 +322,45 @@ it('ignores a legacy client HEAD when committing to a managed public repository'
   const reply=await SELF.fetch('https://api.permahub.click'+path,{method:'POST',body:JSON.stringify(envelope)});
   expect(reply.status,await reply.clone().text()).toBe(200);
   expect(await reply.json()).toMatchObject({head:'refs/heads/trunk',refs:{'refs/heads/local':sha}});
+});
+
+it('exhausts all legal closure sizes against D1 and protocol bounds', () => {
+  for (let n = 0; n <= MAX_GIT_PUSH_OBJECTS; n++) {
+    const width = permitWindow(n);
+    expect(width).toBeGreaterThan(0);
+    expect(width).toBeLessThanOrEqual(GIT_PUSH_BATCH_SIZE);
+    expect(Math.ceil(n / width)).toBeLessThanOrEqual(100);
+    if (n <= 200) expect(width).toBe(2);
+  }
+});
+
+it('settles an aborted permit exactly once with validated evidence and never reopens refs', async()=>{
+  const {key,payload,mapping,data}=await setup();
+  const {operation_id}=await post(key,'admit',payload);
+  const op={operation_id}, batch={...op,batch_index:0};
+  await post(key,'permit',batch);
+  await post(key,'abort',op);
+  expect((await post(key,'admit',payload)).state).toBe('outcome_unknown');
+  await post(key,'permit',batch,409);
+  await post(key,'commit',op,409);
+  expect(await usage()).toEqual({used:0,reserved:data.length});
+  fetchMock.get(gateway).intercept({path:'/'+mapping.tx_id,method:'GET'}).reply(200,Buffer.from(data)).persist();
+  const evidence={...batch,objects:[mapping]};
+  await post(key,'register',evidence);
+  await post(key,'register',evidence);
+  expect(await usage()).toEqual({used:data.length,reserved:0});
+  expect((await post(key,'status',op)).state).toBe('failed');
+  await post(key,'commit',op,409);
+  const next=await post(key,'admit',{...payload,idempotency_key:'after-recovery'});
+  expect(next.batches).toEqual([]);
+});
+
+it('rejects oversized Free plans before creating any command or claim',async()=>{
+  const {key,payload,object}=await setup();
+  for (const [n,size] of [[1,593*90_000],[3,45*1024*1024],[1501,95_001]] as const) {
+    const objects=Array.from({length:n},(_,i)=>({...object,size,chunked:true,git_sha1:i===0?object.git_sha1:i.toString(16).padStart(40,'0')}));
+    await post(key,'admit',{...payload,objects},400,{...runtime,GIT_STORAGE_MODE:'free'});
+    expect(await count('commands')).toBe(0);
+    expect(await count('git_object_claims')).toBe(0);
+  }
 });

@@ -34,7 +34,12 @@ export default defineConfig({
       cwd: `${root}/apps/web`,
       url: `${web}/overview`,
       timeout: 60_000,
-      env: { PUBLIC_PERMAHUB_API_URL: api, PUBLIC_PERMAHUB_ENV: 'local', ASTRO_TELEMETRY_DISABLED: '1' },
+      env: {
+        PUBLIC_PERMAHUB_API_URL: api,
+        PUBLIC_PERMAHUB_ENV: 'local',
+        PUBLIC_PERMAHUB_E2E: '1',
+        ASTRO_TELEMETRY_DISABLED: '1',
+      },
       reuseExistingServer: false,
     },
   ],

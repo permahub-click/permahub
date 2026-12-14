@@ -56,8 +56,8 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     const filename = await migrateKey(subdomain ?? 'key.json', positionals[3]);
     console.log(`Encrypted copy: ${filename}\nOriginal file preserved. Set PERMAHUB_KEY_FILE=${filename} to use the encrypted copy.`); return;
   }
-  if (command === 'storage-upload' && positionals.length === 1) {
-    console.log(JSON.stringify(await storageUpload(await stdinObject()))); return;
+  if ((command === 'storage-upload' || command === 'storage-reconcile') && positionals.length === 1) {
+    console.log(JSON.stringify(await storageUpload(await stdinObject(), command === 'storage-reconcile'))); return;
   }
   if (command === 'git-auth' && positionals.length === 1) {
     console.log(JSON.stringify(await gitAuthRequest(await stdinObject()))); return;

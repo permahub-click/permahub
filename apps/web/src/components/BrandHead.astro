@@ -1,10 +1,11 @@
 ---
 
 import brand from '../assets/brand.webp';
+const useRemoteFonts = import.meta.env.PUBLIC_PERMAHUB_E2E !== '1';
 
 ---
 <link rel="icon" href={brand.src} />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Spline+Sans+Mono:wght@400;500;600&family=Syne:wght@600;700;800&family=Material+Symbols+Outlined&display=swap" />
+{useRemoteFonts && <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Spline+Sans+Mono:wght@400;500;600&family=Syne:wght@600;700;800&family=Material+Symbols+Outlined&display=swap" />}
 <script is:inline>
 try { const theme = localStorage.getItem('permahub-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch { /* Follow system appearance. */ }
 </script>
