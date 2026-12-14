@@ -34,13 +34,19 @@ function canSign(): boolean { return !!key && !!currentOwner && `ed25519:${key.p
 function updateSigningContext(): void {
   const owner = key ? `ed25519:${key.public_key}` : '';
   const accountConnected = !!getAccountClient();
-  $('signing-context').textContent = accountConnected ? 'Account connected' : key ? canSign() ? 'Key matches explored owner' : 'Key loaded · connect account' : 'Sign in to your account';
-  $('identity-open').textContent = key ? 'Manage signing key' : 'Identity options';
-  $('settings-key-context').textContent = key ? `Imported CLI identity in page memory: ${owner}` : 'No CLI key imported.';
-  $<HTMLButtonElement>('forget-key').disabled = !key;
+  const signingContext = $('signing-context');
+  if (signingContext) signingContext.textContent = accountConnected ? 'Account connected' : key ? canSign() ? 'Key matches explored owner' : 'Key loaded · connect account' : 'Sign in to your account';
+  const identityOpen = $('identity-open');
+  if (identityOpen) identityOpen.textContent = key ? 'Manage signing key' : 'Identity options';
+  const keyContext = $('settings-key-context');
+  if (keyContext) keyContext.textContent = key ? `Imported CLI identity in page memory: ${owner}` : 'No CLI key imported.';
+  const forgetKey = $<HTMLButtonElement>('forget-key');
+  if (forgetKey) forgetKey.disabled = !key;
   const reason = mutationPending ? 'A signed update is pending. Wait for its response before submitting another.' : canSign() ? 'Matching owner key loaded in memory. Server authorization is checked on submission.' : 'Explore an owner and load their matching signing key to authorize legacy changes.';
-  $('binding-signing-reason').textContent = reason;
-  $<HTMLButtonElement>('binding-submit').disabled = mutationPending || !canSign();
+  const bindingReason = $('binding-signing-reason');
+  if (bindingReason) bindingReason.textContent = reason;
+  const bindingSubmit = $<HTMLButtonElement>('binding-submit');
+  if (bindingSubmit) bindingSubmit.disabled = mutationPending || !canSign();
   document.querySelectorAll<HTMLButtonElement>('[data-signed-action]').forEach(button => { button.disabled = mutationPending || !canSign(); });
   document.querySelectorAll<HTMLElement>('[data-signing-reason]').forEach(node => { node.textContent = reason; });
 }
