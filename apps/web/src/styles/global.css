@@ -160,7 +160,7 @@ dialog p { margin-top: var(--ph-space-4); }
 [data-surface="settings"] > .detail > h2 { padding-bottom: var(--ph-space-3); border-bottom: var(--ph-rule) solid var(--ph-border); }
 [data-surface="appforge"] [data-product="appforge"],
 [data-surface="appforge"] .detail { border-left: 0.2rem solid var(--ph-border); }
-@media (max-width: 767px) {
+@media (max-width: 800px) {
   .language-picker select { min-width: 7.5rem; }
 }
 /* Shared v2 primitives used by server-rendered and controller-created content. */
@@ -449,7 +449,7 @@ dialog .dialog-actions { gap: var(--ph-space-3); flex-wrap: wrap; }
   .hero-window { max-width: 40.625rem; }
   .platform-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 767px) {
+@media (max-width: 800px) {
   :root { --ph-app-gutter: var(--ph-space-4); }
   .topbar { gap: var(--ph-space-2); flex-wrap: wrap; padding: var(--ph-space-3) var(--ph-space-4); }
   .topbar nav { font-size: var(--ph-text-xs); flex: 1 1 6rem; }
@@ -536,3 +536,31 @@ dialog .dialog-actions { gap: var(--ph-space-3); flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
 }
+
+.project-browser, .history-browser, .artifact-browser { min-width: 0; overflow-wrap: anywhere; }
+.project-group, .artifact-list { border: 1px solid var(--ph-border); border-radius: .5rem; margin-block: .5rem; padding: .75rem; }
+.project-group summary, .artifact-list summary, .browser-crumbs, .history-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.project-group summary, .artifact-list summary { cursor: pointer; }
+.project-group summary svg, .artifact-browser svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.history-nav { border-bottom: 1px solid var(--ph-border); padding-block: .5rem; }
+.history-nav [aria-pressed=true], .browser-crumbs [aria-current] { box-shadow: inset 0 -2px currentColor; }
+.artifact-list { display: grid; gap: .375rem; }
+.artifact-list > button { justify-content: flex-start; }
+.history-browser .record-row small { display: block; }
+.history-browser pre, .history-browser code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.resource-index .segment { flex-wrap: wrap; max-width: 100%; }
+.git-browser { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); gap: 1rem; align-items: start; }
+.git-browser > * { min-width: 0; overflow-wrap: anywhere; }
+.git-browser aside { border-inline-end: 1px solid var(--ph-border); }
+#git-folders, #tree { display: grid; }
+#git-folders [aria-current] { font-weight: bold; background: var(--ph-surface-raised); }
+#git-path { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+#git-path > * + *::before { content: '/ '; }
+#file-content { overflow: auto; max-height: 65vh; }
+@media (max-width: 48rem) { .git-browser { grid-template-columns: minmax(0, 1fr); } }
+.management-settings { display: grid; gap: var(--ph-space-2); }
+.management-settings > button { justify-content: start; text-align: start; white-space: normal; }
+.history-browser .record-row { border-inline-start: .2rem solid var(--ph-control-border); padding-inline-start: var(--ph-space-4); }
+.history-browser summary strong { overflow-wrap: anywhere; }
+.history-browser .release-card { margin-block: var(--ph-space-4); padding: var(--ph-space-4); border: var(--ph-rule) solid var(--ph-border); border-radius: var(--ph-radius-panel); }
+.release-card > summary strong { font-size: var(--ph-text-lg); }

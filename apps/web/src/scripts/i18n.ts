@@ -1,4 +1,12 @@
 const translations: Record<string, string> = {
+  'Sort resources': 'Sắp xếp tài nguyên', 'Last updated': 'Cập nhật gần nhất', 'Name A–Z': 'Tên A–Z', 'Visit site': 'Mở trang web',
+  'Release metadata': 'Siêu dữ liệu bản phát hành', 'Artifact references': 'Tham chiếu hiện vật',
+  'Folders': 'Thư mục', 'Find in folder': 'Tìm trong thư mục', 'Repository path': 'Đường dẫn kho',
+  'Project explorer': 'Cấu trúc dự án', 'Open project': 'Mở dự án', 'No matching projects.': 'Không có dự án phù hợp.',
+  'Deployments': 'Lịch sử triển khai', 'Domains and channels': 'Tên miền và kênh', 'Workloads': 'Tác vụ chạy',
+  'Project deployment links': 'Liên kết triển khai của dự án', 'Storage generations': 'Các thế hệ lưu trữ',
+  'Resource history and evidence': 'Lịch sử và bằng chứng tài nguyên', 'Read-only folders from manifest paths.': 'Thư mục chỉ đọc theo đường dẫn trong manifest.',
+  'No artifact references.': 'Không có tham chiếu hiện vật.', 'Manifest unavailable.': 'Manifest không khả dụng.',
   'Overview': 'Tổng quan', 'Bucket': 'Bucket', 'Static Sites': 'Trang tĩnh', 'Fullstack': 'Fullstack', 'AppForge': 'AppForge',
   'Activity': 'Hoạt động', 'Usage': 'Mức sử dụng', 'Settings': 'Cài đặt', 'Workspace': 'Workspace', 'Products': 'Sản phẩm',
   'Your workspace': 'Workspace của bạn', 'Connect your identity': 'Kết nối danh tính', 'Connect workspace': 'Kết nối workspace',
@@ -33,7 +41,7 @@ function localized(value: string): string {
   return next === undefined ? value : value.replace(trim, next);
 }
 function translateText(node: Text): void {
-  if (node.parentElement?.closest('script,style,textarea,code,pre')) return;
+  if (node.parentElement?.closest('script,style,textarea,code,pre,[translate=no]')) return;
   const next = localized(node.data);
   // Even assigning the same value queues another characterData notification.
   if (next !== node.data) node.data = next;

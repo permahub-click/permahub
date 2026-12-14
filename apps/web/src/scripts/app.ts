@@ -101,7 +101,17 @@ themeSelect.addEventListener('change', () => {
   } catch { $('theme-status').textContent = `Appearance set to ${theme} for this page. Browser storage is unavailable.`; }
 });
 
+const visitedFolders = new Map<string, string>();
+function clearBrowser(): void {
+  visitedFolders.clear();
+  $('git-folders').replaceChildren();
+  $('git-path').replaceChildren();
+  $('tree-title').textContent = 'Files';
+  $('tree-up').hidden = true;
+  $<HTMLInputElement>('git-search').value = '';
+}
 function cancelRepoReads(): void {
+  clearBrowser();
   repoRead.abort(); refRead.abort(); treeRead.abort(); ++repoGeneration; ++refGeneration; ++treeGeneration;
   currentRepo = ''; rootTree = ''; $('repo-detail').hidden = true;
 }
@@ -153,6 +163,7 @@ function renderRepos(repos: string[]): void {
   }
 }
 async function openRepo(repo: string): Promise<void> {
+  clearBrowser();
   repoRead.abort(); refRead.abort(); treeRead.abort();
   repoRead = new AbortController(); ++refGeneration; ++treeGeneration;
   const turn = ++repoGeneration, owner = currentOwner;
@@ -171,6 +182,7 @@ async function openRepo(repo: string): Promise<void> {
 }
 $<HTMLSelectElement>('ref-select').addEventListener('change', event => void busy(null, () => loadRef((event.target as HTMLSelectElement).value)));
 async function loadRef(sha: string): Promise<void> {
+  clearBrowser();
   refRead.abort(); treeRead.abort(); refRead = new AbortController(); ++treeGeneration;
   const turn = ++refGeneration, repoTurn = repoGeneration, signal = refRead.signal;
   const valid = () => turn === refGeneration && repoTurn === repoGeneration;
@@ -225,20 +237,59 @@ async function loadTree(sha: string, path: string): Promise<void> {
   if (turn !== treeGeneration || refTurn !== refGeneration || repoTurn !== repoGeneration) return;
   if (object.type !== 'tree') throw new Error('Expected a Git tree');
   const list = $('tree'); list.replaceChildren(); $('file-content').hidden = true; $('tree-title').textContent = path || 'Files'; $('tree-up').hidden = !path;
+  visitedFolders.set(path, sha);
+  for (const entry of object.entries!) {
+    if (entry.mode === '40000') visitedFolders.set(path + entry.name + '/', entry.sha);
+  }
+  const folders = $('git-folders');
+  folders.replaceChildren();
+  for (const [folder, id] of [...visitedFolders].sort(([a], [b]) => a.localeCompare(b))) {
+    const button = element('button', folder.split('/').filter(Boolean).pop() ?? currentRepo, 'tree-item');
+    button.style.paddingInlineStart = Math.min(folder.split('/').length, 8) * 0.6 + 'rem';
+    button.translate = false;
+    button.title = folder || currentRepo;
+    if (folder === path) button.setAttribute('aria-current', 'location');
+    button.addEventListener('click', () => void busy(button, () => loadTree(id, folder)));
+    folders.append(button);
+  }
+  const crumbs = $('git-path');
+  crumbs.replaceChildren();
+  let ancestor = '';
+  for (const name of [currentRepo, ...path.split('/').filter(Boolean)]) {
+    if (crumbs.childElementCount) ancestor += name + '/';
+    const prefix = ancestor;
+    const link = element('button', name, 'button quiet');
+    link.translate = false;
+    link.addEventListener('click', () => void busy(link, () => loadTree(visitedFolders.get(prefix)!, prefix)));
+    crumbs.append(link);
+  }
+  $<HTMLInputElement>('git-search').value = '';
   for (const entry of object.entries!) {
     const dir = entry.mode === '40000', submodule = entry.mode === '160000';
     if (submodule) { list.append(element('p', `${entry.name} · Git submodule · use the Git client to inspect this reference`, 'muted')); continue; }
     const button = element('button', `${entry.name}${dir ? '/' : ''}`, 'tree-item');
+    button.translate = false;
     button.addEventListener('click', () => void busy(button, async () => {
       const blobTurn = ++blobGeneration;
       if (dir) await loadTree(entry.sha, `${path}${entry.name}/`);
       else {
         const blob = await legacy.object(entry.sha, treeRead.signal);
-        if (turn === treeGeneration && refTurn === refGeneration && repoTurn === repoGeneration && blobTurn === blobGeneration) showBlob(blob);
+        if (turn === treeGeneration && refTurn === refGeneration && repoTurn === repoGeneration && blobTurn === blobGeneration) {
+          crumbs.querySelector('[data-blob]')?.remove();
+          const filename = element('code', entry.name);
+          filename.dataset.blob = '';
+          crumbs.append(filename);
+          showBlob(blob);
+          $('file-content').focus();
+        }
       }
     })); list.append(button);
   }
 }
+$('git-search').addEventListener('input', () => {
+  const query = $<HTMLInputElement>('git-search').value.toLocaleLowerCase();
+  for (const row of $('tree').children) (row as HTMLElement).hidden = !row.textContent?.toLocaleLowerCase().includes(query);
+});
 function showBlob(object: GitObject): void {
   if (object.type !== 'blob' || object.base64 === undefined) throw new Error('Expected file contents');
   const data = fromBase64(object.base64), pre = $('file-content'); pre.hidden = false;

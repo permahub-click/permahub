@@ -64,6 +64,55 @@ async function fixture(page: Page, failures: Record<string, Failure> = {}, holdF
         })),
       });
     }
+    if (pathname === '/api/v2/sites/history/query')
+      return ok({
+        ...pageResult,
+        items: [{ id: 'activation-fixture', branch: 'main', action: 'activate', created_at: 1234567890 }],
+      });
+    if (pathname === '/api/v2/sites/channels/query')
+      return ok({
+        ...pageResult,
+        items: [{ id: 'channel', branch: 'main', fqdn: 'fixture.example', route_state: 'active', version: 1 }],
+      });
+    if (pathname === '/api/v2/workloads/query')
+      return ok({
+        ...pageResult,
+        items: [
+          { id: 'preview-fixture', service_id: 'item-a-fullstack', runtime_state: 'ready', desired_state: 'running' },
+        ],
+      });
+    if (pathname === '/api/v2/appforge/drafts/query' || pathname === '/api/v2/appforge/releases/query') {
+      const id = input.payload.resource_id;
+      const manifest = {
+        schema_version: 1,
+        artifacts: [
+          {
+            kind: 'document',
+            path: 'docs/manual.md',
+            backend: 'irys',
+            network: 'irys-devnet',
+            locator: 'fixture_document',
+            sha256: 'a'.repeat(64),
+            size: 8,
+          },
+        ],
+      };
+      return ok({
+        ...pageResult,
+        items: [
+          pathname.includes('/drafts/')
+            ? { id, app_id: id, version: 1, metadata: { name: 'Fixture' }, manifest }
+            : {
+                id: 'release-fixture',
+                app_id: id,
+                label: 'v1.2',
+                manifest_state: 'structure-valid',
+                created_at: 1234567890,
+                manifest,
+              },
+        ],
+      });
+    }
     if (pathname === '/api/v2/usage/query') {
       const verified_bytes = 8 * 60 * 1024 ** 2;
       const totals = { verified_bytes, preparing_bytes: 1024, attributed_bytes: verified_bytes + 1024 };
@@ -355,4 +404,112 @@ test('dashboard stays responsive when live text changes and the language switche
   await language.selectOption('en');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(live).toHaveText('ActivitySettingsSettings');
+});
+
+for (const width of [390, 768, 1366]) {
+  test(`project explorer, management views and release files at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await fixture(page);
+    if (width === 768) await page.addStyleTag({ content: 'html {font-size:200% !important}' });
+    const fits = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const kind of ['sites', 'fullstack', 'appforge']) {
+      const explorer = index(page).getByRole('button', { name: 'Project explorer' });
+      await explorer.focus();
+      await page.keyboard.press('Enter');
+      const group = index(page)
+        .locator('details')
+        .filter({ has: page.getByText(kind + '-project', { exact: true }) });
+      await expect(group.getByRole('link', { name: 'Open project' })).toHaveAttribute(
+        'href',
+        new RegExp('project=a-' + kind),
+      );
+      await fits();
+      await group.getByRole('link', { name: 'Resource a-' + kind }).click();
+      const product = page.locator('[data-product=' + kind + ']');
+      const history = product.locator('.history-browser');
+      await expect(
+        history
+          .getByRole('button', {
+            name: kind === 'sites' ? 'Deployments' : kind === 'fullstack' ? 'Workloads' : 'Files',
+            exact: true,
+          })
+          .first(),
+      ).toHaveAttribute('aria-pressed', 'true');
+      if (process.env.PERMAHUB_CAPTURE_FIXTURES && kind !== 'appforge')
+        await history.screenshot({path:test.info().outputPath(kind+'.png')});
+      if (kind === 'sites') {
+        await expect(history.locator('summary:visible')).toContainText('activate');
+        await history.getByRole('button', { name: 'Domains and channels' }).click();
+        await history.locator('summary:visible').click();
+        await expect(history.getByRole('link', { name: 'Visit site' })).toHaveAttribute(
+          'href',
+          'https://fixture.example',
+        );
+      }
+      if (kind === 'fullstack') await expect(history.locator('summary:visible')).toContainText('ready');
+      if (kind !== 'appforge') {
+        await history.getByRole('button', { name: 'Settings', exact: true }).click();
+        await expect(history.locator('.management-settings:visible button').first()).toBeVisible();
+      }
+      if (kind === 'appforge') {
+        const files = history.locator('.artifact-browser:visible');
+        await files.getByRole('button', { name: 'docs', exact: true }).click();
+        await expect(files.getByText('manual.md')).toBeVisible();
+        await files.getByRole('button', { name: 'Files', exact: true }).click();
+        await expect(files.getByRole('button', { name: 'docs', exact: true })).toBeFocused();
+      }
+      await history.getByRole('button', { name: 'Releases', exact: true }).click();
+      if (kind === 'appforge') {
+        await history.locator('.release-card > summary').filter({ hasText: 'v1.2' }).click();
+        await expect(history.locator('.artifact-browser:visible').getByRole('button', { name: 'docs' })).toBeVisible();
+      }
+      if (process.env.PERMAHUB_CAPTURE_FIXTURES && kind === 'appforge')
+        await history.screenshot({path:test.info().outputPath('appforge.png')});
+      await page.locator('#language-select').selectOption('vi');
+      await expect(history.getByRole('button', {name:'Bản phát hành',exact:true})).toHaveAttribute('aria-pressed','true');
+      await fits();
+      await page.locator('#language-select').selectOption('en');
+      await page.goto('/overview/');
+      if (width === 768) await page.addStyleTag({ content: 'html {font-size:200% !important}' });
+    }
+  });
+}
+
+test('Bucket opens a nested Git file, restores its folder and switches refs', async ({ page }) => {
+  const sha = (n: number) => String(n).repeat(40);
+  const file = (name: string, n: number, mode = '100644') => ({ name, sha: sha(n), mode });
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const id = path.split('/').pop();
+    const object =
+      id === sha(1)
+        ? { type: 'tree', entries: [file('src', 2, '40000')] }
+        : id === sha(2)
+          ? { type: 'tree', entries: [file('main.ts', 3)] }
+          : { type: 'blob', base64: 'Y29uc3QgeCA9IDE7' };
+    const json = path.endsWith('/repos')
+      ? { repos: ['Demo'] }
+      : path.endsWith('/refs')
+        ? { refs: { 'refs/heads/main': sha(1), 'refs/tags/source': sha(3) }, head: 'refs/heads/main' }
+        : path.includes('/objects/')
+          ? { ...object, git_sha1: id }
+          : { projects: [], bindings: [] };
+    return route.fulfill({ json });
+  });
+  await page.goto('/buckets/?owner=ed25519:' + 'a'.repeat(64));
+  await page.locator('#repositories button').click();
+  await page.locator('#git-folders').getByRole('button', { name: 'src' }).click();
+  await page.locator('#git-search').fill('main');
+  await page.locator('#tree').getByRole('button', { name: 'main.ts' }).click();
+  await expect(page.locator('#file-content')).toHaveText('const x = 1;');
+  await expect(page.locator('#git-path')).toContainText('main.ts');
+  if (process.env.PERMAHUB_CAPTURE_FIXTURES)
+    await page.locator('.git-browser').screenshot({path:test.info().outputPath('bucket.png')});
+  await page.locator('#git-path button').first().click();
+  await expect(page.locator('#tree')).toContainText('src/');
+  await page.locator('#ref-select').selectOption(sha(3));
+  await expect(page.locator('#file-content')).toHaveText('const x = 1;');
+  await expect(page.locator('#git-folders button')).toHaveCount(0);
 });

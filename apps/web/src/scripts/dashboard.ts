@@ -124,6 +124,7 @@ const indices = [...document.querySelectorAll<HTMLElement>('[data-resource-index
   query: '',
   filter: 'all',
   view: 'list',
+  sort: root.querySelector('[data-index-sort]') ? 'name' : '',
 }));
 async function allPages(client: V2Client, kind: string, payload: Row, signal: AbortSignal): Promise<Row[]> {
   const rows: Row[] = [];
@@ -242,6 +243,45 @@ function renderIndices() {
         (index.filter === 'all' || index.filter === resource.kind) &&
         `${resource.row.name} ${resource.project.slug}`.toLocaleLowerCase().includes(query),
     );
+    if (index.sort === 'name') rows.sort((a, b) => String(a.row.name).localeCompare(String(b.row.name)));
+    if (index.sort === 'updated')
+      rows.sort(
+        (a, b) => Number(b.row.updated_at ?? b.row.created_at ?? 0) - Number(a.row.updated_at ?? a.row.created_at ?? 0),
+      );
+    if (index.view === 'projects') {
+      const tree = node('section', '', 'project-browser');
+      tree.append(node('h3', String(scope.workspace.name)));
+      for (const item of relevant) {
+        const children = rows.filter((row) => row.project.id === item.project.id);
+        if (query && !children.length && !String(item.project.slug).toLowerCase().includes(query)) continue;
+        const group = node('details', '', 'project-group');
+        group.open = true;
+        const heading = node('summary');
+        heading.append(
+          icon('folder'),
+          node('strong', String(item.project.slug)),
+          node('small', definitions[item.kind].label, 'muted'),
+        );
+        const open = node('a', 'Open project');
+        open.href = scopedUrl(definitions[item.kind].route, String(item.project.id));
+        group.append(heading, open);
+        for (const resource of children) group.append(renderResource(resource));
+        if (!children.length)
+          group.append(
+            node(
+              'p',
+              item.pending ? 'Loading resources…' : item.failure ? 'Resources unavailable.' : 'No matching resources.',
+              'muted',
+            ),
+          );
+        tree.append(group);
+      }
+      if (!tree.querySelector('details'))
+        tree.append(node('p', loading ? 'Loading resources…' : 'No matching projects.'));
+      target.append(tree);
+      count.textContent = String(rows.length);
+      continue;
+    }
     if (!rows.length && (loading || failures.length)) {
       count.textContent = loading ? 'Loading resources…' : 'Resources unavailable for this view.';
       if (loading) target.append(empty('Loading your resources…', 'Reading signed metadata from your workspace.'));
@@ -287,6 +327,10 @@ for (const index of indices) {
   });
   index.root.querySelector<HTMLSelectElement>('[data-index-filter]')?.addEventListener('change', (event) => {
     index.filter = (event.target as HTMLSelectElement).value;
+    renderIndices();
+  });
+  index.root.querySelector<HTMLSelectElement>('[data-index-sort]')?.addEventListener('change', (event) => {
+    index.sort = (event.target as HTMLSelectElement).value;
     renderIndices();
   });
   index.root.querySelector('[data-index-refresh]')!.addEventListener('click', () => void loadResources());

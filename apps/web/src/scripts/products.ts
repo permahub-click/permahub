@@ -501,6 +501,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
         page: await context.client.query(query, { ...filters(query), limit: 50 }, read.signal),
       })),
     );
+    const artifacts = kind === 'appforge' ? await import('./artifact-browser') : undefined;
     if (revision !== turn || context.generation !== getWorkspaceScope()?.generation || resourceId !== active()?.id)
       return;
     showSummary(
@@ -511,9 +512,39 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
         ),
       ),
     );
+    const labels: Record<string, string> = {
+      'sites/history': 'Deployments',
+      'sites/releases': 'Releases',
+      'sites/channels': 'Domains and channels',
+      'services/releases': 'Releases',
+      workloads: 'Workloads',
+      'appforge/drafts': 'Files',
+      'appforge/releases': 'Releases',
+      'appforge/links': 'Project deployment links',
+      generations: 'Storage generations',
+    };
+    const nav = make('div', '', 'history-nav');
+    const panels: HTMLElement[] = [];
+    function selectPanel(selected: number) {
+      panels.forEach((panel, i) => {
+        panel.hidden = selected !== i;
+        nav.children[i]?.setAttribute('aria-pressed', String(i === selected));
+      });
+    }
+    if (kind !== 'bucket') target.append(nav);
     results.forEach((result, index) => {
       const section = make('section', '', 'section-block');
-      section.append(make('h3', definition.queries[index] === 'bucket/git' ? 'Git' : definition.queries[index]!));
+      const query = definition.queries[index]!;
+      if (kind !== 'bucket') {
+        const label = labels[query] ?? query;
+        const button = action(label, () => selectPanel(index));
+        section.id = 'history-' + kind + '-' + index;
+        button.setAttribute('aria-controls', section.id);
+        nav.append(button);
+        panels.push(section);
+        section.append(make('h4', label));
+      } else
+        section.append(make('h3', definition.queries[index] === 'bucket/git' ? 'Git' : definition.queries[index]!));
       if (result.status === 'rejected') section.append(make('p', `History unavailable: ${reason(result.reason)}`));
       else {
         const { page } = result.value;
@@ -533,7 +564,8 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               : 'Activate a verified release on main before binding a hostname.';
         }
         section.append(make('p', `Observed ${new Date(page.observed_at * 1000).toLocaleString()}`, 'muted'));
-        if (!page.items.length) section.append(make('p', 'No records returned. No external success is inferred.'));
+        if (!page.items.some((row) => query !== 'workloads' || row.service_id === resourceId))
+          section.append(make('p', 'No records returned. No external success is inferred.'));
         const visible = (row: Row) => result.value.query !== 'workloads' || row.service_id === resourceId;
         if (result.value.query === 'workloads') renderSandboxMonitor(section, page.items.filter(visible));
         if (result.value.query === 'appforge/links')
@@ -544,7 +576,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               'muted',
             ),
           );
-        for (const row of page.items.filter(visible)) {
+        const renderRow = (row: Row) => {
           const details = make('details', '', 'record-row');
           details.append(
             make(
@@ -552,17 +584,59 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               `${display(row.id ?? row.app_id ?? row.branch)} · ${display(row.state ?? row.desired_state ?? row.label ?? row.version)}`,
             ),
           );
+          if (kind !== 'bucket') {
+            const summary = details.querySelector('summary')!;
+            summary.replaceChildren(
+              make('strong', display(row.label ?? row.fqdn ?? row.branch ?? row.id)),
+              make(
+                'small',
+                [
+                  row.action,
+                  row.runtime_state,
+                  row.route_state,
+                  row.manifest_state,
+                  row.generation_state,
+                  row.created_at ? timestamp(row.created_at) : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+                'muted',
+              ),
+            );
+          }
+          if (query === 'sites/channels' && typeof row.fqdn === 'string' && /^[a-z0-9.-]+$/i.test(row.fqdn)) {
+            const visit = make('a', 'Visit site', 'button quiet');
+            visit.href = 'https://' + row.fqdn;
+            visit.target = '_blank';
+            visit.rel = 'noopener noreferrer';
+            details.append(visit);
+          }
+          if (artifacts && query === 'appforge/releases') {
+            details.classList.add('release-card');
+            if (record(row.metadata) && typeof row.metadata.description === 'string') {
+              const description = make('p', row.metadata.description);
+              description.translate = false;
+              details.append(description);
+            }
+            details.append(make('h4', 'Artifact references'), artifacts.artifactBrowser(row.manifest));
+          }
+          if (artifacts && query === 'appforge/drafts') section.append(artifacts.artifactBrowser(row.manifest));
           if (repoRecords) details.append(cloneUrlBlock(row));
           const list = make('dl');
           for (const [name, value] of Object.entries(metadata(row))) {
             list.append(make('dt', name), make('dd', display(value)));
           }
           if (result.value.query === 'workloads') renderWorkloadStatus(details, row);
-          details.append(list);
+          if (query === 'appforge/releases') {
+            const evidence = make('details');
+            evidence.append(make('summary', 'Release metadata'), list);
+            details.append(evidence);
+          } else details.append(list);
           const choose = recordSelection(result.value.query, row);
           if (choose) details.append(choose);
-          section.append(details);
-        }
+          return details;
+        };
+        for (const row of page.items.filter(visible)) section.append(renderRow(row));
         if (page.next_cursor) {
           const more = make('button', 'Load more records', 'button quiet');
           let cursor = page.next_cursor;
@@ -576,12 +650,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               );
               if (revision !== turn || resourceId !== active()?.id) return;
               for (const row of next.items.filter(visible)) {
-                const details = make('details', '', 'record-row');
-                details.append(make('summary', display(row.id ?? row.app_id ?? row.branch)));
-                if (repoRecords) details.append(cloneUrlBlock(row));
-                details.append(make('pre', JSON.stringify(metadata(row), null, 2)));
-                const choose = recordSelection(result.value.query, row);
-                if (choose) details.append(choose);
+                const details = renderRow(row);
                 section.insertBefore(details, more);
               }
               if (next.next_cursor) cursor = next.next_cursor;
@@ -597,6 +666,31 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
       }
       target.append(section);
     });
+    if (kind === 'sites' || kind === 'fullstack') {
+      const settings = make('section', '', 'section-block management-settings');
+      settings.id = 'settings-' + kind;
+      settings.append(make('h4', 'Settings'));
+      for (const form of root.querySelectorAll<HTMLFormElement>('[data-product-command]')) {
+        const group = form.closest('details');
+        const heading = group?.querySelector('summary');
+        if (!group || !heading) continue;
+        settings.append(
+          action(heading.textContent || '', () => {
+            group.open = true;
+            heading.focus();
+            heading.scrollIntoView({ block: 'center' });
+          }),
+        );
+      }
+      const position = panels.length;
+      const button = action('Settings', () => selectPanel(position));
+      button.setAttribute('aria-controls', settings.id);
+      nav.append(button);
+      panels.push(settings);
+      target.append(settings);
+    }
+    const initial = kind === 'sites' ? 'sites/history' : kind === 'fullstack' ? 'workloads' : 'appforge/drafts';
+    if (panels.length) selectPanel(definition.queries.findIndex((query) => query === initial));
   }
   function recordSelection(query: string, row: Row): HTMLButtonElement | null {
     const field =
