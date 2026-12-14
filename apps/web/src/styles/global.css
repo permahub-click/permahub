@@ -16,7 +16,7 @@ html { font-family: var(--ph-font-ui); color: var(--ph-text); background: var(--
 body { margin: 0; background: var(--ph-bg); font-size: var(--ph-text-sm); line-height: var(--ph-leading-ui); }
 button, input, select, textarea { font: inherit; }
 button, a, input, select, summary { touch-action: manipulation; }
-button, summary { cursor: pointer; }
+button:not(:disabled), a[href], summary { cursor: pointer; }
 a { color: var(--ph-link); text-underline-offset: var(--ph-space-1); }
 a:hover { text-decoration-thickness: var(--ph-focus-width); }
 button:disabled { cursor: not-allowed; color: var(--ph-text-muted); background: var(--ph-surface-raised); }
