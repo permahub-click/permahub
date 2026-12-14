@@ -135,6 +135,34 @@ dialog p { margin-top: var(--ph-space-4); }
 .actions { display: flex; gap: var(--ph-space-3); flex-wrap: wrap; }
 .skip { position: fixed; left: var(--ph-space-4); top: var(--ph-space-4); transform: translateY(-200%); z-index: var(--ph-layer-toast); background: var(--ph-accent); color: var(--ph-on-accent); padding: var(--ph-space-3); }
 .skip:focus { transform: none; }
+/* Product pages use a compact console hierarchy: resource index first, task cards next, advanced controls on demand. */
+.language-picker { flex: 0 0 auto; }
+.language-picker select { width: auto; min-width: 8.5rem; min-height: 2.5rem; padding-block: var(--ph-space-1); font-size: var(--ph-text-xs); }
+[data-surface="buckets"] > .panel,
+[data-surface="sites"] > .panel,
+[data-surface="fullstack"] > .panel,
+[data-surface="appforge"] > .panel { box-shadow: 0 1px 2px color-mix(in srgb, var(--ph-text) 5%, transparent); }
+[data-surface="buckets"] .section-heading,
+[data-surface="sites"] .section-heading,
+[data-surface="fullstack"] .section-heading,
+[data-surface="appforge"] .section-heading { margin-top: var(--ph-space-8); }
+[data-surface="buckets"] > .section-heading:first-of-type,
+[data-surface="sites"] > .section-heading:first-of-type,
+[data-surface="fullstack"] > .section-heading:first-of-type,
+[data-surface="appforge"] > .section-heading:first-of-type { margin-top: var(--ph-space-6); }
+[data-surface="usage"] > .section-heading,
+[data-surface="activity"] > .section-heading { padding-bottom: var(--ph-space-4); border-bottom: var(--ph-rule) solid var(--ph-border); }
+[data-surface="usage"] #usage-records,
+[data-surface="activity"] #activity-records,
+[data-surface="activity"] #operations-records { margin-top: var(--ph-space-4); }
+[data-surface="settings"] > .detail:first-child { margin-top: 0; }
+[data-surface="settings"] > .detail { max-width: 62rem; }
+[data-surface="settings"] > .detail > h2 { padding-bottom: var(--ph-space-3); border-bottom: var(--ph-rule) solid var(--ph-border); }
+[data-surface="appforge"] [data-product="appforge"],
+[data-surface="appforge"] .detail { border-left: 0.2rem solid var(--ph-border); }
+@media (max-width: 767px) {
+  .language-picker select { min-width: 7.5rem; }
+}
 /* Shared v2 primitives used by server-rendered and controller-created content. */
 svg[aria-hidden="true"] { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; vertical-align: middle; }
 :where(button, a, input, select, textarea, summary, pre, [tabindex]):focus-visible { outline: var(--ph-focus-width) solid var(--ph-focus); outline-offset: var(--ph-focus-offset); }

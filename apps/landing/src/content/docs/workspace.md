@@ -8,9 +8,9 @@ legacyAnchor: "dashboard"
 
 ## 1. Load your identity
 
-1. Choose **Open workspace** in the header, or **Menu → Open workspace** on a small screen. In the workspace, choose **Connect workspace** if the connection panel is closed.
-2. Select **Choose identity file** or **Load signing key** in the header.
-3. Choose `~/.permahub/key.json`, or the encrypted identity copy you explicitly selected for CLI use. Your file picker may hide the `.permahub` folder; use its hidden-files option or enter the path directly.
+1. Choose **Connect workspace** on the overview, or open the account and workspace controls from the sidebar.
+2. To use a CLI identity, choose **Load signing key** in the header. To create a browser device identity, use **Sign in** in the account controls.
+3. Choose `~/.permahub/key.json`, or the encrypted identity file you use with the CLI. Your file picker may hide the `.permahub` folder; use its hidden-files option or enter the path directly.
 4. Enter the encrypted key passphrase, then select **Load selected key**. Leave the passphrase field empty only for a legacy plaintext key.
 
 ## 2. Choose the matching API environment

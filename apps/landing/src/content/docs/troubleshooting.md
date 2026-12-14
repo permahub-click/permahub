@@ -20,7 +20,7 @@ A bucket is a Git repository. Personal URLs use `permahub://<owner-handle>/<buck
 
 Creating a bucket creates an empty Git repository; it does not upload Git objects or create an initial commit. An empty clone is expected until a successful push has published refs. A successful empty clone alone does not prove that the requested repository metadata exists; confirm it in the signed repository query.
 
-Use the same API as the dashboard. The CLI defaults to production; the public beta uses `PERMAHUB_API_URL=https://permahub-api-beta.hackonteam.workers.dev` and `PERMAHUB_ENVIRONMENT=sandbox`. For managed private repositories, use a current CLI/helper, unlock the intended key, run `permahub login --environment sandbox`, and approve this device in the account with access. Browser login does not automatically bind a terminal key. A 404 or permission error alone does not distinguish a missing repository from restricted access.
+Use the same API origin and signing environment as the dashboard installation. The CLI defaults to `https://api.permahub.click`; for another installation, set `PERMAHUB_API_URL` to the API origin supplied by its operator and choose its matching environment. For managed private repositories, use a current CLI/helper, unlock the intended key, sign in to that environment, and approve this device in the account with access. Browser login does not automatically bind a terminal key. A 404 or permission error alone does not distinguish a missing repository from restricted access.
 
 ## The CLI requires a passphrase or cannot decrypt a key
 

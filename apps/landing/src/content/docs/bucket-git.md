@@ -8,7 +8,7 @@ legacyAnchor: "git"
 
 A **bucket is a Git repository**. Select a Bucket project, open **Bucket**, enter a bucket name, and select **Create Bucket**. Personal buckets can be created directly without a project. Each new bucket is private, with default branch `main`; it is immediately cloneable as an empty repository. Use **Git settings** to change its visibility or default branch. No nested repository needs to be created.
 
-The managed repository's default branch controls checkout. Pushing a feature branch or tag does not change it. Push a commit to the configured default branch before expecting a normal checkout.
+The managed repository's default branch controls checkout. Pushing a feature branch or tag does not change it. Push a commit to the configured default branch before expecting a normal checkout. Visibility metadata does not replace the workspace and bucket access policies; private reads and writes require an authorized CLI account/device.
 
 ## Find the correct remote
 
@@ -21,10 +21,10 @@ permahub://<workspace-handle>/<project-slug>/<bucket-name>
 
 For example, a personal bucket can use `permahub://agenticbernie/nasa-2026`. A workspace bucket can use `permahub://hackonteam/research/nasa-2026`. Handles are distinct from display names. Spaces and Unicode in bucket names are percent-encoded in the copied URL.
 
-Use the API origin and signing environment of the dashboard where you created the repository. The CLI and Git helper default to `https://api.permahub.click`. For the public beta, use:
+Use the API origin and signing environment of the dashboard where you created the repository. The CLI and Git helper default to `https://api.permahub.click`. For another installation, configure its API origin and sandbox/production environment as provided by its operator:
 
 ```bash
-export PERMAHUB_API_URL=https://permahub-api-beta.hackonteam.workers.dev
+export PERMAHUB_API_URL=https://YOUR_API_HOST
 export PERMAHUB_ENVIRONMENT=sandbox
 ```
 
@@ -63,4 +63,4 @@ git remote add permahub permahub://agenticbernie/nasa-2026
 git push -u permahub main
 ```
 
-Use your actual branch if it is not `main`, and unlock your encrypted signing key in the terminal first. A push does not run your framework's build or automatically deploy a website. If a provider or activation check fails, inspect the error and operation history before retrying; do not assume your objects or refs were published. See the [MVP testing guide](/docs/mvp-testing-vi/) for expected outcomes and the clone → commit → push → clone → pull checklist.
+Use your actual branch if it is not `main`, and unlock your encrypted signing key in the terminal first. A push does not run your framework's build or automatically deploy a website. If a provider or activation check fails, inspect the error and operation history before retrying; do not assume your objects or refs were published.

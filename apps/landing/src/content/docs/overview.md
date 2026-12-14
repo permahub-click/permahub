@@ -10,8 +10,8 @@ legacyAnchor: "start"
 
 Your first milestone is a connected workspace and a project. You can reach it without configuring storage providers or starting compute.
 
-1. **[Install the CLI](/docs/quickstart/)** — check the prerequisites, create an encrypted local identity, and back up your keys.
-2. **[Connect your workspace](/docs/workspace/)** — load your identity, connect or claim an account, and choose a project.
+1. **[Install the CLI](/docs/quickstart/)** — check prerequisites, create an encrypted local identity, and back up your keys.
+2. **[Connect your workspace](/docs/workspace/)** — sign in or load a CLI identity, connect or claim an account, and choose a project.
 3. **Choose a product below** — follow the guide for the task you want to complete.
 
 ## Explore the products
@@ -33,13 +33,13 @@ A **generation** records stored-content references. A **release** is a snapshot,
 
 Creating a record does not upload bytes. An accepted request does not prove that content is verified, a Preview is ready, or compute has stopped. Read the evidence alongside the [operation status](/docs/operations/).
 
-> **Public test beta**
+> **Provider availability**
 >
-> Start with non-sensitive test content and keep your own backups. Beta records may be reset. Storage uses renewable Irys Devnet generations; compute is an explicit Akash Sandbox Preview. Never publish secrets or rely on a metadata visibility field for private Git hosting. Removing a record does not erase content already uploaded to external storage.
+> Storage, publishing, builds, verification, routing, and compute depend on the capabilities and policies enabled for your installation. Storage references use Irys Devnet and Fullstack previews use Akash Sandbox. A dashboard form or accepted operation does not prove a provider action completed. Never publish secrets or rely on repository metadata visibility as a substitute for access control. Removing a record does not erase content already uploaded to external storage.
 
 ## Find the next step
 
 - **New to the terminology?** Read [Identity & keys](/docs/identity/) and [Usage & operations](/docs/operations/).
 - **A workflow is blocked?** Look up the error in [Troubleshooting](/docs/troubleshooting/).
 - **Building an integration?** Open the [CLI & API reference](/docs/reference/).
-- **Need the Vietnamese guide?** Read [Hướng dẫn bắt đầu](https://github.com/permahub-click/documentation/blob/main/quickstart.vi.md).
+- **Prefer Vietnamese?** Select **Tiếng Việt** in the dashboard language menu. Product guides are available in English; selected onboarding material is also available in Vietnamese.

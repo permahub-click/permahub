@@ -40,7 +40,7 @@ const docs = `${import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.cl
       <button id="navigation-open" class="button quiet mobile-menu" aria-haspopup="dialog" aria-controls="navigation-dialog"><Icon name="menu" /><span>Menu</span></button>
       <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/overview" data-route="overview" id="breadcrumb-workspace">Workspace</a><Icon name="chevron" /><span id="breadcrumb">{destinations[destination].label}</span></nav>
       <button class="jump" id="find-open" aria-haspopup="dialog"><Icon name="search" /><span>Find a resource or jump to…</span><kbd>⌘ K</kbd></button>
-      <ThemeToggle /><div class="signing-context"><span id="signing-context" class="muted">No signing key</span><button class="button mobile-menu" type="button" data-account-open aria-haspopup="dialog" aria-controls="account-dialog" aria-label="Account and workspace">Account</button><button id="identity-open" class="button quiet" aria-haspopup="dialog">Load signing key</button></div>
+      <label class="language-picker"><span class="sr-only">Language</span><select id="language-select" aria-label="Language"><option value="en">English</option><option value="vi">Tiếng Việt</option></select></label><ThemeToggle /><div class="signing-context"><span id="signing-context" class="muted">No signing key</span><button class="button mobile-menu" type="button" data-account-open aria-haspopup="dialog" aria-controls="account-dialog" aria-label="Account and workspace">Account</button><button id="identity-open" class="button quiet" aria-haspopup="dialog">Load signing key</button></div>
     </header>
     <main id="workspace" tabindex="-1"><div class="content"><slot /></div></main>
     <dialog id="navigation-dialog" class="navigation-dialog" aria-labelledby="navigation-title">
@@ -61,6 +61,7 @@ const docs = `${import.meta.env.PUBLIC_PERMAHUB_SITE_URL || 'https://permahub.cl
       <h2 id="confirmation-title">Sign legacy rollback?</h2><p id="confirmation-description"></p><p class="muted">This v1 action moves the active pointer. It does not perform new per-asset verification or guarantee historical content is retrievable.</p>
       <form method="dialog" class="actions"><button class="button quiet" value="cancel" autofocus>Cancel</button><button class="button primary" value="confirm">Sign rollback</button></form>
     </dialog>
+    <script>import '../scripts/i18n';</script>
     <script>import '../scripts/app';</script>
   </body>
 </html>

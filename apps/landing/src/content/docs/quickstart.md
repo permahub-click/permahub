@@ -31,7 +31,7 @@ command -v permahub
 command -v git-remote-permahub
 ```
 
-The installer installs dependencies and builds two executables into `~/.local/bin`: `permahub` for CLI commands and `git-remote-permahub` for Git transport. The last two commands should print their installed paths. Add the PATH setting to your shell configuration if you want it to persist in new terminals.
+The installer installs dependencies and builds two executables into `~/.local/bin`: `permahub` for CLI commands and `git-remote-permahub` for Git transport. The last two commands should print their installed paths. Add the PATH setting to your shell configuration if you want it to persist in new terminals. The repository README and CLI help are the source of truth for commands available in the version you installed.
 
 ## 3. Create encrypted local keys
 
@@ -58,4 +58,4 @@ unset PERMAHUB_KEY_PASSPHRASE
 
 Repeat the hidden prompt when a later CLI command needs to sign with an encrypted key. The dashboard asks for the passphrase separately.
 
-Next, [connect your workspace](/docs/workspace/) and follow the [MVP testing checklist](/docs/mvp-testing-vi/) to choose the matching account/API environment and try Bucket/Git safely.
+Next, [connect your workspace](/docs/workspace/) and choose a product guide. Account and product commands that sign requests must use the environment matching the API installation. For a non-production installation, use only non-sensitive test content and keep independent backups.
