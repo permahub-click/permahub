@@ -37,7 +37,7 @@
 | PH-SEC-007 | Medium/Potential | Provider security | Renewal bearer URL/timeout/body | renewal-port.ts:18-41 | Potential |
 | PH-SEC-008 | Low/Potential | Supply chain | GitHub Actions tag-pinned | workflow:14-21,35 | Potential |
 | PH-SEC-009 | Medium/Potential | Dependencies | bun audit non-zero | bun audit --json | Potential |
-| PH-DOC-001 | Medium | Docs/Product | README ArDrive/Turbo/permanent stale | README.md:3; design.md:11,21,48 | Confirmed stale |
+| PH-DOC-001 | Medium | Docs/Product | README ArDrive/Turbo/permanent stale | README at the audited revision | Confirmed stale |
 | PH-DOC-002 | Medium | Docs | Status/audit snapshots cũ | inventory:3; status:1; independent audit:3 | Confirmed stale |
 | PH-DOC-003 | High | Policy/Docs | Docs nói quota chưa approved, migration seed limits | 0009_entitlement_versions.sql:42-56; quota.ts:12-38 | Confirmed discrepancy |
 

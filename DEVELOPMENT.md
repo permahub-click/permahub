@@ -109,7 +109,7 @@ git clone permahub://ed25519:<canonical-owner-public-key>/<repository>
 
 Existing v1 keyfiles remain readable without being rewritten. `permahub key encrypt [source.json] [encrypted-copy.json]` creates an encrypted copy, preserving its source and refusing any overwrite. Select that copy using `PERMAHUB_KEY_FILE`. The Rust Git helper delegates local signing to `permahub git-sign`, so it never receives the API seed. `PERMAHUB_CLI_BIN` may select the installed CLI executable; it is invoked with fixed arguments, without a shell.
 
-The incident in [KEY-DIRECTORY-INCIDENT.md](KEY-DIRECTORY-INCIDENT.md) is unresolved. Do not assume a newly generated identity restores authority from deleted keys.
+Run identity and key lifecycle checks only with isolated temporary homes, as enforced by the test runner above. A newly generated key is a different identity and cannot restore authority associated with an older key.
 
 ## External integration gates
 

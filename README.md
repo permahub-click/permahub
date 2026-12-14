@@ -1,21 +1,76 @@
 # Permahub
 
-Permahub manages Git repositories, static sites, Fullstack services and AppForge manifests through a Cloudflare Worker, CLI and dashboard. The control plane and Git workflows have been tested locally. Production publication and compute remain blocked pending configuration and provider verification.
+**Build, version and publish web projects from one developer workspace.** Permahub brings Git repositories, static sites, container previews and application release metadata together behind a signed control plane, a web dashboard and a CLI.
 
-New storage flows target renewable Irys Devnet generations. Historical Turbo and Arweave objects retain a compatibility read path. No new Turbo fallback is enabled. A private repository restricts API access but cannot make previously published bytes confidential.
+[Tiếng Việt](README.vi.md) · [User documentation](apps/landing/src/content/docs/overview.md) · [Vietnamese quick start](apps/landing/src/content/docs/getting-started-vi.md)
 
-[Current capabilities and quotas](CAPABILITIES.md) · [Local verification](DEVELOPMENT.md) · [Deployment checks](audit/engineering/provider-readiness.md)
+## Products
 
-**User documentation:** [Quickstart](https://github.com/permahub-click/documentation/blob/main/quickstart.md) · [Identity and key safety](https://github.com/permahub-click/documentation/blob/main/identity.md) · [Git repositories](https://github.com/permahub-click/documentation/blob/main/git.md) · [Deployments](https://github.com/permahub-click/documentation/blob/main/deployments.md) · [FlashNS](https://github.com/permahub-click/documentation/blob/main/flashns.md) · [Dashboard](https://github.com/permahub-click/documentation/blob/main/dashboard.md) · [CLI reference](https://github.com/permahub-click/documentation/blob/main/reference.md)
+- **Bucket** — private Git repositories with workspace access controls. Clone and push using the Permahub CLI and Git remote helper.
+- **Static Sites** — register content generations, verify them, create immutable releases and activate or roll back a channel. Local-folder publishing is not currently available; provider capabilities are installation-dependent.
+- **Fullstack** — record digest-pinned OCI releases and explicitly request an Akash Sandbox Preview when policy and provider capabilities allow it. Preview is for testing, not production.
+- **AppForge** — version application metadata, manifests and artifact references into immutable releases. A reference does not prove that its bytes exist; independent binary upload is not available.
 
-## Domain security configuration
+## How it works
 
-FlashNS accepts bare labels under `permahub.click` and only the custom namespaces `.bernie`, `.hackon`, `.web3`, and `.permahub`. `normalizeDomain` validates syntax only; authorization is separate. Other suffixes, including public DNS names, are rejected even if currently nonexistent. There is no DNS TXT ownership challenge or public-domain registration support.
+The Cloudflare Worker API validates signed Ed25519 requests and applies account, workspace, project and product policies. D1 stores control-plane records; Durable Objects coordinate Git operations; KV supports read projections. The Astro dashboard and Bun CLI use the same API contracts. A Rust Git remote helper provides Git transport.
 
-Custom namespaces require a fresh independent HTTPS DNS query to `1.1.1.1` for the TLD NS record on registration and routing (including cloud aliases). Only a DNSSEC-authenticated NXDOMAIN with a root SOA is accepted. Delegated TLDs, errors, timeouts, and malformed responses fail closed. Allow outbound HTTPS to this resolver when operating the service. This uses live root delegation data rather than a static public-suffix denylist; the custom suffix list expresses product scope. Adding a namespace requires a reviewed code change. Public queries without eligible records continue upstream. The local resolver requires an allowed namespace and an authoritative marker from the trusted Permahub API before redirecting to loopback; a marker is not ownership verification.
+New storage references target Irys Devnet. Fullstack preview execution targets Akash Sandbox. Publishing, verification, builds, backups, routing and compute require the relevant trusted services and policies to be configured for the installation. An accepted request is not proof that an external action completed. Removing metadata does not remove bytes already sent to a storage provider.
 
-Before deployment, set Worker `vars.PERMAHUB_SYSTEM_OWNER` to the authorized **public** identity (`ed25519:` plus 64 lowercase hexadecimal characters). No default owner exists. Only that identity may create/update `permahub.click` and `www.permahub.click`. `api.permahub.click` and `dashboard.permahub.click` reject all registration/deploy writes, including updates to existing records.
+## Try the public beta
 
-Operators must inspect the existing apex/www owners through their authorized administration process before deployment. If both records belong to the intended identity, configure that exact identity; no pre-provisioning is required. If either differs, stop and arrange a separately reviewed, backed-up administrative ownership migration: this patch deliberately refuses to overwrite it, even for the configured owner. It performs no ownership migration or provisioning. Legacy public-domain records and apex/www records without the configured owner are ignored by routing; existing dashboard hosting remains readable. Audit old records and coordinate any cleanup separately. DNS caches may retain pre-deployment answers until their TTL expires.
+- [Dashboard](https://permahub-dashboard-beta.hackonteam.workers.dev/overview/)
+- [Documentation](https://permahub-beta.hackonteam.workers.dev/docs/)
+- [API](https://permahub-api-beta.hackonteam.workers.dev/)
 
-Before uploading, read the [permanence and privacy warnings](https://github.com/permahub-click/documentation#before-you-upload). Do not publish secrets or private content.
+The beta is a sandbox. Use non-sensitive test data, keep independent backups, and do not treat it as a production availability or retention guarantee.
+
+## Get started locally
+
+Requirements: Bun 1.4.2, Node.js 24, Git, and Rust/Cargo for the CLI and Git helper.
+
+```sh
+git clone https://github.com/permahub-click/permahub.git
+cd permahub
+bun install --frozen-lockfile
+```
+
+Run the local API with its fixture bindings in one terminal:
+
+```sh
+./packages/worker/node_modules/.bin/wrangler dev --config packages/worker/wrangler.local.jsonc --ip 127.0.0.1 --port 8787
+```
+
+Run the dashboard against that API in another terminal:
+
+```sh
+PUBLIC_PERMAHUB_API_URL=http://127.0.0.1:8787 PUBLIC_PERMAHUB_ENV=local bun run dev
+```
+
+The dashboard starts at `http://127.0.0.1:4321`. Run the documentation site with `bun run dev:landing` at `http://127.0.0.1:4322`.
+
+Useful checks and builds:
+
+```sh
+bun run typecheck
+bun run build
+bun run build:landing
+```
+
+For CLI installation, encrypted key setup and product workflows, start with the [quickstart](apps/landing/src/content/docs/quickstart.md). See [current capabilities and limits](CAPABILITIES.md) for policy notes, and [DEVELOPMENT.md](DEVELOPMENT.md) for contributor setup and verification commands.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `apps/web` | Astro dashboard and browser-side workspace UI |
+| `apps/landing` | Landing site and user documentation at `/docs` |
+| `packages/worker` | Cloudflare Worker API and D1 migrations |
+| `packages/cli` | Permahub command-line client |
+| `packages/git-helper` | Rust Git remote helper |
+| `packages/shared` | Shared API contracts and signing utilities |
+| `packages/providers`, `packages/builds`, `packages/akash-adapter` | Storage, build and Akash integration boundaries |
+
+## License
+
+Permahub is licensed under [AGPL-3.0-only](LICENSE).
