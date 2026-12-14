@@ -322,3 +322,37 @@ test('appearance control is available on desktop and mobile and survives route c
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
 });
+
+test('dashboard stays responsive when live text changes and the language switches', async ({ page }) => {
+  await fixture(page);
+  await page.goto('/overview/');
+  const language = page.locator('#language-select');
+  const live = page.locator('#i18n-regression-fixture');
+  await language.selectOption('vi');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'vi');
+
+  await page.evaluate(() => {
+    const live = document.createElement('div');
+    live.id = 'i18n-regression-fixture';
+    const nested = document.createElement('span');
+    nested.textContent = 'Settings';
+    const code = document.createElement('code');
+    code.textContent = 'Close';
+    live.append('Close', nested, code);
+    document.body.append(live);
+  });
+  await expect(live).toHaveText('ĐóngCài đặtClose');
+
+  await live.evaluate((element) => {
+    const text = element.firstChild as Text;
+    text.data = 'Activity';
+    text.data = 'Activity';
+    const code = element.querySelector('code')?.firstChild as Text;
+    code.data = 'Settings';
+  });
+  await expect(live).toHaveText('Hoạt độngCài đặtSettings');
+
+  await language.selectOption('en');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(live).toHaveText('ActivitySettingsSettings');
+});

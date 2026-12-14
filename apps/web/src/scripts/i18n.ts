@@ -28,21 +28,32 @@ const inverse = Object.fromEntries(Object.entries(translations).map(([en, vi]) =
 let language = 'en';
 function localized(value: string): string {
   const trim = value.trim();
-  const next = language === 'vi' ? translations[trim] : inverse[trim];
-  return next ? value.replace(trim, next) : value;
+  const dictionary = language === 'vi' ? translations : inverse;
+  const next = Object.hasOwn(dictionary, trim) ? dictionary[trim] : undefined;
+  return next === undefined ? value : value.replace(trim, next);
+}
+function translateText(node: Text): void {
+  if (node.parentElement?.closest('script,style,textarea,code,pre')) return;
+  const next = localized(node.data);
+  // Even assigning the same value queues another characterData notification.
+  if (next !== node.data) node.data = next;
 }
 function translate(root: Node = document): void {
+  if (root instanceof Text) {
+    translateText(root);
+    return;
+  }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-  for (const node of nodes) {
-    if (!node.parentElement?.closest('script,style,textarea,code,pre')) node.data = localized(node.data);
-  }
+  for (const node of nodes) translateText(node);
   if (root instanceof Element) {
     for (const el of [root, ...root.querySelectorAll<HTMLElement>('[aria-label],[title],[placeholder]')]) {
       for (const attr of ['aria-label', 'title', 'placeholder']) {
         const value = el.getAttribute(attr);
-        if (value) el.setAttribute(attr, localized(value));
+        if (value === null) continue;
+        const next = localized(value);
+        if (next !== value) el.setAttribute(attr, next);
       }
     }
   }
@@ -61,7 +72,10 @@ document.documentElement.lang = language;
 translate();
 new MutationObserver(records => {
   for (const record of records) {
-    if (record.type === 'characterData') record.target.textContent = localized(record.target.textContent || '');
-    else for (const node of record.addedNodes) translate(node);
+    if (record.type === 'characterData') {
+      if (record.target instanceof Text) translateText(record.target);
+    } else {
+      for (const node of record.addedNodes) translate(node);
+    }
   }
 }).observe(document.body, { subtree: true, childList: true, characterData: true });
