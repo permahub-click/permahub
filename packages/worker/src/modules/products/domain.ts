@@ -217,7 +217,9 @@ export async function createProduct(ctx: ControlContext, kind: Kind) {
       resourceId: id,
       resourceVersion: 1,
       guards: [
-        ...(kind === 'bucket' ? [repositoryCountQuota(ctx, p.project_id)] : [productCountQuota(ctx, p.project_id, kind)]),
+        ...(kind === 'bucket'
+          ? [repositoryCountQuota(ctx, p.project_id)]
+          : [productCountQuota(ctx, p.project_id, kind)]),
         guard(
           'project-owner',
           "EXISTS(SELECT 1 FROM projects WHERE id=? AND account_id=? AND kind=? AND status='active')",
@@ -253,7 +255,10 @@ export async function configureBucketGit(ctx: ControlContext, id: string) {
     guards: [ownerGuard(ctx, id, 'bucket'), versionGuard(ctx, id, p.expected_version)],
     statements: [
       ...cas(ctx, id, p.expected_version, commandId),
-      ctx.db.prepare('UPDATE bucket_git SET visibility=?,default_branch=?,version=version+1 WHERE bucket_id=? AND account_id=?')
+      ctx.db
+        .prepare(
+          'UPDATE bucket_git SET visibility=?,default_branch=?,version=version+1 WHERE bucket_id=? AND account_id=?',
+        )
         .bind(p.visibility, p.default_branch, id, resourceAccount(ctx)),
       changedOne(ctx, commandId, 'bucket-git-config'),
     ],

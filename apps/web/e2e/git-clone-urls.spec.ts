@@ -253,7 +253,9 @@ test('[bucket fixture] each bucket renders its own clone URL, legacy fallback or
     if (path === '/api/v2/bucket/git/query')
       return route.fulfill({
         json: {
-          items: [repos[payload.resource_id === 'bucket_legacy' ? 1 : payload.resource_id === 'bucket_unavailable' ? 2 : 0]],
+          items: [
+            repos[payload.resource_id === 'bucket_legacy' ? 1 : payload.resource_id === 'bucket_unavailable' ? 2 : 0],
+          ],
           next_cursor: null,
           observed_at: now,
         },
@@ -266,7 +268,11 @@ test('[bucket fixture] each bucket renders its own clone URL, legacy fallback or
             : path === '/api/v2/projects/query'
               ? [project]
               : path === '/api/v2/bucket/query'
-                ? [bucket, { ...bucket, id: 'bucket_legacy', name: 'Legacy bucket' }, { ...bucket, id: 'bucket_unavailable', name: 'Unavailable bucket' }]
+                ? [
+                    bucket,
+                    { ...bucket, id: 'bucket_legacy', name: 'Legacy bucket' },
+                    { ...bucket, id: 'bucket_unavailable', name: 'Unavailable bucket' },
+                  ]
                 : [],
         next_cursor: null,
         observed_at: now,

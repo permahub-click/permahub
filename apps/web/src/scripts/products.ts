@@ -414,7 +414,13 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
       );
       const git = pages.get('bucket/git')?.[0];
       if (git) {
-        target.append(cloneUrlBlock(git), detailRows([['Visibility', String(git.visibility)], ['Default branch', String(git.default_branch)]]));
+        target.append(
+          cloneUrlBlock(git),
+          detailRows([
+            ['Visibility', String(git.visibility)],
+            ['Default branch', String(git.default_branch)],
+          ]),
+        );
         const form = find<HTMLFormElement>('[data-product-command=git-configure]');
         form.querySelector<HTMLSelectElement>('[name=visibility]')!.value = String(git.visibility);
         form.querySelector<HTMLInputElement>('[name=default_branch]')!.value = String(git.default_branch);

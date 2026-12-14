@@ -612,7 +612,6 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-
 let createKind: Kind | null = null,
   createPending = false;
 let createIntent: { key: string; projectId?: string; projectPayload?: Row; resourcePayload?: Row } | null = null;

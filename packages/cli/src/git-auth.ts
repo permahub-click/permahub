@@ -193,7 +193,8 @@ export async function gitAuthRequest(input: Record<string, unknown>, options: Gi
       !record(resolved) ||
       typeof resolved.legacy_owner !== 'string' ||
       !OWNER_RE.test(resolved.legacy_owner) ||
-      typeof resolved.repo !== 'string' || !NAME_RE.test(resolved.repo) ||
+      typeof resolved.repo !== 'string' ||
+      !NAME_RE.test(resolved.repo) ||
       typeof resolved.authenticated !== 'boolean' ||
       typeof resolved.clone_url !== 'string' ||
       cloneAlias(resolved.clone_url).url.split('/').slice(3).join('/') !== alias.url.split('/').slice(3).join('/') ||

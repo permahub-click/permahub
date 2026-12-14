@@ -23,7 +23,14 @@ test('input mismatch, quota, price and funding failures have no upload effect', 
   for (const kind of ['hash', 'size', 'price', 'balance'] as const) {
     const f = nativeFixture(data);
     if (kind === 'size') f.policy.max_bytes = 1;
-    if (kind === 'price') { f.policy.max_price_atomic = '1'; f.sdk.createTransaction = (() => { const tx = nativeFixture(data).sdk.createTransaction(Buffer.from(data), {tags:[]}); tx.getPrice = async () => ({toFixed: () => '2'}); return tx; }); }
+    if (kind === 'price') {
+      f.policy.max_price_atomic = '1';
+      f.sdk.createTransaction = () => {
+        const tx = nativeFixture(data).sdk.createTransaction(Buffer.from(data), { tags: [] });
+        tx.getPrice = async () => ({ toFixed: () => '2' });
+        return tx;
+      };
+    }
     if (kind === 'balance') f.sdk.getBalance = async () => ({ toFixed: () => '0' });
     await expect(
       new NativeIrysStorage(f.sdk, f.policy, f.journal, f.fetcher).publish(
@@ -167,32 +174,69 @@ test('PH-20 repeated verified chunk returns journal evidence without another SDK
   }
 });
 
-
 test('zero-spend small uploads never query price or balance and reject oversized signed envelopes', async () => {
   const { admitNativeTransaction } = await import('../src/storage');
   const f = nativeFixture(Uint8Array.of(1));
   f.policy.max_price_atomic = '0';
-  const tx = f.sdk.createTransaction(Buffer.from([1]), {tags:[]});
+  const tx = f.sdk.createTransaction(Buffer.from([1]), { tags: [] });
   await tx.sign();
-  tx.getPrice = async () => { throw new Error('Price must not be queried'); };
-  f.sdk.getBalance = async () => { throw new Error('Balance must not be queried'); };
+  tx.getPrice = async () => {
+    throw new Error('Price must not be queried');
+  };
+  f.sdk.getBalance = async () => {
+    throw new Error('Balance must not be queried');
+  };
   tx.getRaw = () => new Uint8Array(100_000);
   await admitNativeTransaction(f.sdk, f.policy, tx);
   tx.getRaw = () => new Uint8Array(100_001);
-  await expect(admitNativeTransaction(f.sdk, f.policy, tx)).rejects.toMatchObject({code:'POLICY_REJECTED'});
+  await expect(admitNativeTransaction(f.sdk, f.policy, tx)).rejects.toMatchObject({ code: 'POLICY_REJECTED' });
 });
 
 test('Free plan rejects a paid operator configuration before reading a signer or contacting the SDK', async () => {
   const { publishFromEnvironment } = await import('../src/uploader');
-  const f=nativeFixture(Uint8Array.of(1));
-  await expect(publishFromEnvironment({}, {requireFree:true,configuration:{policy:f.policy,rpc_url:'https://rpc.invalid',upload_key_file:'/nonexistent/key.json',journal_directory:'/nonexistent/journal'}})).rejects.toMatchObject({code:'POLICY_REJECTED'});
+  const f = nativeFixture(Uint8Array.of(1));
+  await expect(
+    publishFromEnvironment(
+      {},
+      {
+        requireFree: true,
+        configuration: {
+          policy: f.policy,
+          rpc_url: 'https://rpc.invalid',
+          upload_key_file: '/nonexistent/key.json',
+          journal_directory: '/nonexistent/journal',
+        },
+      },
+    ),
+  ).rejects.toMatchObject({ code: 'POLICY_REJECTED' });
 });
 
 test('lost upload acknowledgement reconciles the same receipt with no second upload', async () => {
-  const data=Uint8Array.of(2), f=nativeFixture(data);
-  const create=f.sdk.createTransaction.bind(f.sdk);let uploads=0, lookups=0;
-  f.sdk.createTransaction=(bytes,options)=>{const tx=create(bytes,options);tx.upload=async()=>{uploads++;throw new Error('Lost acknowledgement');};return tx;};
-  f.sdk.getReceipt=async id=>{lookups++;expect(id).toBe(f.proof.id);return f.proof;};
-  const result=await new NativeIrysStorage(f.sdk,f.policy,f.journal,f.fetcher).publish('lost-ack-reconciled',data,await sha256(data),{});
-  expect(result.verification).toBe('receipt_signature_and_readback');expect(uploads).toBe(1);expect(lookups).toBe(1);
+  const data = Uint8Array.of(2),
+    f = nativeFixture(data);
+  const create = f.sdk.createTransaction.bind(f.sdk);
+  let uploads = 0,
+    lookups = 0;
+  f.sdk.createTransaction = (bytes, options) => {
+    const tx = create(bytes, options);
+    tx.upload = async () => {
+      uploads++;
+      throw new Error('Lost acknowledgement');
+    };
+    return tx;
+  };
+  f.sdk.getReceipt = async (id) => {
+    lookups++;
+    expect(id).toBe(f.proof.id);
+    return f.proof;
+  };
+  const result = await new NativeIrysStorage(f.sdk, f.policy, f.journal, f.fetcher).publish(
+    'lost-ack-reconciled',
+    data,
+    await sha256(data),
+    {},
+  );
+  expect(result.verification).toBe('receipt_signature_and_readback');
+  expect(uploads).toBe(1);
+  expect(lookups).toBe(1);
 });

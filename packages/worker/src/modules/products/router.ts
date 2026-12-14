@@ -26,9 +26,15 @@ const queries: QuerySpec[] = [
     { path: '/appforge/apps/query', action: 'appforge.apps.query', kind: 'forge_app' },
   ].map((s) => ({
     ...s,
-    from: s.kind === 'bucket' ? 'product_resources t JOIN projects p ON p.id=t.project_id JOIN bucket_access ba ON ba.bucket_id=t.id LEFT JOIN bucket_git bg ON bg.bucket_id=t.id' : 'product_resources t',
+    from:
+      s.kind === 'bucket'
+        ? 'product_resources t JOIN projects p ON p.id=t.project_id JOIN bucket_access ba ON ba.bucket_id=t.id LEFT JOIN bucket_git bg ON bg.bucket_id=t.id'
+        : 'product_resources t',
     columns:
-      't.*,a.generation_id AS active_generation_id,a.version AS active_generation_version,a.activation_evidence_ref' + (s.kind === 'bucket' ? `,bg.name AS git_name,bg.visibility,bg.default_branch,(SELECT owner FROM legacy_owners WHERE account_id=t.account_id) AS legacy_owner,${repositoryAliasColumns.replaceAll('r.name', 't.name')}` : ''),
+      't.*,a.generation_id AS active_generation_id,a.version AS active_generation_version,a.activation_evidence_ref' +
+      (s.kind === 'bucket'
+        ? `,bg.name AS git_name,bg.visibility,bg.default_branch,(SELECT owner FROM legacy_owners WHERE account_id=t.account_id) AS legacy_owner,${repositoryAliasColumns.replaceAll('r.name', 't.name')}`
+        : ''),
     id: 't.id',
     parent: 't.id',
     project: 't.project_id',

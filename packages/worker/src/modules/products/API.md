@@ -14,7 +14,7 @@ All creations below return the shared CommandResult (`resource_id`, `resource_ve
 | `/sites`                                | `sites.create`                | `project_id,name`                                                | owning sites-kind project                             |
 | `/services`                             | `services.create`             | `project_id,name`                                                | owning fullstack-kind project                         |
 | `/appforge/apps`                        | `appforge.apps.create`        | `project_id,name`                                                | owning appforge-kind project                          |
-| `/bucket/:id/git/configure`                     | `bucket.git.configure`         | `visibility:private\|public,default_branch`                 | Bucket resource                                       |
+| `/bucket/:id/git/configure`             | `bucket.git.configure`        | `visibility:private\|public,default_branch`                      | Bucket resource                                       |
 | `/bucket/:id/generations`               | `bucket.generations.create`   | `network:irys-devnet,predecessor_id?,contents`                   | Bucket resource                                       |
 | `/sites/:id/generations`                | `sites.generations.create`    | same                                                             | Site resource                                         |
 | `/appforge/apps/:id/generations`        | `appforge.generations.create` | same; scope is metadata/manifests/references                     | App resource                                          |
@@ -59,7 +59,7 @@ Signed queries all accept `{project_id?,resource_id?,cursor?,limit?}`. `resource
 | Path suffix                     | Action                         |
 | ------------------------------- | ------------------------------ |
 | `/bucket/query`                 | `bucket.query`                 |
-| `/bucket/git/query`           | `bucket.git.query`           |
+| `/bucket/git/query`             | `bucket.git.query`             |
 | `/generations/query`            | `generations.query`            |
 | `/evidence/query`               | `evidence.query`               |
 | `/sites/query`                  | `sites.query`                  |

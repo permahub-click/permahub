@@ -227,9 +227,14 @@ export class NativeIrysStorage {
     if (completed) return completed;
     try {
       let uploaded: unknown;
-      try { uploaded = await transaction.upload({getReceiptSignature:true}); }
-      catch (error) {
-        if (process.env.PERMAHUB_DEBUG_UPLOAD === '1') console.error('Upload response diagnostic:', error instanceof Error ? error.message.slice(0,240) : 'unknown');
+      try {
+        uploaded = await transaction.upload({ getReceiptSignature: true });
+      } catch (error) {
+        if (process.env.PERMAHUB_DEBUG_UPLOAD === '1')
+          console.error(
+            'Upload response diagnostic:',
+            error instanceof Error ? error.message.slice(0, 240) : 'unknown',
+          );
         // A lost acknowledgement is reconciled by receipt lookup only. Never
         // submit another upload or create a replacement signed transaction.
         if (!this.sdk.getReceipt) throw error;
@@ -258,7 +263,11 @@ export class NativeIrysStorage {
       await this.journal.complete(operation, result);
       return result;
     } catch (error) {
-      if (process.env.PERMAHUB_DEBUG_UPLOAD === '1') console.error('Upload verification diagnostic:', error instanceof Error ? error.message.slice(0,240) : 'unknown');
+      if (process.env.PERMAHUB_DEBUG_UPLOAD === '1')
+        console.error(
+          'Upload verification diagnostic:',
+          error instanceof Error ? error.message.slice(0, 240) : 'unknown',
+        );
       throw new ProviderError(
         error instanceof ProviderError ? error.code : 'PROVIDER_UNAVAILABLE',
         'Native upload requires reconciliation; do not repeat the write',
@@ -282,9 +291,14 @@ export async function readStorage(
   integer(maximum);
   const base = https(locator.backend === 'irys' ? gateways.native : gateways.legacy);
   const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
-  const response = locator.backend === 'irys'
-    ? await fetchNativeGateway(base.origin, locator.tx_id, fetcher, deadline)
-    : await fetcher(`${base.href.replace(/\/$/, '')}/${locator.tx_id}`, {redirect:'error', signal:deadline, headers:{'Accept-Encoding':'identity'}});
+  const response =
+    locator.backend === 'irys'
+      ? await fetchNativeGateway(base.origin, locator.tx_id, fetcher, deadline)
+      : await fetcher(`${base.href.replace(/\/$/, '')}/${locator.tx_id}`, {
+          redirect: 'error',
+          signal: deadline,
+          headers: { 'Accept-Encoding': 'identity' },
+        });
   if (!response.ok) {
     await response.body?.cancel();
     throw new ProviderError('PROVIDER_UNAVAILABLE', `Storage read unavailable (${response.status})`);

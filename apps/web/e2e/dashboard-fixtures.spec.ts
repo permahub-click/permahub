@@ -309,16 +309,16 @@ test('CLI import is memory-only and clears on reload', async ({ page }) => {
 });
 
 test('appearance control is available on desktop and mobile and survives route changes', async ({ page }) => {
- await fixture(page);
- await page.goto('/overview');
- for (const width of [1440, 320]) {
-  await page.setViewportSize({ width, height: 900 });
-  const toggle = page.getByRole('button', { name: 'Toggle light and dark theme' });
-  await expect(toggle).toBeVisible();
-  await toggle.click();
-  const theme = await page.locator('html').getAttribute('data-theme');
-  await page.goto('/buckets');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', theme!);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
- }
+  await fixture(page);
+  await page.goto('/overview');
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const toggle = page.getByRole('button', { name: 'Toggle light and dark theme' });
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    const theme = await page.locator('html').getAttribute('data-theme');
+    await page.goto('/buckets');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme!);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
 });
