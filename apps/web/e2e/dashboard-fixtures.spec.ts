@@ -521,3 +521,191 @@ test('Bucket opens a nested Git file, restores its folder and switches refs', as
   await expect(page.locator('#file-content code')).toHaveText('const x = 1;');
   await expect(page.locator('#git-folders button')).toHaveCount(0);
 });
+
+test('deploy from a signed Bucket commit to a verified Static Site channel', async ({ page }) => {
+  await fixture(page);
+  const sha = 'a'.repeat(40);
+  const asset = { path: 'index.html', locator: 'B'.repeat(43), sha256: 'c'.repeat(64), size: 18 };
+  const commands: string[] = [];
+  let generation = '',
+    release = '',
+    channel = '',
+    version = 1,
+    verified = false;
+  await page.route('**/api/v2/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const req = route.request().postDataJSON();
+    const payload = req.payload;
+    const reply = (items: unknown[]) => route.fulfill({ json: { items, next_cursor: null, observed_at: 1 } });
+    const command = (id: string, resourceVersion: number) =>
+      route.fulfill({
+        status: 201,
+        json: {
+          status: 'succeeded',
+          resource_id: id,
+          resource_version: resourceVersion,
+          operation_id: 'op-' + commands.length,
+          status_url: '/api/v2/operations/query',
+        },
+      });
+    if (path === '/api/v2/bucket/query' && payload.project_id === 'a-bucket')
+      return reply([
+        {
+          id: 'item-a-bucket',
+          project_id: 'a-bucket',
+          name: 'nasa-2026',
+          git_name: 'nasa-2026',
+          clone_url: 'permahub://bernie-workspace/hackonteam/nasa-2026',
+          version: 1,
+        },
+      ]);
+    if (path === '/api/v2/bucket/item-a-bucket/git/read') {
+      expect(req.action).toBe('bucket.git.read');
+      if (payload.kind === 'refs')
+        return route.fulfill({ json: { head: 'refs/heads/main', refs: { 'refs/heads/main': sha } } });
+      expect(payload).toMatchObject({ kind: 'static-assets', sha, ref: 'refs/heads/main', directory: 'dist' });
+      return route.fulfill({ json: { commit: sha, directory: 'dist', contents: [asset] } });
+    }
+    if (path === '/api/v2/sites/query' && payload.project_id === 'a-sites')
+      return reply([{ id: 'item-a-sites', project_id: 'a-sites', name: 'Test site', version }]);
+    if (path === '/api/v2/generations/query')
+      return reply(
+        generation
+          ? [
+              {
+                id: generation,
+                version: verified ? 2 : 1,
+                state: verified ? 'verified' : 'preparing',
+                contents: [asset],
+              },
+            ]
+          : [],
+      );
+    if (path === '/api/v2/sites/releases/query')
+      return reply(release ? [{ id: release, label: 'release-test', generation_id: generation }] : []);
+    if (path === '/api/v2/sites/channels/query')
+      return reply(channel ? [{ branch: 'main', version: 1, active_release_id: channel }] : []);
+    if (path === '/api/v2/sites/item-a-sites/generations') {
+      expect(payload).toMatchObject({ network: 'irys-devnet', contents: [asset], expected_version: 1 });
+      commands.push('generation');
+      version++;
+      generation = 'generated';
+      return command(generation, 1);
+    }
+    if (path === '/api/v2/generations/generated/verify') {
+      expect(payload.expected_version).toBe(1);
+      verified = true;
+      commands.push('verify');
+      return command(generation, 2);
+    }
+    if (path === '/api/v2/sites/item-a-sites/releases') {
+      expect(verified).toBe(true);
+      expect(payload).toMatchObject({ generation_id: generation, expected_version: 2 });
+      commands.push('release');
+      release = 'released';
+      version++;
+      return command(release, 1);
+    }
+    if (path === '/api/v2/sites/item-a-sites/activate') {
+      expect(payload).toMatchObject({ release_id: release, branch: 'main', expected_version: 0 });
+      commands.push('activate');
+      channel = release;
+      return command('item-a-sites', 1);
+    }
+    return route.fallback();
+  });
+  await index(page).getByRole('link', { name: 'Resource a-sites', exact: true }).click();
+  const panel = page.locator('[data-bucket-deploy=sites]');
+  await panel.locator('[data-bucket-source]').selectOption('item-a-bucket');
+  await expect(panel.locator('[data-bucket-branch]')).toHaveValue('main');
+  await expect(panel.locator('[data-bucket-source-status]')).toContainText(sha);
+  await panel.getByRole('button', { name: 'Import compiled files from Bucket' }).click();
+  await expect(panel.locator('[name=assets]')).toHaveValue(/index\.html/);
+  expect(commands).toEqual([]);
+  await panel.locator('[name=label]').fill('release-test');
+  await panel.locator('[name=confirm_public]').check();
+  await panel.getByRole('button', { name: 'Verify, publish and activate Site release' }).click();
+  await expect(panel.locator('[data-bucket-static-result]')).toContainText('Release released is active on main');
+  expect(commands).toEqual(['generation', 'verify', 'release', 'activate']);
+});
+test('Fullstack Bucket handoff keeps the release ID when Sandbox rejects admission', async ({ page }) => {
+  await fixture(page);
+  const sha = 'd'.repeat(40);
+  const calls: string[] = [];
+  let image = '',
+    spec: unknown = {},
+    saved = false;
+  await page.route('**/api/v2/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const payload = route.request().postDataJSON().payload;
+    const reply = (items: unknown[]) => route.fulfill({ json: { items, next_cursor: null, observed_at: 1 } });
+    if (path === '/api/v2/bucket/query' && payload.project_id === 'a-bucket')
+      return reply([
+        {
+          id: 'item-a-bucket',
+          project_id: 'a-bucket',
+          name: 'nasa-2026',
+          git_name: 'nasa-2026',
+          clone_url: 'permahub://bernie-workspace/hackonteam/nasa-2026',
+          version: 1,
+        },
+      ]);
+    if (path === '/api/v2/bucket/item-a-bucket/git/read')
+      return route.fulfill({ json: { head: 'refs/heads/main', refs: { 'refs/heads/main': sha } } });
+    if (path === '/api/v2/services/query' && payload.project_id === 'a-fullstack')
+      return reply([
+        { id: 'item-a-fullstack', project_id: 'a-fullstack', name: 'Test service', version: saved ? 2 : 1 },
+      ]);
+    if (path === '/api/v2/services/releases/query')
+      return reply(
+        saved ? [{ id: 'release-fixture', service_id: 'item-a-fullstack', label: 'fullstack-test', image, spec }] : [],
+      );
+    if (path === '/api/v2/services/item-a-fullstack/releases') {
+      calls.push('release');
+      saved = true;
+      image = payload.image;
+      spec = payload.spec;
+      return route.fulfill({
+        status: 201,
+        json: {
+          status: 'succeeded',
+          resource_id: 'release-fixture',
+          resource_version: 1,
+          operation_id: 'op-release',
+          status_url: '/api/v2/operations/query',
+        },
+      });
+    }
+    if (path === '/api/v2/services/item-a-fullstack/preview') {
+      calls.push('preview');
+      expect(payload).toMatchObject({ release_id: 'release-fixture', network: 'akash-sandbox', expected_version: 2 });
+      return route.fulfill({
+        status: 503,
+        json: {
+          error: {
+            code: 'POLICY_UNCONFIGURED',
+            message: 'Preview policy is not configured',
+            request_id: 'test-policy',
+            retryable: false,
+          },
+        },
+      });
+    }
+    return route.fallback();
+  });
+  await index(page).getByRole('link', { name: 'Resource a-fullstack', exact: true }).click();
+  const panel = page.locator('[data-bucket-deploy=fullstack]');
+  await panel.locator('[data-bucket-source]').selectOption('item-a-bucket');
+  await expect(panel.locator('[data-bucket-branch]')).toHaveValue('main');
+  await panel.locator('[name=label]').fill('fullstack-test');
+  await panel.locator('[name=image]').fill('registry.example/team/app@sha256:' + 'a'.repeat(64));
+  await panel.locator('[name=port]').fill('3000');
+  await panel.locator('[name=request_preview]').check();
+  await panel.locator('[name=expires_at]').fill(new Date(Date.now() + 3_600_000).toISOString().slice(0, 16));
+  const submit = panel.getByRole('button', { name: 'Register release / request Preview' });
+  await submit.click();
+  await expect(panel.locator('[data-bucket-fullstack-result]')).toContainText(/release-fixture.*POLICY_UNCONFIGURED/s);
+  await submit.click();
+  await expect(panel.locator('[data-bucket-fullstack-result]')).toContainText(/release-fixture.*POLICY_UNCONFIGURED/s);
+  expect(calls).toEqual(['release', 'preview', 'preview']);
+});

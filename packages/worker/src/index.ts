@@ -22,6 +22,7 @@ import { ControlError } from './modules/control-plane/commands';
 import { resolvePublicGitAlias } from './modules/control-plane/handles';
 import { backlog, observePage, reportScheduled } from './modules/control-plane/scheduler';
 import { resolveActiveGeneration, resolveSiteByHost } from './modules/products/serving';
+import { readPublishedSiteAsset } from './modules/products/site-assets';
 import { consumeEgress } from './modules/products/quota';
 import { buildsRouter } from './modules/builds';
 import { cleanupOrphanResources, dispatchOutboxEvents, dispatchPendingBuilds, pollExpiredWorkloads, scheduleRenewals, type ConsumerEnv } from './modules/control-plane/consumers';
@@ -116,7 +117,7 @@ if (c.req.header('If-None-Match') === etag)
       };
 
         const cacheURL = new URL(c.req.url);
-        cacheURL.pathname = `/__immutable/${gateway ? `gateway-v2/${label}/` : ''}${asset.locator}/${encodeURIComponent(path)}`;
+        cacheURL.pathname = `/__immutable/${gateway ? `gateway-v2/${label}/` : ''}site-v3/${asset.locator}/${asset.sha256}/${encodeURIComponent(path)}`;
         cacheURL.search = '';
         const cacheKey = new Request(cacheURL, { method: 'GET' });
         const cache = caches.default;
@@ -126,12 +127,13 @@ if (c.req.header('If-None-Match') === etag)
           return c.req.method === 'HEAD' ? new Response(null, hit) : hit;
         }
 
-        const content = await storedContent(asset.locator, false, c.env, {
-          backend: 'irys',
-          network: generation.network,
+        if (!c.env.IRYS_DEVNET_GATEWAY) throw new HttpError(503, 'Verified native Devnet gateway is not configured');
+        const rawSiteContent = await readPublishedSiteAsset(c.env.IRYS_DEVNET_GATEWAY, asset).catch(() => {
+          throw new HttpError(502, 'Site asset unavailable or failed integrity verification');
         });
         if (c.req.method === 'GET') await chargeEgress();
         const ext = path.split('.').pop()?.toLowerCase() ?? '';
+        const content = gateway && ext === 'html' ? await rewriteGatewayHtml(rawSiteContent, label) : rawSiteContent;
       const types: Record<string, string> = {
         html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
         js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',

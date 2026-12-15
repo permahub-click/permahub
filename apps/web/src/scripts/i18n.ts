@@ -1,4 +1,13 @@
 const translations: Record<string, string> = {
+  'Deploy from Bucket Git': 'Triển khai từ Bucket Git', 'Source Bucket': 'Bucket nguồn',
+  'Source branch': 'Nhánh nguồn', 'Destination Static Site': 'Static Site đích',
+  'Destination Fullstack service': 'Dịch vụ Fullstack đích',
+  'Import compiled files from Bucket': 'Nhập file đã build từ Bucket',
+  'Built site asset references (JSON array)': 'Tham chiếu file website đã build (mảng JSON)',
+  'Verify, publish and activate Site release': 'Xác minh, phát hành và kích hoạt Site',
+  'Register release / request Preview': 'Đăng ký bản phát hành / yêu cầu Preview',
+  'Check out this exact commit locally': 'Checkout đúng commit này trên máy',
+  'Copy checkout command': 'Sao chép lệnh checkout',
   'Domains': 'Tên miền', 'Active deployment': 'Triển khai đang hoạt động',
   'Deployment history': 'Lịch sử các lần triển khai', 'View deployments ↗': 'Xem triển khai ↗',
   'Observed running previews': 'Bản xem trước đang chạy đã xác minh',

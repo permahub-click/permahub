@@ -11,11 +11,15 @@ import {
 } from '../control-plane/commands';
 import { attachResourceAuthority, legacyBucketPolicy, liveResourcePredicate, resourcePermission } from './policy';
 import { consumeEgress } from '../products/quota';
+import { staticBucketAssets, validateStaticOutputDirectory } from './static-bucket';
+import { MAX_SITE_CHUNKED_BYTES } from '../products/site-assets';
 
 const readPayload = strictObject({
   repo: text(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/, 100),
-  kind: enumeration(['refs', 'object'] as const),
+  kind: enumeration(['refs', 'object', 'static-assets'] as const),
   sha: optional(text(SHA1_RE, 40)),
+  ref: optional(text(/^refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/, 139)),
+  directory: optional(text(/^[A-Za-z0-9_~][A-Za-z0-9._/~+@-]{0,255}$/, 256)),
 });
 export interface GitReadPorts {
   readObject?: (env: Env, sha: string) => Promise<{ mapping: ObjectMapping; data: Uint8Array }>;
@@ -23,7 +27,10 @@ export interface GitReadPorts {
 }
 // Request-local work counters. Never share a positive authorization between requests.
 export class GitReadBudget {
-  private remaining = { owners: 512, repositories: 512, objects: 4096, bytes: 64 * 1024 * 1024 };
+  private remaining: { owners: number; repositories: number; objects: number; bytes: number };
+  constructor(bytes = 64 * 1024 * 1024) {
+    this.remaining = { owners: 512, repositories: 512, objects: 4096, bytes };
+  }
   consume(kind: keyof GitReadBudget['remaining'], amount = 1) {
     if (!Number.isSafeInteger(amount) || amount < 0 || amount > this.remaining[kind])
       throw new ControlError('QUOTA_EXCEEDED', 429, 'Git read exceeds the request budget');
@@ -78,13 +85,25 @@ async function readRepositoryObject(
   sha: string,
   target: string,
   budget: GitReadBudget,
+  staticOnly = false,
 ) {
   const mapping = ((await rpc(catalog(env), '/repo-object', { owner, repo, sha })) ??
     (await rpc(catalog(env), '/owned-object', { owner, sha }))) as ObjectMapping | null;
   if (!mapping) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Object is not registered for this owner');
   if (mapping.object_type === 'blob' && sha !== target) return null;
+  if (
+    staticOnly &&
+    (mapping.size > (mapping.object_type === 'blob' && mapping.chunked ? MAX_SITE_CHUNKED_BYTES : 95_000) ||
+      (mapping.chunked && mapping.object_type !== 'blob') ||
+      (mapping.object_type === 'blob' && (mapping.backend !== 'irys' || mapping.network !== 'irys-devnet')))
+  )
+    throw new ControlError(
+      'ARTIFACT_INVALID',
+      422,
+      'Direct import requires bounded native Devnet assets. Use uploaded asset references.',
+    );
   budget.checkSize(mapping.size);
-  return { mapping, data: await verifyObject(mapping, env) };
+  return { mapping, data: await verifyObject(mapping, env, staticOnly ? mapping.size : undefined) };
 }
 
 /** A private sibling must not hide objects reachable from a live public repo.
@@ -161,8 +180,13 @@ export function createBucketDataRouter(ports: GitReadPorts = {}) {
     const ctx = await authenticateRequest(c.env, await c.req.json(), new URL(c.req.url).pathname, 'bucket.git.read');
     const id = opaqueId(c.req.param('id')),
       payload = readPayload(ctx.envelope.payload);
-    if ((payload.kind === 'object' && !payload.sha) || (payload.kind === 'refs' && payload.sha))
-      throw new ContractError('payload.sha');
+    if (
+      (payload.kind === 'refs' && (payload.sha || payload.ref || payload.directory)) ||
+      (payload.kind === 'object' && (!payload.sha || payload.ref || payload.directory)) ||
+      (payload.kind === 'static-assets' && (!payload.sha || !payload.ref || !payload.directory))
+    )
+      throw new ContractError('payload', 'Invalid fields for this Git read action');
+    if (payload.directory) validateStaticOutputDirectory(payload.directory);
     await attachResourceAuthority(ctx, id, 'read');
     const result = await executePrivateQuery<{ owner: string; default_branch: string }>(ctx, [
       ctx.db
@@ -176,18 +200,30 @@ export function createBucketDataRouter(ports: GitReadPorts = {}) {
     const snapshot = ports.readRefs
       ? await ports.readRefs(c.env, owner, payload.repo)
       : ((await rpc(repoStub(c.env, owner, payload.repo), '/refs')) as { refs: Record<string, string>; head: string });
-    const budget = new GitReadBudget();
+    const budget = new GitReadBudget(payload.kind === 'static-assets' ? MAX_SITE_CHUNKED_BYTES + 200_000 : undefined);
     const read = async (sha: string) => {
       if (ports.readObject) return ports.readObject(c.env, sha);
       return readRepositoryObject(c.env, owner, payload.repo, sha, payload.sha!, budget);
     };
-    const response =
-      payload.kind === 'refs'
-        ? { ...snapshot, head: `refs/heads/${result[0]!.results[0]!.default_branch}` }
-        : await reachableGitObject(payload.sha!, snapshot.refs, read, budget).then((value) => ({
-            mapping: value.mapping,
-            content_base64: base64url(value.data),
-          }));
+    let response: unknown;
+    if (payload.kind === 'refs') {
+      response = { ...snapshot, head: `refs/heads/${result[0]!.results[0]!.default_branch}` };
+    } else if (payload.kind === 'static-assets') {
+      if (!Object.hasOwn(snapshot.refs, payload.ref!) || snapshot.refs[payload.ref!] !== payload.sha)
+        throw new ControlError('VERSION_CONFLICT', 409, 'Branch moved; reselect it to pin the new commit.');
+      const contents = await staticBucketAssets(payload.sha!, payload.directory!, async (sha) => {
+        const entry = ports.readObject
+          ? await ports.readObject(c.env, sha)
+          : await readRepositoryObject(c.env, owner, payload.repo, sha, sha, budget, true);
+        if (!entry) throw new ControlError('RESOURCE_NOT_FOUND', 404, 'Git object not found in selected repository');
+        budget.consume('bytes', entry.data.length);
+        return entry;
+      });
+      response = { commit: payload.sha, directory: payload.directory, contents };
+    } else {
+      const value = await reachableGitObject(payload.sha!, snapshot.refs, read, budget);
+      response = { mapping: value.mapping, content_base64: base64url(value.data) };
+    }
     // External DO/gateway reads cannot share the D1 transaction. Recheck authority
     // before releasing their result, and never project private results into KV/cache.
     await currentPrincipal(ctx.db, ctx.envelope);

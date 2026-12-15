@@ -38,6 +38,16 @@ The advanced forms manage Site records and references. To serve new content, you
 
 Hostname serving depends on that installation’s routing and gateway configuration. A beta dashboard URL does not imply that it owns production hostnames or has provider access.
 
+## Deploy from a Bucket Git commit
+
+Open a Static Site and select **Deploy from Bucket Git**. Pick an authorized workspace Bucket, select a branch, and review the pinned commit.
+
+- If a small browser-ready folder is already committed, enter its path (for example, `dist`) and use **Import compiled files from Bucket**. The API checks the authorized repository, exact branch tip, Git object integrity and native Devnet locators. It rejects raw source roots, symlinks, submodules, legacy blobs, and sites exceeding the bounded raw/chunked import budget. The import only prepares references; it does not publish.
+- For a framework such as Vite, check out the pinned commit in a clean local directory and build there. Review the generated files for secrets, then commit just the output folder on a **separate deploy branch in the same Bucket** (for example `deploy/static`; an ignored `dist` requires an explicit `git add -f -- dist`). Push that branch, then select it and import `dist`. Keep the source branch unchanged. If the output exceeds the direct-import limits, use an authorized Irys Devnet publisher and supply the asset references instead. The dashboard does not establish provenance for a locally built artifact.
+- Review the public files, Site, release label and channel. The deployment action registers the generation, verifies the raw bytes, creates a release, and activates it using the observed channel version. A hostname or TLS failure remains separate. New Git pushes do not automatically deploy.
+
+Fullstack also offers **Deploy from Bucket Git**, but uses a digest-pinned OCI registry image. Registering a release is not evidence of trusted build provenance. An explicit, expiring Akash Sandbox Preview still needs an installed trusted provider and approved policy; the beta configuration does not provide one.
+
 ## Update or roll back
 
 For an update, prepare a new verified generation and release, then activate it on the same channel using the latest channel version. For a rollback, choose **Roll back to a previously active release** and supply a release previously activated on that branch. Neither action deletes older content.

@@ -5,6 +5,7 @@ import { destinations, destinationFromPath, type Destination } from './navigatio
 import { getAccountClient, getWorkspaceScope, setWorkspaceKey } from './workspace';
 import { icon } from './ui';
 void import('./products');
+void import('./bucket-deploy');
 import './builds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

@@ -1,8 +1,15 @@
-import { fetchNativeGateway, canonicalize, hex, sha256 } from '@permahub/shared';
+import { CHUNK_SIZE, DIRECT_LIMIT, fetchNativeGateway, canonicalize, hex, sha256 } from '@permahub/shared';
 import { strictObject, literal, opaqueId, text, integer } from '@permahub/shared/contracts/v2';
 import { ControlError, resourceAccount, type ControlContext } from '../control-plane/commands';
 import { content, digest, list, positive, uniquePaths } from './contracts';
 import type { ProductPorts, VerificationEvidence } from './domain';
+import {
+  MAX_SITE_CHUNKED_BYTES,
+  MAX_SITE_CHUNKS,
+  MAX_SITE_RAW_BYTES,
+  readPublishedSiteAsset,
+  siteChunkLocator,
+} from './site-assets';
 
 export const readbackSummary = strictObject({
   schema_version: literal(1),
@@ -75,16 +82,25 @@ export function createNativeDevnetReadbackPort(options: ReadbackOptions): Pick<P
       const manifestSha256 = await sha256(new TextEncoder().encode(canonicalize(contents)));
       if (manifestSha256 !== input.manifestSha256)
         throw failure('Generation manifest digest does not match its declared content set');
-      let total = 0;
+      let total = 0,
+        chunkReads = 0;
       for (const c of contents) {
         // Native IDs are checked here, independently of the looser metadata locator
         // grammar used for legacy-compatible drafts. URLs/encoded schemes never pass.
-        if (!/^[A-Za-z0-9_-]{43,44}$/.test(c.locator))
+        const chunkedSite = input.scope === 'site-assets' && siteChunkLocator(c.locator);
+        if (!chunkedSite && !/^[A-Za-z0-9_-]{43,44}$/.test(c.locator))
           throw new ControlError(
             'ARTIFACT_INVALID',
             422,
             'Native Irys Devnet readback requires an explicit native object ID',
           );
+        if (chunkedSite) {
+          chunkReads += Math.ceil(c.size / CHUNK_SIZE);
+          if (c.size <= DIRECT_LIMIT || c.size > MAX_SITE_CHUNKED_BYTES || chunkReads > MAX_SITE_CHUNKS)
+            throw new ControlError('PAYLOAD_TOO_LARGE', 413, 'Chunked Site content exceeds readback bounds');
+        } else if (input.scope === 'site-assets' && c.size > MAX_SITE_RAW_BYTES) {
+          throw new ControlError('PAYLOAD_TOO_LARGE', 413, 'Site object exceeds the serving size limit');
+        }
         total += c.size;
         if (c.size > maxObject || !Number.isSafeInteger(total) || total > maxTotal)
           throw new ControlError('PAYLOAD_TOO_LARGE', 413, 'Declared generation exceeds configured readback budget');
@@ -93,6 +109,14 @@ export function createNativeDevnetReadbackPort(options: ReadbackOptions): Pick<P
         timer = setTimeout(() => controller.abort(), timeout);
       try {
         for (const c of contents) {
+          if (input.scope === 'site-assets' && siteChunkLocator(c.locator)) {
+            try {
+              await readPublishedSiteAsset(gateway, c, fetcher, controller.signal);
+            } catch {
+              throw failure('Chunked Site object is unavailable or does not match its declared digest');
+            }
+            continue;
+          }
           let response: Response;
           try {
             response = await fetchNativeGateway(gateway, c.locator, fetcher, controller.signal);

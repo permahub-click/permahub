@@ -689,3 +689,5 @@ dialog .dialog-actions { gap: var(--ph-space-3); flex-wrap: wrap; }
     overflow-wrap:anywhere;
   }
 }
+[data-bucket-deploy] { scroll-margin-top:1rem; }
+[data-bucket-deploy] pre { max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }

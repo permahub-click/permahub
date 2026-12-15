@@ -2,6 +2,7 @@
 import AppShell from './AppShell.astro';
 import ProductWorkspace from './ProductWorkspace.astro';
 import BuildWorkflow from './BuildWorkflow.astro';
+import BucketDeploy from './BucketDeploy.astro';
 import ResourceIndex from './ResourceIndex.astro';
 import GuidedWorkflows from './GuidedWorkflows.astro';
 import AccessControls from './AccessControls.astro';
@@ -67,6 +68,7 @@ const { destination } = Astro.props;
     </div>
     <div class="section-heading"><h2>Manage Site</h2><label>Project<select data-project-context="sites"><option value="">Connect a workspace first</option></select></label></div>
     <ProductWorkspace kind="sites" />
+    <BucketDeploy kind="sites" />
     <BuildWorkflow kind="sites" />
     <p class="inline-alert">Legacy compatibility view. Records below come from v1; they do not prove Irys Devnet storage, complete asset verification, TLS health or the new renewal policy.</p>
     <div class="section-heading"><h2>Releases</h2><span class="muted">Activation history</span></div>
@@ -84,6 +86,7 @@ const { destination } = Astro.props;
     </div>
     <div class="section-heading"><h2>Manage Fullstack service</h2><label>Project<select data-project-context="fullstack"><option value="">Connect a workspace first</option></select></label></div>
     <ProductWorkspace kind="fullstack" />
+    <BucketDeploy kind="fullstack" />
     <BuildWorkflow kind="fullstack" />
   </section>
   <section data-surface="appforge" hidden={destination !== 'appforge'} aria-label="AppForge">

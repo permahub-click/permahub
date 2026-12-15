@@ -69,7 +69,7 @@ export async function gateway(id: string, nativeGateway?: string): Promise<Uint8
     url = target;
   }
 }
-export async function storedContent(id: string, chunked: boolean, env: Env, location?: Pick<ObjectMapping, 'backend' | 'network'>): Promise<Uint8Array> {
+export async function storedContent(id: string, chunked: boolean, env: Env, location?: Pick<ObjectMapping, 'backend' | 'network'>, maxReconstructedBytes?: number): Promise<Uint8Array> {
   const native = location?.backend === 'irys';
   requireValue(!location?.backend || native && location.network === 'irys-devnet' || location.backend === 'legacy-arweave' && location.network === 'arweave', 'Unsupported explicit storage network', 422);
   requireValue(!!location?.backend || !location?.network, 'Storage network requires an explicit backend', 422);
@@ -82,11 +82,11 @@ export async function storedContent(id: string, chunked: boolean, env: Env, loca
       if (native) return gateway(tx, env.IRYS_DEVNET_GATEWAY);
       const relay = env.REPOS.get(env.REPOS.idFromName(`chunk-v1:${tx}`));
       return boundedBody(await relay.fetch(`https://chunk/chunk/${tx}`), 90_000);
-    });
+    }, maxReconstructedBytes);
   } catch (e) { throw new HttpError(502, (e as Error).message); }
 }
-export async function verifyObject(mapping: ObjectMapping, env: Env): Promise<Uint8Array> {
-  const data = await storedContent(mapping.tx_id, mapping.chunked, env, mapping);
+export async function verifyObject(mapping: ObjectMapping, env: Env, maxReconstructedBytes?: number): Promise<Uint8Array> {
+  const data = await storedContent(mapping.tx_id, mapping.chunked, env, mapping, maxReconstructedBytes);
   const stream = new crypto.DigestStream('SHA-1'), writer = stream.getWriter();
   await writer.write(encoder.encode(`${mapping.object_type} ${data.length}\0`));
   await writer.write(data); await writer.close();

@@ -85,6 +85,21 @@ Repository query includes `legacy_owner` for existing Git remotes, `clone_url` f
 
 Missing approved storage/compute policy returns `503 POLICY_UNCONFIGURED`. Configured policy without a validated writer/provider returns `503 DEPENDENCY_UNAVAILABLE`; no native upload, fake verification, chain transaction, or wallet is attempted. Verification/activation without a trusted verifier returns `DEPENDENCY_UNAVAILABLE`. Stale expected version returns 409, cross-tenant writes return 404, unknown fields return 400. Metadata operations remain available in Free.
 
+## Read-only static asset import from Bucket Git
+
+For a signed `bucket.git.read` request to `/bucket/:id/git/read`, use
+`{kind:"static-assets",repo,ref,sha,directory}`. The current named branch must
+still point to the selected commit. The directory is an explicit relative
+browser-ready output path, not the repository root. The result is
+`{commit,directory,contents}`; it never writes or returns arbitrary Git bytes.
+Only bounded regular files with native Irys Devnet locations are eligible.
+A bounded chunked Site file uses the explicit `chunks_<manifest ID>` locator,
+verified and reconstructed from the configured Devnet gateway; automatic
+renewal of that locator format is not wired. The output must contain a root `index.html`. This uses the
+existing Bucket ACL before and after the read. It neither executes source code
+nor registers, verifies, or activates a Site; those remain separate signed Site
+operations.
+
 ## Gateway readback evidence and UI fields
 
 `createNativeDevnetReadbackPort({network:'irys-devnet',gateway,fetcher?,maxObjectBytes?,maxTotalBytes?,timeoutMs?})` streams every required object through Workers `crypto.DigestStream('SHA-256')`. Both exact declared size and SHA-256 must match. Native verification requires 43-character native IDs. The gateway is a trusted operator-configured HTTPS origin, without credentials/path/query/hash; it is not user input. Redirects and legacy fallback are disabled. Network identity is trusted configuration, not inferred from ID length or an HTTP response. Missing gateway leaves metadata available and verification unavailable. Invalid configuration affects verification only.

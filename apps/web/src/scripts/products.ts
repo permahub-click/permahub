@@ -842,6 +842,13 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
           url ? 'quiet' : 'primary',
         ),
       );
+      toolbar.append(
+        action('Deploy from Bucket Git', () => {
+          const panel = root.closest('[data-surface]')?.querySelector<HTMLElement>('[data-bucket-deploy]');
+          panel?.focus({ preventScroll: true });
+          panel?.scrollIntoView({ block: 'start' });
+        }),
+      );
       detail.append(toolbar);
     }
     if (kind === 'fullstack') {

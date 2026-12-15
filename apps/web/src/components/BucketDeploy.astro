@@ -1,0 +1,50 @@
+---
+interface Props { kind: 'sites' | 'fullstack' }
+const { kind } = Astro.props;
+---
+<section class="panel detail" data-bucket-deploy={kind} aria-label="Deploy from Bucket Git" tabindex="-1">
+  <h2>Deploy from Bucket Git</h2>
+  <p class="muted">Select an authorized repository and pin a branch commit. This flow does not execute repository code in the dashboard.</p>
+  <div class="form-grid">
+    <label>Source Bucket<select data-bucket-source><option value="">Select a Bucket Git repository</option></select></label>
+    <label>Source branch<select data-bucket-branch disabled><option value="">Select a branch</option></select></label>
+  </div>
+  <p data-bucket-source-status role="status">Connect an account and select the destination project.</p>
+  <details data-bucket-checkout hidden><summary>Check out this exact commit locally</summary><pre data-bucket-checkout-code></pre><button type="button" class="button quiet" data-bucket-copy>Copy checkout command</button><p class="muted">Review the source before running its build. The checkout does not run a build or upload anything.</p></details>
+  {kind === 'sites' ? (
+    <form data-bucket-static class="link-form">
+      <label>Destination Static Site<select name="target" required><option value="">Select a Static Site</option></select></label>
+      <label>Release label<input name="label" required maxlength="128" placeholder="v1.0.0" /></label>
+      <label>Channel<input name="channel" required maxlength="128" value="main" /></label>
+      <div class="form-grid">
+        <label>Committed build output directory<input data-bucket-output value="dist" placeholder="dist" /></label>
+        <div class="actions"><button type="button" class="button" data-bucket-import disabled>Import compiled files from Bucket</button></div>
+      </div>
+      <p class="muted">Build locally if needed, then commit the reviewed output folder on a dedicated deploy branch and import it here. For output outside the direct-import limits, use uploaded Irys Devnet asset references below.</p>
+      <label>Built site asset references (JSON array)<textarea name="assets" required rows="6" spellcheck="false" placeholder={'[{"path":"index.html","locator":"Irys_Devnet_object_ID","sha256":"hex digest of the uploaded file","size":123}]'}></textarea></label>
+      <p class="muted">Build locally, then upload the browser-ready files to Irys Devnet. Include index.html and its assets, not the source or local secrets. The selected commit records your source choice; it does not prove build provenance.</p>
+      <label class="check-label"><input type="checkbox" name="confirm_public" required /> I reviewed these assets and authorize publishing them on the selected channel.</label>
+      <button type="submit" class="button primary" data-bucket-deploy-submit disabled>Verify, publish and activate Site release</button>
+      <p data-bucket-static-result role="status" aria-live="polite"></p>
+    </form>
+  ) : (
+    <form data-bucket-fullstack class="link-form">
+      <label>Destination Fullstack service<select name="target" required><option value="">Select a Fullstack service</option></select></label>
+      <label>Release label<input name="label" required maxlength="128" placeholder="v1.0.0" /></label>
+      <label>Digest-pinned registry image<input name="image" required placeholder="registry.example/team/app@sha256:…" /></label>
+      <p class="muted">Build from the pinned commit in a trusted builder, then push to your registry and use the manifest digest. A local image declaration is not trusted build provenance.</p>
+      <div class="form-grid">
+        <label>CPU (millicores)<input name="cpu_millis" required type="number" min="1" value="100" /></label>
+        <label>Memory (MiB)<input name="memory_mib" required type="number" min="1" value="128" /></label>
+        <label>Ephemeral disk (MiB)<input name="ephemeral_disk_mib" required type="number" min="1" value="128" /></label>
+        <label>Replicas<input name="replicas" required type="number" min="1" value="1" /></label>
+        <label>Runtime port<input name="port" required type="number" min="1" max="65535" placeholder="3000" /></label>
+        <label>Platform<select name="platform"><option value="linux/amd64">Linux AMD64</option><option value="linux/arm64">Linux ARM64</option></select></label>
+      </div>
+      <label class="check-label"><input type="checkbox" name="request_preview" /> Also request an Akash Sandbox Preview (no production deployment)</label>
+      <label>Preview expiry (UTC)<input type="datetime-local" name="expires_at" /></label>
+      <button type="submit" class="button primary" data-bucket-deploy-submit disabled>Register release / request Preview</button>
+      <p data-bucket-fullstack-result role="status" aria-live="polite"></p>
+    </form>
+  )}
+</section>

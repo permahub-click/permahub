@@ -31,6 +31,7 @@
       "apps/web/src/scripts/workspace.ts",
       "apps/web/src/scripts/products.ts",
       "apps/web/src/scripts/builds.ts",
+      "apps/web/src/scripts/bucket-*.ts",
       "apps/web/src/scripts/key-import.ts",
       "apps/web/src/scripts/navigation.ts",
       "apps/web/src/scripts/dashboard.ts",
