@@ -438,7 +438,7 @@ for (const width of [390, 768, 1366]) {
           .first(),
       ).toHaveAttribute('aria-pressed', 'true');
       if (process.env.PERMAHUB_CAPTURE_FIXTURES && kind !== 'appforge')
-        await history.screenshot({path:test.info().outputPath(kind+'.png')});
+        await history.screenshot({ path: test.info().outputPath(kind + '.png') });
       if (kind === 'sites') {
         await expect(history.locator('summary:visible')).toContainText('activate');
         await history.getByRole('button', { name: 'Domains and channels' }).click();
@@ -466,9 +466,12 @@ for (const width of [390, 768, 1366]) {
         await expect(history.locator('.artifact-browser:visible').getByRole('button', { name: 'docs' })).toBeVisible();
       }
       if (process.env.PERMAHUB_CAPTURE_FIXTURES && kind === 'appforge')
-        await history.screenshot({path:test.info().outputPath('appforge.png')});
+        await history.screenshot({ path: test.info().outputPath('appforge.png') });
       await page.locator('#language-select').selectOption('vi');
-      await expect(history.getByRole('button', {name:'Bản phát hành',exact:true})).toHaveAttribute('aria-pressed','true');
+      await expect(history.getByRole('button', { name: 'Bản phát hành', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
       await fits();
       await page.locator('#language-select').selectOption('en');
       await page.goto('/overview/');
@@ -506,7 +509,7 @@ test('Bucket opens a nested Git file, restores its folder and switches refs', as
   await expect(page.locator('#file-content')).toHaveText('const x = 1;');
   await expect(page.locator('#git-path')).toContainText('main.ts');
   if (process.env.PERMAHUB_CAPTURE_FIXTURES)
-    await page.locator('.git-browser').screenshot({path:test.info().outputPath('bucket.png')});
+    await page.locator('.git-browser').screenshot({ path: test.info().outputPath('bucket.png') });
   await page.locator('#git-path button').first().click();
   await expect(page.locator('#tree')).toContainText('src/');
   await page.locator('#ref-select').selectOption(sha(3));
