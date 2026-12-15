@@ -22,6 +22,8 @@ export function artifactBrowser(manifest: unknown): HTMLElement {
     });
     const prefix = parts.length ? parts.join('/') + '/' : '';
     const list = node('div', '', 'artifact-list');
+    const header = node('div', '', 'file-list-head muted');
+    header.append(node('span', 'Name'), node('span', 'Type'));
     const folders = new Set<string>();
     for (const entry of entries!) {
       if (!entry.path.startsWith(prefix)) continue;
@@ -29,19 +31,26 @@ export function artifactBrowser(manifest: unknown): HTMLElement {
       if (rest.includes('/')) { folders.add(rest.split('/')[0]); continue; }
       const details = node('details', '', 'record-row');
       const title = node('summary');
-      title.append(icon('file'), node('span', rest), node('small', String(entry.kind ?? ''), 'muted'));
+      const name = node('span', '', 'artifact-name');
+      name.append(icon('file'), node('span', rest));
+      title.append(name, node('small', String(entry.kind ?? ''), 'muted'));
       title.translate = false;
       details.append(title, node('code', String(entry.image ?? entry.locator ?? entry.path)));
       list.append(details);
     }
     for (const folder of [...folders].sort().reverse()) {
-      const button = action(folder, () => render([...parts, folder]));
-      button.prepend(icon('folder'));
-      button.translate = false;
+      const button = action('', () => render([...parts, folder]));
+      const name = node('span', '', 'artifact-name');
+      const label = node('span', folder);
+      label.translate = false;
+      name.append(icon('folder'), label);
+      button.append(name, node('small', 'Folder', 'muted'));
+      button.setAttribute('aria-label', folder);
       button.dataset.folder = folder;
       list.prepend(button);
     }
     if (!list.childElementCount) list.append(node('p', 'No artifact references.'));
+    list.prepend(header);
     root.append(crumbs, list);
     if (root.isConnected) {
       const back = [...list.querySelectorAll<HTMLButtonElement>('[data-folder]')].find((el) => el.dataset.folder === restore);

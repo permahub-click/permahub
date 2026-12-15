@@ -1,4 +1,11 @@
 const translations: Record<string, string> = {
+  'Domains': 'Tên miền', 'Active deployment': 'Triển khai đang hoạt động',
+  'Deployment history': 'Lịch sử các lần triển khai', 'View deployments ↗': 'Xem triển khai ↗',
+  'Observed running previews': 'Bản xem trước đang chạy đã xác minh',
+  'Browse repository code': 'Duyệt mã nguồn', 'All repositories': 'Tất cả kho',
+  'Clone repository': 'Sao chép kho', 'Name': 'Tên', 'Type': 'Loại', 'Folder': 'Thư mục tệp',
+  'Runtime and secrets': 'Môi trường chạy và biến bí mật', 'Bindings': 'Liên kết',
+  'Deployments and builds': 'Triển khai và build',
   'Sort resources': 'Sắp xếp tài nguyên', 'Last updated': 'Cập nhật gần nhất', 'Name A–Z': 'Tên A–Z', 'Visit site': 'Mở trang web',
   'Release metadata': 'Siêu dữ liệu bản phát hành', 'Artifact references': 'Tham chiếu hiện vật',
   'Folders': 'Thư mục', 'Find in folder': 'Tìm trong thư mục', 'Repository path': 'Đường dẫn kho',

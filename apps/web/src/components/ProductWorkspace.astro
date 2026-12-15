@@ -9,11 +9,11 @@ const title = titles[kind];
   <p data-product-context class="muted">Connect an account and select a matching project above.</p>
   <form data-product-command="create" class="link-form"><label>{title} name<input name="name" required maxlength="128" /></label><button class="button primary" type="submit">Create {title}</button></form>
   <section data-product-details hidden>
-    <div class="form-grid"><label>{title}<select data-resource-select></select></label></div>
+    <div class="form-grid resource-switcher"><label>{title}<select data-resource-select></select></label></div>
     <button class="button quiet" data-product-refresh>Refresh resource and history</button>
-    <div data-resource-evidence class="section-block"></div>
+    <div data-resource-evidence class="resource-detail-heading"></div>
     <div data-resource-summary class="section-block"></div>
-    <section class="section-block history-browser"><h3>Resource history and evidence</h3><div data-product-records></div></section>
+    <section class="history-browser" aria-label="Resource history and evidence"><div data-product-records></div></section>
     {kind === 'bucket' && <details class="section-block"><summary>Git settings</summary><form data-product-command="git-configure" class="link-form"><div class="form-grid"><label>Default branch<input name="default_branch" required value="main" /></label><label>Visibility<select name="visibility"><option value="private">Private</option><option value="public">Public</option></select></label></div><p class="muted">This bucket is a Git repository. Copy its clone URL above. Private Git access requires an authorized CLI account.</p><button class="button primary" type="submit">Save Git settings</button></form></details>}
     {(kind === 'bucket' || kind === 'sites' || kind === 'appforge') && <>
       <details class="section-block"><summary>Register a generation of existing Devnet references</summary><form data-product-command="generation" class="link-form"><p>Records existing content references only. No bytes are uploaded or verified by this command. {kind === 'sites' ? 'Site content must include index.html.' : kind === 'appforge' ? 'AppForge scope is metadata, manifests and references; referenced binary bytes are not included.' : 'Use normalized unique object paths.'}</p><label>Content references (JSON array)<textarea name="contents" rows="7" required spellcheck="false" aria-label={`${title} content references JSON`} placeholder={'[{"path":"index.html","locator":"existing_devnet_object_id","sha256":"64 lowercase hex characters","size":123}]'}></textarea></label><label>Predecessor generation ID (optional)<input name="predecessor_id" /></label><p class="muted">Network: Irys Devnet. Renewal target: 56 days, prepare around day 52; provider retention is not guaranteed.</p><button class="button primary" type="submit">Register generation references</button></form></details>

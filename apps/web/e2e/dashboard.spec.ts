@@ -135,7 +135,8 @@ test('[UI fixture] assigned Site binding uses selected resource and channel vers
   await page.locator('.sidebar [data-route=sites]').click();
   const site = page.locator('[data-product=sites]');
   await resource(site, 'Bound site');
-  await site.locator('summary').filter({ hasText: 'release_fixture' }).click();
+  await site.getByRole('button', { name: 'Releases', exact: true }).click();
+  await site.locator('summary').filter({ hasText: 'Fixture release' }).click();
   await site.getByRole('button', { name: 'Use this release' }).click();
   await expect(site.locator('[data-product-command=site-activate] [name=release_id]')).toHaveValue('release_fixture');
   await site.getByText('Assigned Site hostname', { exact: true }).click();
@@ -377,7 +378,10 @@ test('Site reference registration preserves unverified state; Fullstack Preview 
   await release.locator('button').click();
   await expect(service.locator('[data-product-feedback]')).toContainText('Metadata command completed');
   const releaseId = /Resource ([A-Za-z0-9_-]+)/.exec(await service.locator('[data-product-feedback]').innerText())![1]!;
-  await service.getByText('Prepare workload metadata or explicitly request Preview', { exact: true }).click();
+  await service
+    .locator('details > summary')
+    .filter({ hasText: 'Prepare workload metadata or explicitly request Preview' })
+    .click();
   const preview = service.locator('[data-product-command=preview]');
   await preview.locator('[name=release_id]').fill(releaseId);
   await preview.locator('[name=expires_at]').fill(new Date(Date.now() + 3_600_000).toISOString().slice(0, 16));

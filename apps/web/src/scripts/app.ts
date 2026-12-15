@@ -3,7 +3,8 @@ import { importIdentity } from './key-import';
 import { legacy, legacyRequest, type Binding, type Deployment, type DeploymentProject, type GitObject } from './legacy-api';
 import { destinations, destinationFromPath, type Destination } from './navigation';
 import { getAccountClient, getWorkspaceScope, setWorkspaceKey } from './workspace';
-import './products';
+import { icon } from './ui';
+void import('./products');
 import './builds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -162,12 +163,24 @@ function renderRepos(repos: string[]): void {
     button.addEventListener('click', () => void busy(button, () => openRepo(repo))); list.append(button);
   }
 }
+window.addEventListener('permahub:public-repo', (event) => {
+  const { owner, repo } = (event as CustomEvent<{ owner: string; repo: string }>).detail;
+  if (!OWNER_RE.test(owner) || !repo || destinationFromPath(location.pathname) !== 'buckets') return;
+  void busy(null, async () => {
+    if (currentOwner !== owner) {
+      ownerInput.value = owner;
+      await refresh();
+    }
+    if (currentOwner === owner) await openRepo(repo);
+  });
+});
 async function openRepo(repo: string): Promise<void> {
   clearBrowser();
   repoRead.abort(); refRead.abort(); treeRead.abort();
   repoRead = new AbortController(); ++refGeneration; ++treeGeneration;
   const turn = ++repoGeneration, owner = currentOwner;
   currentRepo = repo; $('repo-title').textContent = repo; $('repo-detail').hidden = false;
+  $('repo-detail').scrollIntoView({block:'start'});
   $('repo-state').textContent = 'Loading repository refs…';
   $('repo-remote').textContent = `git clone permahub://${owner}/${repo}`;
   const select = $<HTMLSelectElement>('ref-select'); select.replaceChildren();
@@ -186,6 +199,7 @@ async function loadRef(sha: string): Promise<void> {
   refRead.abort(); treeRead.abort(); refRead = new AbortController(); ++treeGeneration;
   const turn = ++refGeneration, repoTurn = repoGeneration, signal = refRead.signal;
   const valid = () => turn === refGeneration && repoTurn === repoGeneration;
+  $('git-head').replaceChildren(); $('git-history').removeAttribute('open');
   const commits = $('commits'); commits.replaceChildren(); $('tree').replaceChildren(); $('file-content').hidden = true; $('tree-up').hidden = true; rootTree = '';
   $('repo-state').textContent = 'Loading reference…';
   try {
@@ -213,6 +227,7 @@ async function loadRef(sha: string): Promise<void> {
         const author = /^author (.+) <[^>]*> ([0-9]+) [+-][0-9]{4}$/m.exec(headers!);
         const digest = element('code', itemObject.git_sha1.slice(0, 10)); digest.title = itemObject.git_sha1;
         item.append(digest, element('small', `${author?.[1] ?? 'Unknown author'}${author ? ` · ${new Date(Number(author[2]) * 1000).toLocaleDateString()}` : ''}`)); commits.append(item);
+        if (!append && index === 0) $('git-head').replaceChildren(item.cloneNode(true));
         const parent: string | undefined = /^parent ([0-9a-f]{40})$/m.exec(headers!)?.[1];
         if (!parent) break;
         if (index === 19) {
@@ -225,8 +240,8 @@ async function loadRef(sha: string): Promise<void> {
         itemObject = await legacy.object(parent, signal);
       }
     };
-    await renderHistory(object, false);
     if (valid() && tree) await loadTree(tree, '');
+    if (valid()) await renderHistory(object, false);
   } catch (error) { if (valid() && !isAbort(error)) $('repo-state').textContent = `Reference unavailable: ${message(error)}`; throw error; }
   finally { if (valid() && $('repo-state').textContent === 'Loading reference…') $('repo-state').textContent = 'Reference loaded from the legacy API.'; }
 }
@@ -237,6 +252,7 @@ async function loadTree(sha: string, path: string): Promise<void> {
   if (turn !== treeGeneration || refTurn !== refGeneration || repoTurn !== repoGeneration) return;
   if (object.type !== 'tree') throw new Error('Expected a Git tree');
   const list = $('tree'); list.replaceChildren(); $('file-content').hidden = true; $('tree-title').textContent = path || 'Files'; $('tree-up').hidden = !path;
+  $('git-table').hidden = false; $('git-code').hidden = true;
   visitedFolders.set(path, sha);
   for (const entry of object.entries!) {
     if (entry.mode === '40000') visitedFolders.set(path + entry.name + '/', entry.sha);
@@ -249,8 +265,22 @@ async function loadTree(sha: string, path: string): Promise<void> {
     button.translate = false;
     button.title = folder || currentRepo;
     if (folder === path) button.setAttribute('aria-current', 'location');
+    button.prepend(icon('folder'));
     button.addEventListener('click', () => void busy(button, () => loadTree(id, folder)));
     folders.append(button);
+  }
+  for (const entry of object.entries!) {
+    if (entry.mode === '40000' || entry.mode === '160000') continue;
+    const file = element('button', entry.name, 'tree-item repo-file-leaf');
+    file.translate = false;
+    file.style.paddingInlineStart = Math.min(path.split('/').length + 1, 8) * 0.6 + 'rem';
+    file.prepend(icon('file'));
+    file.addEventListener('click', () => {
+      const row = [...$('tree').querySelectorAll<HTMLButtonElement>('button')]
+        .find((candidate) => candidate.getAttribute('aria-label') === entry.name);
+      row?.click();
+    });
+    folders.append(file);
   }
   const crumbs = $('git-path');
   crumbs.replaceChildren();
@@ -267,7 +297,11 @@ async function loadTree(sha: string, path: string): Promise<void> {
   for (const entry of object.entries!) {
     const dir = entry.mode === '40000', submodule = entry.mode === '160000';
     if (submodule) { list.append(element('p', `${entry.name} · Git submodule · use the Git client to inspect this reference`, 'muted')); continue; }
-    const button = element('button', `${entry.name}${dir ? '/' : ''}`, 'tree-item');
+    const button = element('button', '', 'tree-item repo-file-row');
+    const nameCell = element('span', '', 'repo-file-name');
+    nameCell.append(icon(dir ? 'folder' : 'file'), element('span', `${entry.name}${dir ? '/' : ''}`));
+    button.append(nameCell, element('span', dir ? 'Folder' : 'File', 'muted'), element('code', entry.sha.slice(0, 8)));
+    button.setAttribute('aria-label', `${entry.name}${dir ? '/' : ''}`);
     button.translate = false;
     button.addEventListener('click', () => void busy(button, async () => {
       const blobTurn = ++blobGeneration;
@@ -288,15 +322,49 @@ async function loadTree(sha: string, path: string): Promise<void> {
 }
 $('git-search').addEventListener('input', () => {
   const query = $<HTMLInputElement>('git-search').value.toLocaleLowerCase();
+  if (query && $('tree').childElementCount) { $('git-table').hidden = false; $('git-code').hidden = true; }
   for (const row of $('tree').children) (row as HTMLElement).hidden = !row.textContent?.toLocaleLowerCase().includes(query);
 });
 function showBlob(object: GitObject): void {
   if (object.type !== 'blob' || object.base64 === undefined) throw new Error('Expected file contents');
-  const data = fromBase64(object.base64), pre = $('file-content'); pre.hidden = false;
-  try { if (data.includes(0)) throw new Error('Binary'); pre.textContent = new TextDecoder('utf-8', { fatal: true }).decode(data); }
-  catch { pre.textContent = `Binary file · ${data.length.toLocaleString()} bytes`; }
+  const data = fromBase64(object.base64), pre = $('file-content');
+  $('git-table').hidden = true;
+  $('git-code').hidden = false;
+  pre.hidden = false;
+  try {
+    if (data.includes(0)) throw new Error('Binary');
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    const lines = source.split('\n');
+    if (lines.length > 5000) {
+      pre.textContent = source;
+      $('git-code-info').textContent = `${lines.length} lines · ${data.length.toLocaleString()} bytes`;
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const [i, line] of lines.entries()) {
+      const row = element('span', '', 'repo-code-line');
+      const number = element('span', String(i + 1), 'muted');
+      number.setAttribute('aria-hidden', 'true');
+      row.append(number, element('code', line + (i + 1 < lines.length ? '\n' : '')));
+      fragment.append(row);
+    }
+    pre.replaceChildren(fragment);
+    $('git-code-info').textContent = `${lines.length} lines · ${data.length.toLocaleString()} bytes`;
+  } catch {
+    pre.textContent = `Binary file · ${data.length.toLocaleString()} bytes`;
+    $('git-code-info').textContent = '';
+  }
 }
-$('tree-up').addEventListener('click', () => void busy(null, () => loadTree(rootTree, '')));
+$('tree-up').addEventListener('click', () => {
+  const folder = $('git-folders').querySelector<HTMLElement>('[aria-current]')?.title ?? '';
+  const parent = folder.replace(/[^/]+\/$/, '');
+  const sha = visitedFolders.get(parent) ?? rootTree;
+  if (sha) void busy(null, () => loadTree(sha, parent));
+});
+$('git-history-toggle').addEventListener('click', () => {
+  const history = $<HTMLDetailsElement>('git-history');
+  history.open = !history.open;
+});
 
 async function mutate(action: string, path: string, payload: Record<string, unknown>, expectedOwner: string): Promise<void> {
   if (!key || !canSign() || currentOwner !== expectedOwner) throw new Error('Load the key matching the explored owner before making changes');

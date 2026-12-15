@@ -123,7 +123,8 @@ const indices = [...document.querySelectorAll<HTMLElement>('[data-resource-index
   kind: root.dataset.resourceIndex!,
   query: '',
   filter: 'all',
-  view: 'list',
+  view: root.dataset.resourceIndex === 'all' ? 'projects' : 'list',
+  project: '',
   sort: root.querySelector('[data-index-sort]') ? 'name' : '',
 }));
 async function allPages(client: V2Client, kind: string, payload: Row, signal: AbortSignal): Promise<Row[]> {
@@ -248,21 +249,52 @@ function renderIndices() {
       rows.sort(
         (a, b) => Number(b.row.updated_at ?? b.row.created_at ?? 0) - Number(a.row.updated_at ?? a.row.created_at ?? 0),
       );
-    if (index.view === 'projects') {
+    if (
+      index.view === 'projects' &&
+      relevant.length &&
+      (rows.length || loading || (!failures.length && Boolean(query)))
+    ) {
       const tree = node('section', '', 'project-browser');
-      tree.append(node('h3', String(scope.workspace.name)));
-      for (const item of relevant) {
+      const sidebar = node('aside', '', 'project-sidebar');
+      sidebar.append(node('h3', String(scope.workspace.name)));
+      const matches = relevant.filter((item) => {
+        return (
+          !query ||
+          String(item.project.slug).toLocaleLowerCase().includes(query) ||
+          rows.some((row) => row.project.id === item.project.id)
+        );
+      });
+      const main = node('div', '', 'project-tree-main');
+      for (const item of matches) {
+        const jump = action(String(item.project.slug), () => {
+          index.project = String(item.project.id);
+          renderIndices();
+          const selected = [...index.root.querySelectorAll<HTMLButtonElement>('[data-project-jump]')].find(
+            (candidate) => candidate.dataset.projectJump === index.project,
+          );
+          selected?.focus();
+        });
+        jump.className = 'project-tree-item';
+        jump.dataset.projectJump = String(item.project.id);
+        jump.prepend(icon('folder'));
+        if (index.project === item.project.id) jump.setAttribute('aria-current', 'location');
+        sidebar.append(jump);
         const children = rows.filter((row) => row.project.id === item.project.id);
-        if (query && !children.length && !String(item.project.slug).toLowerCase().includes(query)) continue;
         const group = node('details', '', 'project-group');
         group.open = true;
+        group.hidden = Boolean(
+          index.project &&
+            !query &&
+            index.project !== item.project.id &&
+            matches.some((candidate) => candidate.project.id === index.project),
+        );
         const heading = node('summary');
         heading.append(
           icon('folder'),
           node('strong', String(item.project.slug)),
           node('small', definitions[item.kind].label, 'muted'),
         );
-        const open = node('a', 'Open project');
+        const open = node('a', 'Open project', 'project-open');
         open.href = scopedUrl(definitions[item.kind].route, String(item.project.id));
         group.append(heading, open);
         for (const resource of children) group.append(renderResource(resource));
@@ -274,12 +306,12 @@ function renderIndices() {
               'muted',
             ),
           );
-        tree.append(group);
+        main.append(group);
       }
-      if (!tree.querySelector('details'))
-        tree.append(node('p', loading ? 'Loading resources…' : 'No matching projects.'));
+      if (!main.childElementCount) main.append(node('p', loading ? 'Loading resources…' : 'No matching projects.'));
+      tree.append(sidebar, main);
       target.append(tree);
-      count.textContent = String(rows.length);
+      count.textContent = `${rows.length} resource${rows.length === 1 ? '' : 's'}${failures.length ? ' · Refresh incomplete' : loading ? ' · Refreshing…' : ''}`;
       continue;
     }
     if (!rows.length && (loading || failures.length)) {
@@ -313,7 +345,20 @@ function renderIndices() {
       );
     } else if (rows.length) {
       const list = node('div', '', 'resource-list');
-      for (const resource of rows) list.append(renderResource(resource));
+      for (const resource of rows) {
+        if (index.kind !== 'sites' && index.kind !== 'fullstack') {
+          list.append(renderResource(resource));
+          continue;
+        }
+        const card = node('article', '', 'deployment-card');
+        const footer = node('footer', '', 'deployment-card-foot');
+        const link = resourceLink(resource, 'deployment-jump');
+        link.textContent = 'View deployments ↗';
+        link.href += '&tab=deployments';
+        footer.append(link, node('span', resource.kind === 'sites' ? 'Static site' : 'Akash Sandbox Preview', 'muted'));
+        card.append(renderResource(resource), footer);
+        list.append(card);
+      }
       target.append(list);
     }
     count.textContent = `${rows.length} resource${rows.length === 1 ? '' : 's'}${failures.length ? ' · Refresh incomplete' : loading ? ' · Refreshing…' : ''}`;
@@ -337,6 +382,7 @@ for (const index of indices) {
   index.root.querySelectorAll<HTMLButtonElement>('[data-index-view]').forEach((button) =>
     button.addEventListener('click', () => {
       index.view = button.dataset.indexView!;
+      index.project = '';
       index.root
         .querySelectorAll('[data-index-view]')
         .forEach((item) => item.setAttribute('aria-pressed', String(item === button)));

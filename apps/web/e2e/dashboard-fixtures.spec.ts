@@ -416,6 +416,7 @@ for (const width of [390, 768, 1366]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for (const kind of ['sites', 'fullstack', 'appforge']) {
       const explorer = index(page).getByRole('button', { name: 'Project explorer' });
+      await expect(explorer).toHaveAttribute('aria-pressed', 'true');
       await explorer.focus();
       await page.keyboard.press('Enter');
       const group = index(page)
@@ -432,7 +433,7 @@ for (const width of [390, 768, 1366]) {
       await expect(
         history
           .getByRole('button', {
-            name: kind === 'sites' ? 'Deployments' : kind === 'fullstack' ? 'Workloads' : 'Files',
+            name: kind === 'appforge' ? 'Files' : 'Deployments',
             exact: true,
           })
           .first(),
@@ -440,8 +441,11 @@ for (const width of [390, 768, 1366]) {
       if (process.env.PERMAHUB_CAPTURE_FIXTURES && kind !== 'appforge')
         await history.screenshot({ path: test.info().outputPath(kind + '.png') });
       if (kind === 'sites') {
+        await expect(page.locator('[data-product-catalog=sites]')).toBeHidden();
+        await expect(history.getByRole('heading', { name: 'Active deployment' })).toBeVisible();
+        await expect(history.locator('.cloud-record-cols:visible')).toContainText('Version / deployment');
         await expect(history.locator('summary:visible')).toContainText('activate');
-        await history.getByRole('button', { name: 'Domains and channels' }).click();
+        await history.getByRole('button', { name: 'Domains', exact: true }).click();
         await history.locator('summary:visible').click();
         await expect(history.getByRole('link', { name: 'Visit site' })).toHaveAttribute(
           'href',
@@ -506,13 +510,14 @@ test('Bucket opens a nested Git file, restores its folder and switches refs', as
   await page.locator('#git-folders').getByRole('button', { name: 'src' }).click();
   await page.locator('#git-search').fill('main');
   await page.locator('#tree').getByRole('button', { name: 'main.ts' }).click();
-  await expect(page.locator('#file-content')).toHaveText('const x = 1;');
+  await expect(page.locator('#file-content code')).toHaveText('const x = 1;');
   await expect(page.locator('#git-path')).toContainText('main.ts');
   if (process.env.PERMAHUB_CAPTURE_FIXTURES)
     await page.locator('.git-browser').screenshot({ path: test.info().outputPath('bucket.png') });
   await page.locator('#git-path button').first().click();
+  await expect(page.locator('.repo-table-head')).toBeVisible();
   await expect(page.locator('#tree')).toContainText('src/');
   await page.locator('#ref-select').selectOption(sha(3));
-  await expect(page.locator('#file-content')).toHaveText('const x = 1;');
+  await expect(page.locator('#file-content code')).toHaveText('const x = 1;');
   await expect(page.locator('#git-folders button')).toHaveCount(0);
 });

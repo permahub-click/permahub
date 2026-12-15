@@ -10,7 +10,7 @@ import {
 } from '@permahub/shared/contracts/v2';
 import { getWorkspaceScope, refreshWorkspaceProjects, workspaceCommand, type WorkspaceScope } from './workspace';
 import { record, V2Error, type Row } from './v2-api';
-import { action, detailRows, timestamp, safeHttps, formError, clearFormError, cloneUrlBlock } from './ui';
+import { action, detailRows, timestamp, safeHttps, formError, clearFormError, cloneUrlBlock, icon } from './ui';
 import { readReferences, hydrateReferences } from './references';
 
 // Exact public interface: packages/worker/src/modules/products/API.md. No
@@ -188,6 +188,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     });
   }
   function clear(): void {
+    root.closest('[data-surface]')?.removeAttribute('data-resource-opened');
     mainChannel = undefined;
     draftState = 'loading';
     read.abort();
@@ -421,6 +422,23 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
             ['Default branch', String(git.default_branch)],
           ]),
         );
+        if (git.visibility === 'public' && typeof git.legacy_owner === 'string' && typeof git.name === 'string') {
+          target.append(
+            action(
+              'Browse repository code',
+              () => {
+                window.dispatchEvent(
+                  new CustomEvent('permahub:public-repo', {
+                    detail: { owner: git.legacy_owner, repo: git.name },
+                  }),
+                );
+              },
+              'primary',
+            ),
+          );
+        } else if (git.visibility === 'private') {
+          target.append(make('p', 'Clone with an authorized account to browse private repository files.', 'muted'));
+        }
         const form = find<HTMLFormElement>('[data-product-command=git-configure]');
         form.querySelector<HTMLSelectElement>('[name=visibility]')!.value = String(git.visibility);
         form.querySelector<HTMLInputElement>('[name=default_branch]')!.value = String(git.default_branch);
@@ -488,9 +506,29 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     const resourceId = resource.id,
       target = find('[data-product-records]');
     target.replaceChildren();
-    find('[data-resource-evidence]').replaceChildren(
-      make('p', `${resource.name} · Resource ${resource.id} · v${resource.version}`),
-    );
+    const detail = find('[data-resource-evidence]');
+    const route = location.pathname.replace(/\/$/, '').split('/').pop();
+    const explicit =
+      route === kind &&
+      ['sites', 'fullstack', 'appforge'].includes(kind) &&
+      new URLSearchParams(location.search).get('resource') === resourceId;
+    detail.replaceChildren();
+    if (explicit) {
+      root.closest('[data-surface]')?.setAttribute('data-resource-opened', '');
+      const crumb = make('nav', '', 'resource-detail-crumbs');
+      crumb.setAttribute('aria-label', 'Resource path');
+      const back = make('a', kind === 'sites' ? 'Static Sites' : kind === 'fullstack' ? 'Fullstack' : 'AppForge');
+      const params = new URLSearchParams(location.search);
+      params.delete('resource');
+      params.delete('tab');
+      back.href = location.pathname + (params.size ? '?' + params : '');
+      back.dataset.route = kind;
+      crumb.append(back, make('span', '›', 'muted'), make('strong', String(resource.name)));
+      detail.append(crumb);
+    }
+    const title = make('h2', String(resource.name));
+    title.translate = false;
+    detail.append(title, make('p', `Resource ${resource.id} · v${resource.version}`, 'muted'));
     const filters = (query: string): Row => ({
       project_id: context.project!.id,
       ...(['workloads', 'appforge/links'].includes(query) ? {} : { resource_id: resourceId }),
@@ -504,47 +542,113 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
     const artifacts = kind === 'appforge' ? await import('./artifact-browser') : undefined;
     if (revision !== turn || context.generation !== getWorkspaceScope()?.generation || resourceId !== active()?.id)
       return;
-    showSummary(
-      context,
-      new Map(
-        results.flatMap((result) =>
-          result.status === 'fulfilled' ? [[result.value.query, result.value.page.items] as [string, Row[]]] : [],
-        ),
+    const pages = new Map(
+      results.flatMap((result) =>
+        result.status === 'fulfilled' ? [[result.value.query, result.value.page.items] as [string, Row[]]] : [],
       ),
     );
+    showSummary(context, pages);
+    const activePreview = (pages.get('workloads') ?? []).filter(
+      (row) =>
+        row.service_id === resourceId &&
+        row.desired_state === 'running' &&
+        (row.runtime_state === 'ready' || row.observed_state === 'ready') &&
+        (typeof row.expires_at !== 'number' || row.expires_at > Date.now() / 1000),
+    );
+    const siteChannel = pages.get('sites/channels')?.find((row) => row.branch === 'main');
+    const labelFor = (row: Row) => display(row.label ?? row.fqdn ?? row.branch ?? row.id);
+    function deploymentSummary(query: string) {
+      const box = make('section', '', 'active-deployment');
+      box.append(make('h4', query === 'workloads' ? 'Observed running previews' : 'Active deployment'));
+      if (query === 'workloads') {
+        for (const row of activePreview)
+          box.append(
+            detailRows([
+              ['Workload', labelFor(row)],
+              ['Observed status', display(row.runtime_state ?? row.observed_state)],
+              ['Last observed', timestamp(row.observed_at)],
+            ]),
+          );
+        if (!activePreview.length) box.append(make('p', 'No running Preview has been observed ready.', 'muted'));
+      } else if (siteChannel?.active_release_id) {
+        const release = pages.get('sites/releases')?.find((row) => row.id === siteChannel.active_release_id);
+        box.append(
+          detailRows([
+            ['Release', display(release?.label ?? siteChannel.active_release_id)],
+            ['Channel', 'main'],
+            ['Routing', display(siteChannel.route_state)],
+          ]),
+        );
+      } else
+        box.append(
+          make(
+            'p',
+            pages.has('sites/channels')
+              ? 'No release is active on main.'
+              : 'Active release information is unavailable.',
+            'muted',
+          ),
+        );
+      return box;
+    }
     const labels: Record<string, string> = {
       'sites/history': 'Deployments',
       'sites/releases': 'Releases',
-      'sites/channels': 'Domains and channels',
+      'sites/channels': 'Domains',
       'services/releases': 'Releases',
-      workloads: 'Workloads',
+      workloads: 'Deployments',
       'appforge/drafts': 'Files',
       'appforge/releases': 'Releases',
       'appforge/links': 'Project deployment links',
       generations: 'Storage generations',
     };
     const nav = make('div', '', 'history-nav');
+    nav.setAttribute('role', 'group');
+    nav.setAttribute('aria-label', 'Resource views');
     const panels: HTMLElement[] = [];
-    function selectPanel(selected: number) {
+    function selectPanel(selected: number, persist = false) {
       panels.forEach((panel, i) => {
         panel.hidden = selected !== i;
-        nav.children[i]?.setAttribute('aria-pressed', String(i === selected));
+        nav.querySelector(`[data-panel-index="${i}"]`)?.setAttribute('aria-pressed', String(i === selected));
       });
+      if (persist && explicit && panels[selected]?.dataset.tab) {
+        const url = new URL(location.href);
+        url.searchParams.set('tab', panels[selected]!.dataset.tab!);
+        window.history.replaceState(null, '', url);
+      }
     }
+    const keys: Record<string, string> = {
+      'sites/history': 'deployments',
+      workloads: 'deployments',
+      'sites/channels': 'domains',
+      'appforge/drafts': 'files',
+      'services/releases': 'releases',
+      'sites/releases': 'releases',
+      'appforge/releases': 'releases',
+      'appforge/links': 'links',
+      generations: 'storage',
+    };
     if (kind !== 'bucket') target.append(nav);
     results.forEach((result, index) => {
       const section = make('section', '', 'section-block');
       const query = definition.queries[index]!;
+      const deployment = query === 'sites/history' || query === 'workloads';
+      const domains = query === 'sites/channels';
+      section.dataset.tab = keys[query] ?? '';
+      if (deployment || domains) section.classList.add('cloud-detail');
       if (kind !== 'bucket') {
         const label = labels[query] ?? query;
-        const button = action(label, () => selectPanel(index));
+        const button = action(label, () => selectPanel(index, true));
+        button.dataset.panelIndex = String(index);
         section.id = 'history-' + kind + '-' + index;
         button.setAttribute('aria-controls', section.id);
         nav.append(button);
         panels.push(section);
-        section.append(make('h4', label));
+        if (!deployment && !domains) section.append(make('h4', label));
       } else
         section.append(make('h3', definition.queries[index] === 'bucket/git' ? 'Git' : definition.queries[index]!));
+      if (deployment) section.append(deploymentSummary(query), make('h3', 'Deployment history'));
+      if (domains) section.append(make('h3', 'Assigned Site hostnames and channels'));
       if (result.status === 'rejected') section.append(make('p', `History unavailable: ${reason(result.reason)}`));
       else {
         const { page } = result.value;
@@ -576,6 +680,16 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               'muted',
             ),
           );
+        const table = deployment || domains ? make('div', '', 'cloud-record-table') : section;
+        if (table !== section) {
+          const header = make('div', '', 'cloud-record-cols');
+          for (const title of domains
+            ? ['Hostname / channel', 'Routing', 'Last updated']
+            : ['Version / deployment', 'Status / action', 'Deployed'])
+            header.append(make('span', title));
+          table.append(header);
+          section.append(table);
+        }
         const renderRow = (row: Row) => {
           const details = make('details', '', 'record-row');
           details.append(
@@ -584,7 +698,18 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               `${display(row.id ?? row.app_id ?? row.branch)} · ${display(row.state ?? row.desired_state ?? row.label ?? row.version)}`,
             ),
           );
-          if (kind !== 'bucket') {
+          if (deployment || domains) {
+            const summary = details.querySelector('summary')!;
+            const status = display(row.runtime_state ?? row.observed_state ?? row.route_state ?? row.action);
+            const value = row.created_at ?? row.updated_at ?? row.observed_at;
+            const label = make('strong', labelFor(row));
+            label.translate = false;
+            summary.replaceChildren(
+              label,
+              make('span', status, 'deployment-status'),
+              make('span', timestamp(value), 'muted'),
+            );
+          } else if (kind !== 'bucket') {
             const summary = details.querySelector('summary')!;
             summary.replaceChildren(
               make('strong', display(row.label ?? row.fqdn ?? row.branch ?? row.id)),
@@ -613,12 +738,24 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
           }
           if (artifacts && query === 'appforge/releases') {
             details.classList.add('release-card');
+            const summary = details.querySelector('summary')!;
+            const title = make('strong', labelFor(row));
+            title.translate = false;
+            summary.replaceChildren(icon('appforge'), title, make('small', timestamp(row.created_at), 'muted'));
             if (record(row.metadata) && typeof row.metadata.description === 'string') {
               const description = make('p', row.metadata.description);
               description.translate = false;
               details.append(description);
             }
-            details.append(make('h4', 'Artifact references'), artifacts.artifactBrowser(row.manifest));
+            const assets = make('details', '', 'release-assets');
+            const assetCount =
+              record(row.manifest) && Array.isArray(row.manifest.artifacts) ? row.manifest.artifacts.length : null;
+            assets.open = true;
+            assets.append(
+              make('summary', assetCount === null ? 'Assets' : `Assets (${assetCount})`),
+              artifacts.artifactBrowser(row.manifest),
+            );
+            details.append(assets);
           }
           if (artifacts && query === 'appforge/drafts') section.append(artifacts.artifactBrowser(row.manifest));
           if (repoRecords) details.append(cloneUrlBlock(row));
@@ -636,7 +773,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
           if (choose) details.append(choose);
           return details;
         };
-        for (const row of page.items.filter(visible)) section.append(renderRow(row));
+        for (const row of page.items.filter(visible)) table.append(renderRow(row));
         if (page.next_cursor) {
           const more = make('button', 'Load more records', 'button quiet');
           let cursor = page.next_cursor;
@@ -651,7 +788,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               if (revision !== turn || resourceId !== active()?.id) return;
               for (const row of next.items.filter(visible)) {
                 const details = renderRow(row);
-                section.insertBefore(details, more);
+                table.insertBefore(details, more);
               }
               if (next.next_cursor) cursor = next.next_cursor;
               else more.remove();
@@ -661,36 +798,180 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
               more.disabled = false;
             }
           });
-          section.append(more);
+          table.append(more);
         }
       }
       target.append(section);
     });
+    if (explicit && (kind === 'sites' || kind === 'fullstack')) {
+      const overview = make('section', '', 'panel detail');
+      overview.dataset.tab = 'overview';
+      overview.id = 'overview-' + kind;
+      const summary = find('[data-resource-summary]');
+      const overviewPosition = panels.length;
+      const overviewButton = action('Overview', () => selectPanel(overviewPosition, true));
+      overviewButton.dataset.panelIndex = String(overviewPosition);
+      overviewButton.setAttribute('aria-controls', overview.id);
+      panels.push(overview);
+      nav.append(overviewButton);
+      target.append(overview);
+      overview.append(...summary.childNodes);
+      const toolbar = make('div', '', 'resource-header-actions');
+      const openControls = (command: string) => {
+        const group = root.querySelector(`[data-product-command="${command}"]`)?.closest('details');
+        if (!group) return;
+        group.open = true;
+        group.querySelector('summary')?.focus();
+        group.scrollIntoView({ block: 'start' });
+      };
+      const url =
+        kind === 'sites' && typeof siteChannel?.fqdn === 'string' && /^[a-z0-9.-]+$/i.test(siteChannel.fqdn)
+          ? safeHttps('https://' + siteChannel.fqdn)
+          : null;
+      if (url) {
+        const visit = make('a', 'Visit site ↗', 'button primary');
+        visit.href = url;
+        visit.target = '_blank';
+        visit.rel = 'noopener noreferrer';
+        toolbar.append(visit);
+      }
+      toolbar.prepend(
+        action(
+          'New deployment',
+          () => openControls(kind === 'sites' ? 'site-release' : 'preview'),
+          url ? 'quiet' : 'primary',
+        ),
+      );
+      detail.append(toolbar);
+    }
+    if (kind === 'fullstack') {
+      const panel = make('section', '', 'cloud-detail');
+      panel.id = 'domains-fullstack';
+      panel.dataset.tab = 'domains';
+      panel.append(make('h3', 'Preview URLs'));
+      const urls = make('div', '', 'active-deployment');
+      urls.append(make('h4', 'Provider endpoints'));
+      for (const row of activePreview) {
+        const endpoint = safeHttps(
+          typeof row.endpoint_url === 'string'
+            ? row.endpoint_url
+            : record(row.endpoint) && typeof row.endpoint.url === 'string'
+              ? row.endpoint.url
+              : null,
+        );
+        if (!endpoint) continue;
+        const box = make('p');
+        const link = make('a', endpoint);
+        link.href = endpoint;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        box.append(make('strong', 'Preview · '), link);
+        urls.append(box);
+      }
+      if (urls.childElementCount === 1) urls.append(make('p', 'No provider Preview URL has been observed.', 'muted'));
+      panel.append(
+        urls,
+        make('h3', 'Custom domains and routes'),
+        make('p', 'Custom domains and routes are not available for Sandbox Preview.', 'panel detail muted'),
+      );
+      const position = panels.length;
+      const button = action('Domains', () => selectPanel(position, true));
+      button.dataset.panelIndex = String(position);
+      button.setAttribute('aria-controls', panel.id);
+      nav.append(button);
+      panels.push(panel);
+      target.append(panel);
+    }
     if (kind === 'sites' || kind === 'fullstack') {
       const settings = make('section', '', 'section-block management-settings');
       settings.id = 'settings-' + kind;
-      settings.append(make('h4', 'Settings'));
-      for (const form of root.querySelectorAll<HTMLFormElement>('[data-product-command]')) {
-        const group = form.closest('details');
-        const heading = group?.querySelector('summary');
-        if (!group || !heading) continue;
-        settings.append(
-          action(heading.textContent || '', () => {
-            group.open = true;
-            heading.focus();
-            heading.scrollIntoView({ block: 'center' });
-          }),
-        );
+      settings.dataset.tab = 'settings';
+      const body = make('div', '', 'settings-body');
+      const menu = make('nav', '', 'settings-rail');
+      menu.setAttribute('aria-label', 'Settings sections');
+      const settingsGroups: [string, string, string[]][] = [
+        [
+          'Runtime and secrets',
+          kind === 'sites'
+            ? 'Static Sites do not run server-side code.'
+            : 'Runtime sizing is declared on an immutable OCI release. Runtime secrets are not configured here.',
+          kind === 'fullstack' ? ['service-release'] : [],
+        ],
+        [
+          'Bindings',
+          kind === 'sites'
+            ? 'Manage the hostname assigned to the verified main release.'
+            : 'No custom domain or binding manager is available for Sandbox Preview.',
+          kind === 'sites' ? ['site-binding'] : [],
+        ],
+        [
+          'Deployments and builds',
+          'Use the supported Permahub operations below.',
+          kind === 'sites' ? ['generation', 'site-release', 'site-activate'] : ['preview', 'workload-change', 'stop'],
+        ],
+      ];
+      for (const [i, [heading, copy, commands]] of settingsGroups.entries()) {
+        const group = make('section', '', 'settings-group');
+        group.id = `${settings.id}-${i}`;
+        const jump = action(heading, () => group.scrollIntoView({ block: 'start' }));
+        menu.append(jump);
+        group.append(make('h3', heading));
+        const card = make('div', '', 'panel detail');
+        card.append(make('p', copy, 'muted'));
+        for (const command of commands) {
+          const target = root.querySelector(`[data-product-command="${command}"]`)?.closest('details');
+          const summary = target?.querySelector('summary');
+          const commandLabels: Record<string, string> = {
+            'service-release': 'Manage OCI release',
+            'site-binding': 'Manage hostname',
+            generation: 'Manage content generations',
+            'site-release': 'Manage site releases',
+            'site-activate': 'Manage release activation',
+            preview: 'Configure Preview',
+            'workload-change': 'Change Preview',
+            stop: 'End Preview',
+          };
+          if (!target || !summary) continue;
+          card.append(
+            action(commandLabels[command] ?? 'Open controls', () => {
+              target.open = true;
+              summary.focus();
+              summary.scrollIntoView({ block: 'center' });
+            }),
+          );
+        }
+        group.append(card);
+        body.append(group);
       }
+      settings.append(body, menu);
       const position = panels.length;
-      const button = action('Settings', () => selectPanel(position));
+      const button = action('Settings', () => selectPanel(position, true));
+      button.dataset.panelIndex = String(position);
       button.setAttribute('aria-controls', settings.id);
       nav.append(button);
       panels.push(settings);
       target.append(settings);
     }
-    const initial = kind === 'sites' ? 'sites/history' : kind === 'fullstack' ? 'workloads' : 'appforge/drafts';
-    if (panels.length) selectPanel(definition.queries.findIndex((query) => query === initial));
+    if (panels.length) {
+      const order =
+        kind === 'sites'
+          ? ['overview', 'deployments', 'releases', 'domains', 'settings', 'storage']
+          : kind === 'fullstack'
+            ? ['overview', 'deployments', 'releases', 'domains', 'settings']
+            : ['files', 'releases', 'links', 'storage'];
+      for (const name of order) {
+        const index = panels.findIndex((panel) => panel.dataset.tab === name);
+        const button = nav.querySelector(`[data-panel-index="${index}"]`);
+        if (button) nav.append(button);
+      }
+      const requestedTab = explicit ? new URLSearchParams(location.search).get('tab') : null;
+      const initial = panels.findIndex((panel) => panel.dataset.tab === requestedTab);
+      selectPanel(
+        initial >= 0
+          ? initial
+          : panels.findIndex((panel) => panel.dataset.tab === (kind === 'appforge' ? 'files' : 'deployments')),
+      );
+    }
   }
   function recordSelection(query: string, row: Row): HTMLButtonElement | null {
     const field =
@@ -986,3 +1267,6 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-product]')) {
 window.addEventListener('permahub:workspace', () => {
   for (const load of controllers) void load();
 });
+
+// The dashboard can restore the account before this lazy chunk finishes loading.
+if (getWorkspaceScope()) for (const load of controllers) void load();

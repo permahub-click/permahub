@@ -25,8 +25,8 @@ const { destination } = Astro.props;
     <div class="overview-grid"><div>
       <section id="continue-section" hidden><div class="section-heading"><h2>Continue building</h2><span class="muted">Your recent resources</span></div><div id="continue-resources" class="task-grid"></div></section>
       <section id="attention-section" class="section-block" hidden><div class="section-heading"><h2>Needs your attention</h2></div><div id="attention-resources" class="panel"></div></section>
-      <div class="section-heading"><h2>Your resources</h2><span class="muted">All four products, together</span></div><ResourceIndex kind="all" />
-      <details class="section-block"><summary>Workspace projects</summary><div id="workspace-projects" class="panel detail"><p>Connect your account to load authorized project metadata.</p></div></details>
+      <div class="section-heading"><h2>Workspace projects</h2><span class="muted">Browse projects and their resources</span></div><ResourceIndex kind="all" />
+      <details class="section-block"><summary>Project metadata</summary><div id="workspace-projects" class="panel detail"><p>Connect your account to load authorized project metadata.</p></div></details>
     </div><aside class="right-rail">
       <section class="panel detail"><p class="eyebrow">Built around your next step</p><h2>What are you building?</h2><ul class="product-list">
         <li><a href="/create?kind=bucket" data-create-open="bucket"><Icon name="buckets" /><span>Store files &amp; Git<small>Bucket</small></span><Icon name="arrow" /></a></li>
@@ -44,10 +44,27 @@ const { destination } = Astro.props;
     <ProductWorkspace kind="bucket" />
     <div class="section-heading"><h2>Git repositories</h2><span class="muted">Public owner scope</span></div>
     <div id="repositories" class="panel empty"><h3>Explore a repository</h3><p>Enter an owner identity to read their public repositories, refs, files and history.</p><code>git clone permahub://&lt;owner&gt;/&lt;repo&gt;</code></div>
-    <section id="repo-detail" hidden class="panel detail" aria-labelledby="repo-title"><div class="section-heading"><h2 id="repo-title"></h2><label for="ref-select">Reference<select id="ref-select"></select></label></div><p id="repo-remote" class="mono"></p><p id="repo-state" role="status"></p><div class="git-browser"><aside><h3>Folders</h3><div id="git-folders"></div></aside><section aria-labelledby="tree-title"><h3 id="tree-title">Files</h3><nav id="git-path" aria-label="Repository path"></nav><label>Find in folder<input id="git-search" type="search" /></label><button id="tree-up" class="button quiet" hidden>Back to root</button><div id="tree"></div><pre id="file-content" tabindex="0" aria-label="File contents" hidden></pre></section></div><details><summary id="history-title">Commit history</summary><div id="commits"></div></details></section>
+    <section id="repo-detail" hidden class="repo-code panel" aria-labelledby="repo-title">
+      <header class="repo-header"><div><p class="eyebrow">Bucket / Code</p><h2 id="repo-title"></h2></div><a class="button" href="#repositories">All repositories</a></header>
+      <div class="git-browser">
+        <aside aria-label="Repository files"><h3>Files</h3><label for="ref-select" class="sr-only">Reference</label><select id="ref-select"></select><label class="sr-only" for="git-search">Find in folder</label><input id="git-search" type="search" placeholder="Find in folder" /><div id="git-folders"></div></aside>
+        <section aria-labelledby="tree-title" class="repo-main">
+          <h3 id="tree-title" class="sr-only">Files</h3><nav id="git-path" aria-label="Repository path"></nav>
+          <div class="repo-commit"><div id="git-head"></div><button id="git-history-toggle" class="button quiet" type="button">Commit history</button></div>
+          <details id="git-history"><summary>Commit history</summary><div id="commits"></div></details>
+          <p id="repo-state" role="status" class="muted"></p>
+          <div id="git-table" class="repo-table"><div class="repo-table-head"><span>Name</span><span>Type</span><span>Object</span></div><button id="tree-up" class="tree-item" hidden>.. <span class="sr-only">Back to root</span></button><div id="tree"></div></div>
+          <section id="git-code" class="repo-table" hidden><div class="repo-code-bar"><strong>Code</strong><span id="git-code-info" class="muted"></span></div><pre id="file-content" tabindex="0" aria-label="File contents" hidden></pre></section>
+          <details class="repo-remote"><summary>Clone repository</summary><code id="repo-remote"></code></details>
+        </section>
+      </div>
+    </section>
   </section>
   <section data-surface="sites" hidden={destination !== 'sites'} aria-label="Static Sites">
-    <ResourceIndex kind="sites" />
+    <div class="product-catalog" data-product-catalog="sites">
+      <ResourceIndex kind="sites" />
+      <aside class="catalog-rail" aria-label="Static Sites information"><section class="panel detail"><h2>Static Sites</h2><p class="muted">Publish verified static releases and connect a site hostname.</p></section><section class="panel detail"><h3>Workspace usage</h3><p class="muted">View measured usage and reservations for this workspace.</p><a href="/usage" data-route="usage">Open Usage →</a></section></aside>
+    </div>
     <div class="section-heading"><h2>Manage Site</h2><label>Project<select data-project-context="sites"><option value="">Connect a workspace first</option></select></label></div>
     <ProductWorkspace kind="sites" />
     <BuildWorkflow kind="sites" />
@@ -61,13 +78,19 @@ const { destination } = Astro.props;
   </section>
   <section data-surface="fullstack" hidden={destination !== 'fullstack'} aria-label="Fullstack">
     <p class="inline-alert warning">Akash Sandbox · Preview only · Not for Production</p>
-    <ResourceIndex kind="fullstack" />
+    <div class="product-catalog" data-product-catalog="fullstack">
+      <ResourceIndex kind="fullstack" />
+      <aside class="catalog-rail" aria-label="Fullstack information"><section class="panel detail"><h2>Fullstack</h2><p class="muted">Manage digest-pinned releases and Akash Sandbox Preview deployments.</p></section><section class="panel detail"><h3>Workspace usage</h3><p class="muted">View measured usage and reservations for this workspace.</p><a href="/usage" data-route="usage">Open Usage →</a></section></aside>
+    </div>
     <div class="section-heading"><h2>Manage Fullstack service</h2><label>Project<select data-project-context="fullstack"><option value="">Connect a workspace first</option></select></label></div>
     <ProductWorkspace kind="fullstack" />
     <BuildWorkflow kind="fullstack" />
   </section>
   <section data-surface="appforge" hidden={destination !== 'appforge'} aria-label="AppForge">
-    <ResourceIndex kind="appforge" />
+    <div class="product-catalog" data-product-catalog="appforge">
+      <ResourceIndex kind="appforge" />
+      <aside class="catalog-rail" aria-label="AppForge information"><section class="panel detail"><h2>AppForge</h2><p class="muted">Browse artifact references and publish immutable releases.</p></section><section class="panel detail"><h3>Workspace usage</h3><p class="muted">View measured usage and reservations for this workspace.</p><a href="/usage" data-route="usage">Open Usage →</a></section></aside>
+    </div>
     <div class="section-heading"><h2>Manage application</h2><label>Project<select data-project-context="appforge"><option value="">Connect a workspace first</option></select></label></div>
     <ProductWorkspace kind="appforge" />
     <section class="panel detail"><h3>Fullstack association</h3><p class="muted">Only a supported, verified OCI reference can request the normal authorized Sandbox Preview pipeline. Its exact release and digest must remain linked; a manifest is not executable code or proof its referenced bytes exist.</p><a href="/fullstack" data-route="fullstack">Inspect Fullstack requirements</a></section>
